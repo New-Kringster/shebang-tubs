@@ -98,18 +98,39 @@ describe('SSH between machines', () => {
   it('signing in again keeps its place and rules; moving machine does not', async () => {
     await two();
     await ssh.set('a1', id('beta'), { sudo: true });
-    assert.equal((await ssh.enroll('a2', keys[0]!, facts('alpha'), 'a1')).state, 'on');
+    assert.equal((await ssh.enroll('a2', keys[0]!, facts('alpha'), { previous: 'a1' })).state, 'on');
     await ssh.forget('a1');
     assert.equal((await ssh.certificate('a2', 'beta')).sudo, true);
     assert.equal((await ssh.enroll('a2', keys[0]!, facts('gamma'))).state, 'waiting');
     await assert.rejects(ssh.certificate('a2', 'beta'), refused(403));
   });
 
-  it('removing a machine closes it and forgets its agents', async () => {
+  it('a removed machine stays away until the owner allows it again', async () => {
     await two();
+    await ssh.set('b1', id('alpha'), { sudo: true });
     await ssh.removeMachine(id('beta'));
     await assert.rejects(ssh.certificate('a1', 'beta'), refused(404));
-    await assert.rejects(ssh.certificate('b1', 'alpha'), refused(409));
+    await assert.rejects(ssh.certificate('b1', 'alpha'), refused(403));
+    // The tool keeping itself current doesn't bring it back.
+    assert.equal((await ssh.enroll('b1', keys[1]!, facts('beta'), { auto: true })).state, 'off');
+    const v = ssh.view(names('a1', 'b1'));
+    assert.deepEqual(v.machines.map((m) => m.name), ['alpha']);
+    assert.deepEqual(v.agents[1], { id: 'b1', name: 'b1', was: 'beta', state: 'off', access: {} });
+    await ssh.allow('b1');
+    assert.equal((await ssh.certificate('b1', 'alpha')).sudo, false, 'its old sudo is gone');
+    // Asked for on the machine, it waits like a new one.
+    await ssh.removeMachine(id('beta'));
+    assert.equal((await ssh.enroll('b1', keys[1]!, facts('beta'))).state, 'waiting');
+  });
+
+  it('keeps itself current: a new address counts, another machine does not', async () => {
+    await two();
+    assert.equal((await ssh.enroll('b1', keys[1]!, facts('beta', { addresses: ['192.168.1.77'] }), { auto: true })).state, 'on');
+    assert.deepEqual((await ssh.certificate('a1', 'beta')).addresses, ['192.168.1.77']);
+    await assert.rejects(ssh.enroll('b1', keys[1]!, facts('gamma'), { auto: true }), refused(409));
+    assert.equal((await ssh.certificate('b1', 'alpha')).machine, 'alpha');
+    // One nobody set up waits, as at sign-in.
+    assert.equal((await ssh.enroll('c1', keys[2]!, facts('gamma'), { auto: true })).state, 'waiting');
   });
 
   it('gives two machines of one name different names', async () => {

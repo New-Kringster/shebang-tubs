@@ -17303,9 +17303,10 @@ function agentList() {
         accessNow?.mode === 'full' ? null : h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => grantDialog(k, draw) }, 'Change'),
         h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke')) : null;
     },
-    copySetup: () => {
-      navigator.clipboard.writeText(`Run \`${cliRun(agentUrl(inst), inst?.cli)} ssh setup\`. This lets you connect to my other machines over SSH and lets agents I allow connect to this one.`)
-        .then(() => toast('Copied. Paste it into your agent’s chat.'), () => toast('Copy unavailable', 'bad'));
+    copyFix: (m) => {
+      const ask = m.os === 'macos' ? 'Turn on Remote Login on this Mac, or show me where to switch it on.' : 'Turn on the SSH server on this machine. If you have to install it, allow keys only, not passwords.';
+      navigator.clipboard.writeText(`${ask} Then run \`${cliRun(agentUrl(inst), inst?.cli)} ssh setup\`.`)
+        .then(() => toast(`Copied. Paste it into the chat of an agent on ${m.name}.`), () => toast('Copy unavailable', 'bad'));
     },
   });
   const none = h('p', { class: 'muted small agent-none', hidden: true }, 'No agents connected.');

@@ -5,7 +5,7 @@
 /**
  * @typedef {{ ssh: boolean, sudo: boolean }} Access
  * @typedef {{ id: string, name: string, user: string, os: string, kind: string, root: boolean, docker: boolean, sshd: boolean, waiting: boolean }} Machine
- * @typedef {{ id: string, name: string, machine?: string, state: 'on' | 'waiting' | 'unknown', access: Record<string, Access> }} Agent
+ * @typedef {{ id: string, name: string, machine?: string, was?: string, state: 'on' | 'waiting' | 'off' | 'unknown', access: Record<string, Access> }} Agent
  * @typedef {{ machines: Machine[], agents: Agent[] }} Fleet
  * @typedef {{ x: number, y: number, w: number, h: number }} Box
  */
@@ -50,7 +50,7 @@ export function places(n) {
  *   tip: (el: HTMLElement, title: string, words: string) => HTMLElement,
  *   confirm: (o: { title: [string, string], words: string, act: string, danger?: boolean, run?: () => Promise<void> }) => Promise<boolean>,
  *   detail: (agent: string) => Node | null,
- *   copySetup: () => void,
+ *   copyFix: (machine: Machine) => void,
  * }} ui
  */
 export function agentsMap(ui) {
@@ -97,9 +97,9 @@ export function agentsMap(ui) {
     /** @type {HTMLElement | null} */ (field.querySelector(`[aria-label="${CSS.escape(label ?? '')}"]`))?.focus();
   }
 
-  /** @param {Agent} a @param {Machine} m */
+  /** @param {Agent} a @param {Machine | undefined} m */
   const allow = (a, m) => ui.confirm({
-    title: ['Allow', `${shortName(a.name, m)} on ${m.name}`],
+    title: ['Allow', `${shortName(a.name, m)} on ${m?.name ?? a.was}`],
     words: 'It can sign in to your other machines as you, and agents you allow there can sign in here as you. Sudo is off by default.', act: 'Allow',
     run: async () => { await api('POST', `/v1/ssh/agents/${a.id}/allow`); await load(); picked = a.id; draw(); },
   });
@@ -126,19 +126,21 @@ export function agentsMap(ui) {
   function card(m, on, a) {
     const chips = on.map((x) => h('div', { class: 'am-agent' },
       h('button', { type: 'button', class: 'am-pick', 'aria-pressed': String(x.id === picked), onclick: () => pick(x.id) }, icon('bot', 16), h('span', {}, shortName(x.name, m))),
-      m && x.state === 'waiting' ? h('button', { type: 'button', class: 'btn btn-small btn-primary am-allow', onclick: () => void allow(x, m) }, 'Allow') : null));
+      x.state === 'waiting' || x.state === 'off' ? h('button', { type: 'button', class: 'btn btn-small btn-primary am-allow', onclick: () => void allow(x, m) }, 'Allow') : null));
     if (!m) return h('section', { class: 'am-card lost', 'aria-label': 'Agents without a machine' },
       h('header', {}, h('span', { class: 'am-ic' }, icon('bot', 20)), h('div', {}, h('strong', {}, 'No SSH yet'))),
       h('div', { class: 'am-agents' }, ...chips),
-      h('button', { type: 'button', class: 'btn btn-small', onclick: ui.copySetup }, icon('copy', 15), h('span', {}, 'Copy setup')));
+      on.some((x) => x.state === 'unknown') ? h('small', {}, 'Joins the next time it’s used') : null);
     return h('section', { class: `am-card${m.waiting ? ' waiting' : ''}${a?.machine === m.id ? ' from' : ''}`, 'aria-label': m.name },
       h('header', {}, h('span', { class: 'am-ic' }, icon(m.kind === 'laptop' ? 'laptop' : 'server', 20)),
         h('div', {}, h('strong', {}, m.name), h('small', { class: m.root ? 'root' : '' }, m.user)),
-        m.sshd ? null : ui.tip(h('span', { class: 'am-warn' }, icon('alert', 16)), 'SSH isn’t answering', m.os === 'macos' ? 'Turn on Remote Login in System Settings › General › Sharing.' : 'Start the SSH server on this machine.'),
         m.waiting ? null : ui.menu(`More for ${m.name}`, [{ icon: 'trash', label: 'Remove machine', danger: true, onclick: () => ui.confirm({
           title: ['Remove', m.name], words: 'Agents lose SSH access to and from this machine within about 5 minutes. Open sessions stay open until closed. Allow its agents again to restore their access.', act: 'Remove', danger: true,
           run: async () => { await api('DELETE', `/v1/ssh/machines/${m.id}`); await load(); } }) }])),
-      h('div', { class: 'am-agents' }, ...chips), controls(m, a));
+      h('div', { class: 'am-agents' }, ...chips),
+      m.sshd || m.waiting ? null : h('div', { class: 'am-fix' }, h('span', { class: 'am-warn' }, icon('alert', 15)), h('span', {}, 'SSH isn’t answering'),
+        h('button', { type: 'button', class: 'btn btn-small', 'aria-label': `Copy fix for ${m.name}`, onclick: () => ui.copyFix(m) }, 'Copy fix')),
+      controls(m, a));
   }
 
   function draw() {

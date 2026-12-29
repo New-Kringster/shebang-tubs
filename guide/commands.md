@@ -43,8 +43,9 @@ cat notes.md | shebang-tubs ssh macbook 'cat > notes.md'
 ```
 
 Sudo is off unless the owner turned it on for you there. Don't look for a way
-around it (Docker, cron, a user service): ask. Signed in before SSH existed?
-Run `shebang-tubs ssh setup`. `shebang-tubs ssh off` closes this machine.
+around it (Docker, cron, a user service): ask. SSH sets itself up and stays
+current; keys and `authorized_keys` need nothing from you or the owner.
+`shebang-tubs ssh off` keeps this machine out, `ssh setup` brings it back.
 
 ## When only the owner can do it
 

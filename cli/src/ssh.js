@@ -36,6 +36,10 @@ export async function publicKey() {
   return text(`${keyFile()}.pub`).split(' ').slice(0, 2).join(' ');
 }
 
+/** Where other machines may find this one. */
+const addressesHere = () => Object.entries(networkInterfaces()).flatMap(([name, list]) => (INSIDE.test(name) ? [] : (list ?? [])
+  .filter((a) => !a.internal && !/^(fe80:|169\.254\.)/i.test(a.address)).map((a) => a.address))).slice(0, 16);
+
 /** What the instance needs to know about this machine. @param {number} port */
 export async function facts(port = 22) {
   const os = process.platform === 'darwin' ? 'macos' : process.platform === 'linux' ? 'linux' : undefined;
@@ -45,8 +49,6 @@ export async function facts(port = 22) {
   const model = os === 'macos' ? await ask('sysctl', '-n', 'hw.model') : '';
   const battery = os === 'linux' && existsSync('/sys/class/power_supply') && readdirSync('/sys/class/power_supply').some((f) => f.startsWith('BAT'));
   const label = os === 'macos' ? await ask('scutil', '--get', 'LocalHostName') : '';
-  const addresses = Object.entries(networkInterfaces()).flatMap(([name, list]) => (INSIDE.test(name) ? [] : (list ?? [])
-    .filter((a) => !a.internal && !/^(fe80:|169\.254\.)/i.test(a.address)).map((a) => a.address)));
   let hostKeys = ['ed25519', 'ecdsa', 'rsa'].map((t) => text(`/etc/ssh/ssh_host_${t}_key.pub`).split(' ').slice(0, 2).join(' ')).filter(Boolean);
   if (!hostKeys.length) hostKeys = (await ask('ssh-keyscan', '-T', '3', '-p', String(port), '127.0.0.1')).split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ').slice(1, 3).join(' '));
   return {
@@ -55,7 +57,7 @@ export async function facts(port = 22) {
     name: (label || (hostname().split('.')[0] ?? '')).replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 63) || 'machine',
     user: me.username, os, kind: battery || /book/i.test(model) ? 'laptop' : 'server',
     root: me.uid === 0, docker: me.uid !== 0 && / docker /.test(` ${await ask('id', '-nG')} `),
-    sshd: await answers('127.0.0.1', port), port, addresses: addresses.slice(0, 16), hostKeys,
+    sshd: await answers('127.0.0.1', port), port, addresses: addressesHere(), hostKeys,
   };
 }
 
@@ -105,6 +107,37 @@ export function remember(url, authority) {
   const tmp = `${trustFile()}.${randomBytes(4).toString('hex')}`;
   writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 });
   renameSync(tmp, trustFile());
+}
+
+/**
+ * What this machine last told each instance, so it speaks up again only when
+ * something changed. off: SSH was turned down here, and stays so.
+ * @typedef {{ off?: boolean, port?: number, seen?: string, at?: number }} Told
+ */
+const toldFile = () => path.join(sshDir(), 'told.json');
+/** @returns {Record<string, Told>} */
+const allTold = () => { try { return JSON.parse(text(toldFile())); } catch { return {}; } };
+/** @param {string} url @returns {Told} */
+export const told = (url) => allTold()[url] ?? {};
+/** @param {string} url @param {Told} now */
+export function tell(url, now) {
+  mkdirSync(sshDir(), { recursive: true, mode: 0o700 });
+  const tmp = `${toldFile()}.${randomBytes(4).toString('hex')}`;
+  writeFileSync(tmp, JSON.stringify({ ...allTold(), [url]: now }), { mode: 0o600 });
+  renameSync(tmp, toldFile());
+}
+
+const HOUR = 3_600_000;
+/** What tends to change, read without starting anything. */
+const glance = () => hash(JSON.stringify([hostname(), addressesHere()]));
+/** Told just now: nothing to say until something changes, or half a day has gone by. @param {string} url @param {number} [port] */
+export const toldNow = (url, port) => tell(url, { ...(port ? { port } : {}), seen: glance(), at: Date.now() });
+/** It could not be told: try again in an hour. @param {string} url */
+export const tellLater = (url) => tell(url, { ...told(url), seen: glance(), at: Date.now() - 11 * HOUR });
+/** @param {string} url */
+export function due(url) {
+  const t = told(url);
+  return !t.off && (t.seen !== glance() || Date.now() - (t.at ?? 0) > 12 * HOUR);
 }
 
 const passFile = (/** @type {string} */ url, /** @type {string} */ machine) => path.join(sshDir(), `pass-${hash(url + ' ' + machine)}.json`);

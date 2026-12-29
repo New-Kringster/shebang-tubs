@@ -458,6 +458,7 @@ async function finishLogin(url, pending, d, flags) {
   // Before the old key goes: an agent the owner already allowed keeps its place.
   machines.dropPasses();
   const replaced = earlier?.key && earlier.key !== key ? earlier.key : undefined;
+  if (flags['no-ssh']) machines.tell(url, { off: true });
   const ssh = flags['no-ssh'] ? undefined : await setUpSsh({ url, key }, replaced).catch((err) => `SSH between your owner's machines is not set up: ${err instanceof Error ? err.message : err}`);
   // The key this login replaces was only ever in the file, so nothing else can be using it.
   if (replaced) await revoke(url, replaced);
@@ -520,21 +521,42 @@ async function status(_args, flags) {
 /**
  * Tells the instance about this machine and lets its certificates in here.
  * @param {{url: string, key: string}} s @param {string} [previous] the key this login replaces @param {number} [port]
+ * @param {boolean} [auto] nobody asked: it can't undo what the owner removed
  * @returns {Promise<string | undefined>} what to say about it
  */
-async function setUpSsh(s, previous, port) {
-  const body = { publicKey: await machines.publicKey(), machine: await machines.facts(port), ...(previous ? { previous } : {}) };
-  const res = await reach(`${s.url}/v1/ssh/self`, { method: 'POST', headers: { authorization: `Bearer ${s.key}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+async function setUpSsh(s, previous, port, auto) {
+  const body = { publicKey: await machines.publicKey(), machine: await machines.facts(port), ...(previous ? { previous } : {}), ...(auto ? { auto } : {}) };
+  const res = await reach(`${s.url}/v1/ssh/self`, { method: 'POST', headers: { authorization: `Bearer ${s.key}`, 'content-type': 'application/json' }, body: JSON.stringify(body), ...(auto ? { signal: AbortSignal.timeout(10_000) } : {}) });
   if (res.status === 404) return undefined; // an instance from before this
   if (!res.ok) throw await failure(res);
   const { data } = await bodyOf(res);
-  const added = machines.trust(data.authority, data.principal);
-  machines.remember(s.url, data.authority);
+  const added = data.state !== 'off' && machines.trust(data.authority, data.principal);
+  if (data.state !== 'off') machines.remember(s.url, data.authority);
+  machines.toldNow(s.url, port);
+  if (auto) return added ? `Tubs added one line to ~/.ssh/authorized_keys for SSH between your owner's machines. Nothing can use it until the owner presses Allow in Settings › Agents. Undo it with: ${NPX} ssh off` : undefined;
   return [
     data.state === 'on' ? `SSH: on as ${data.machine}. List machines with: ${NPX} ssh` : 'SSH is waiting for approval. Ask the owner to press Allow in Settings › Agents.',
     ...(added ? ["Added one line to ~/.ssh/authorized_keys, so the owner's allowed agents can connect to this account. Undo it with: " + `${NPX} ssh off`] : []),
     ...(body.machine.sshd ? [] : [`Nothing answers on port ${body.machine.port} here, so other machines can't connect to this one yet. Ask the owner before turning on SSH (macOS: Remote Login).`]),
   ].join('\n');
+}
+
+/**
+ * Keeps SSH set up without anyone running a command for it: an agent from
+ * before SSH joins, and a machine with a new address says so. Never in the way:
+ * it runs after the command, and what goes wrong waits for the next time.
+ * @param {string | undefined} given --url
+ */
+async function keepSsh(given) {
+  try {
+    const s = resolve(given);
+    if (!s.url || !s.key || s.fromEnv || !machines.due(s.url)) return;
+    machines.tellLater(s.url);
+    const said = await setUpSsh({ url: s.url, key: s.key }, undefined, machines.told(s.url).port, true);
+    if (said) process.stderr.write(said + '\n');
+  } catch {
+    // SSH is extra: the command itself went fine
+  }
 }
 
 /** Takes this machine's trust in the instance back. @param {string} url */
@@ -557,7 +579,9 @@ async function ssh(argv) {
   const [machine, ...command] = argv.slice(at);
   if (machine === 'off') {
     const s = session({ ...flags, ...parse(command).flags });
-    return out(closeSsh(s.url) ? 'Removed the line from ~/.ssh/authorized_keys. Agents can no longer connect to this account.' : 'This account was not open to agents.');
+    const closed = closeSsh(s.url);
+    machines.tell(s.url, { off: true });
+    return out(closed ? 'Removed the line from ~/.ssh/authorized_keys. Agents can no longer connect to this account.' : 'This account was not open to agents.');
   }
   if (machine === 'setup') {
     const more = parse(command).flags;
@@ -567,10 +591,12 @@ async function ssh(argv) {
     return out(said ?? 'This version of Tubs doesn’t support SSH between machines. Ask the owner to update Tubs.');
   }
   const s = session(flags);
+  await keepSsh(s.url);
   if (machine === undefined) {
     const { data } = await bodyOf(await call(s, 'GET', '/v1/ssh/self'));
     if (flags.json) return json(data);
-    if (data.state === 'unknown') return out(`SSH is not set up here. Run: ${NPX} ssh setup`);
+    if (data.state === 'unknown') return out(`SSH is off here. Turn it on with: ${NPX} ssh setup`);
+    if (data.state === 'off') return out('The owner removed this machine. They can allow it again in Settings › Agents.');
     if (data.state === 'waiting') return out('Waiting for the owner. They press Allow on the Agents page in Settings.');
     if (!data.machines.length) return out('No other machines yet. One appears when an agent signs in there.');
     return out(data.machines.map((/** @type {any} */ m) => `${m.name}  ${m.user}, ${m.os}  ${!m.ssh ? 'off' : m.sudo ? 'on, with sudo' : 'on, no sudo'}`).join('\n'));
@@ -1784,6 +1810,7 @@ async function main() {
   }
   if (flags.help) return out(commandHelp(command));
   await c.run(args, flags);
+  if (!['login', 'logout'].includes(command)) await keepSsh(/** @type {string | undefined} */ (flags.url));
 }
 
 main().catch((err) => {
