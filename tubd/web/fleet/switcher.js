@@ -6,7 +6,8 @@ import { readable } from './readings.js';
 // The mark at the top left says which machine is on screen. The same mark
 // opens this menu to change it, or to look at every machine at once.
 export function switcher({ api, esc, icon, live, getState, viewing, embedded }) {
-  const menu = document.querySelector('#switch-menu'), still = document.querySelector('#still');
+  const menu = /** @type {HTMLElement} */ (document.querySelector('#switch-menu'));
+  const still = /** @type {HTMLCanvasElement} */ (document.querySelector('#still'));
   let shown = false, dismissed = false, choosing = false, holding, held = false, turn = 0;
   const percent = peak => peak ? Math.round(peak.value * 100) + '%' : '';
 
@@ -70,7 +71,7 @@ export function switcher({ api, esc, icon, live, getState, viewing, embedded }) 
     menu.innerHTML = draw();
     menu.showPopover();
     document.querySelector('#machine-switcher')?.setAttribute('aria-expanded', 'true');
-    (menu.querySelector('[aria-checked=true]') ?? menu.querySelector('button')).focus({ preventScroll: true });
+    /** @type {HTMLElement} */ (menu.querySelector('[aria-checked=true]') ?? menu.querySelector('button')).focus({ preventScroll: true });
   }
   // Called once a choice has been acted on, or when nothing was chosen.
   function settle() {
@@ -82,20 +83,20 @@ export function switcher({ api, esc, icon, live, getState, viewing, embedded }) 
     wipe();
     holding = undefined;
   }
-  document.addEventListener('pointerdown', event => { dismissed = shown && !!event.target.closest?.('#machine-switcher'); }, true);
-  menu.addEventListener('toggle', event => {
+  document.addEventListener('pointerdown', (/** @type {any} */ event) => { dismissed = shown && !!event.target.closest?.('#machine-switcher'); }, true);
+  menu.addEventListener('toggle', (/** @type {any} */ event) => {
     if (event.newState !== 'closed') return;
     shown = false;
     document.querySelector('#machine-switcher')?.setAttribute('aria-expanded', 'false');
     if (!choosing) settle();
   });
-  menu.addEventListener('click', event => {
+  menu.addEventListener('click', (/** @type {any} */ event) => {
     if (!event.target.closest('button')) return;
     choosing = true;
     menu.hidePopover();
   });
-  menu.addEventListener('keydown', event => {
-    const items = [...menu.querySelectorAll('button')], at = items.indexOf(document.activeElement);
+  menu.addEventListener('keydown', (/** @type {any} */ event) => {
+    const items = [...menu.querySelectorAll('button')], at = items.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
     const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key];
     if (event.key === 'Tab') menu.hidePopover();
     if (next === undefined) return;

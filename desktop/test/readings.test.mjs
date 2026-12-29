@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calendar, looks, opens, shared, together } from '../ui/readings.js';
+import { calendar, looks, opens, shared, together } from '../../tubd/web/fleet/readings.js';
 
 const GB = 2 ** 30;
 const row = (id, h, apps = [], over = {}) => ({ m: { id, name: id }, view: h && { machine: h, apps, activity: [], ...over }, status: 'live' });

@@ -80,7 +80,9 @@ Every machine on the account with remote control on is fully usable, with nothin
 
 A machine with an older tubd keeps names, start and stop, plus charts and logs where it allowed them. Its page suggests the update.
 
-`src/live.mjs` picks the route and polls, `src/machine-view.mjs` defines the only fields allowed through and `ui/readings.js` puts the machines together. `ui/overview.js` and `ui/live.js` draw Fleet and the readings shown when a machine's dashboard can't open. `ui/switcher.js` is the menu at the top left and `ui/settings.js` with `src/shared-settings.mjs` handles shared settings. The same `machine-view.mjs` is used by tubd and the Connect service. Keep the three copies identical.
+`src/live.mjs` picks the route and polls, and `src/machine-view.mjs` defines the only fields allowed through. The same `machine-view.mjs` is used by tubd and the Connect service. Keep the three copies identical. `src/shared-settings.mjs` reads and changes shared settings.
+
+Fleet's pages live beside the dashboard in [`tubd/web/fleet/`](../tubd/web/fleet/), so that Desktop and dash.tubs.dev draw the same ones. `readings.js` puts the machines together, `overview.js`, `live.js` and `settings.js` draw the pages, `switcher.js` is the menu at the top left and `palette.js` the search. `live.js` also draws the readings shown when a machine's dashboard can't open. `npm run assets` copies them into `ui/assets/` with the parts of the dashboard they use ([`fleet-ui.ts`](../tubd/scripts/fleet-ui.ts)), so run it after changing them. `ui/desktop.js` passes in what only Desktop has.
 
 ## Use the full dashboard
 

@@ -1,13 +1,16 @@
-import { onboarding, setupPages, lookClass } from './onboarding.js';
+import { onboarding, setupPages } from './onboarding.js';
 import { serviceTerms, termsVersion } from './assets/services-terms.js';
 import { desktopTools } from './assets/desktop-tools.js';
 import * as hostTerminal from './host.js';
-import { liveScreens, bytes } from './live.js';
-import { palette } from './palette.js';
-import { opens, readable } from './readings.js';
-import { machineMark } from './marks.js';
-import { settingsScreen } from './settings.js';
-import { switcher } from './switcher.js';
+import { sea } from './assets/scene.js';
+import { drawings } from './assets/drawings.js';
+import { lookClass } from './assets/fleet/devices.js';
+import { liveScreens, bytes } from './assets/fleet/live.js';
+import { palette } from './assets/fleet/palette.js';
+import { opens, readable } from './assets/fleet/readings.js';
+import { machineMark } from './assets/fleet/marks.js';
+import { settingsScreen } from './assets/fleet/settings.js';
+import { switcher } from './assets/fleet/switcher.js';
 const $ = (s) => document.querySelector(s);
 const api = window.desktop;
 const esc = (s) =>
@@ -154,9 +157,12 @@ const deviceBadge = (profile, fallback) => lookClass(profile)
   : '<span class="badge">' + icon(fallback) + '</span>';
 const machineBadge = m => machineMark(live.faces().get(m.id), 'badge');
 
-const live = liveScreens({ api, esc, icon, button, primary, getState: () => state, act: (...args) => act(...args), controlNote: () => controlNote(), connectionNote: () => connectionNote() });
+const live = liveScreens({ api, esc, icon, button, primary, drawings, sea, getState: () => state, controlNote: () => controlNote(), connectionNote: () => connectionNote() });
+// Under the shared settings: what only Desktop can change.
+const moreLink = (key, label, image, id = '') => `<button type="button" class="more-link" data-key="${key}" data-id="${esc(id)}">${icon(image)}${label}${icon('chevron-right')}</button>`;
+const settingsLinks = m => !m ? moreLink('defaults', 'Defaults for new machines', 'settings-2') : m.origin?.startsWith('http:') ? moreLink('access', 'Remote control', 'connect', m.id) : '';
 const nativePages = new Set(['overview', 'tubs', 'app', 'settings']);
-const settings = settingsScreen({ api, esc, icon, button, live, getState: () => state, accept: next => accept(next, true), isShown: () => page === 'settings' });
+const settings = settingsScreen({ api, esc, icon, button, live, getState: () => state, accept: next => accept(next, true), isShown: () => page === 'settings', links: settingsLinks });
 // The page of a machine's own dashboard, only while it is on screen.
 const embedded = () => page === 'dashboard' ? state.dashboard : undefined;
 // What the switcher names: the machine whose page or terminal is on screen,
@@ -391,7 +397,7 @@ function fleet() {
       <div class="actions">${add}${button('existing', 'Add existing', 'server')}</div></div>${scene}</section>`
     );
   return header + `<div class="machines">${computerCard()}${machines.map(machine).join('')}</div>
-    ${state.desktopMode === 'remote' && !state.hasController ? `<button type="button" class="more-link" data-key="run-here">${icon('laptop')}Run apps on this computer too${icon('chevron-right')}</button>` : ''}`;
+    ${state.desktopMode === 'remote' && !state.hasController ? moreLink('run-here', 'Run apps on this computer too', 'laptop') : ''}`;
 }
 
 function machine(m) {

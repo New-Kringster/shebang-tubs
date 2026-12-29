@@ -4,7 +4,7 @@ import { readable, shared } from './readings.js';
 
 // One settings page for the whole fleet or for one machine. A switch that is
 // not the same everywhere rests in the middle, and opens to show who differs.
-export function settingsScreen({ api, esc, icon, button, live, getState, accept, isShown }) {
+export function settingsScreen({ api, esc, icon, button, live, getState, accept, isShown, links }) {
   const readings = new Map(), saved = new Map(), pending = new Map(), problems = new Map(), opened = new Set();
   let turn = 0, writes = 0, era = 0, loading = false, problem;
   const scope = () => live.scope;
@@ -155,8 +155,7 @@ export function settingsScreen({ api, esc, icon, button, live, getState, accept,
       ${group('alerts', 'Alerts', 'What you hear about.', of('alert:').map(i => row(i, i.text)))}
       ${group('rules', 'House rules for agents', 'What your agents may do without asking.', of('rule:').map(i => row(i, i.text)))}
       ${group('disks', 'New tubs', 'How new tubs start.', of('disks').map(i => row(i, 'Give each new tub its own disk', 'Keeps one tub from filling the machine.')))}
-      <section class="setting-links" data-part="links">${m?.origin?.startsWith('http:') ? `<button type="button" class="more-link" data-key="access" data-id="${esc(m.id)}">${icon('connect')}Remote control${icon('chevron-right')}</button>` : ''}
-        ${many ? `<button type="button" class="more-link" data-key="defaults">${icon('settings-2')}Defaults for new machines${icon('chevron-right')}</button>` : ''}</section></div>`;
+      <section class="setting-links" data-part="links">${links(m)}</section></div>`;
   }
   function patch() {
     if (isShown()) morph(document.querySelector('main'), draw());
@@ -164,9 +163,9 @@ export function settingsScreen({ api, esc, icon, button, live, getState, accept,
   function handle(key, id) {
     if (key === 'setting-difference') {
       const selector = '.setting-main:has([aria-checked="mixed"]) button.setting-open';
-      for (const row of document.querySelectorAll(selector)) opened.add(row.dataset.id);
+      for (const row of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll(selector))) opened.add(row.dataset.id);
       patch();
-      const first = document.querySelector(selector);
+      const first = /** @type {HTMLElement | null} */ (document.querySelector(selector));
       first?.focus({ preventScroll: true });
       first?.scrollIntoView({ block: 'center' });
       return;

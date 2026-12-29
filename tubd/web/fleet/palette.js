@@ -4,7 +4,7 @@ import { readable } from './readings.js';
 // Search every machine, app and tool by name. Only used where no dashboard
 // supplies its own search.
 export function palette({ esc, icon, getState, faces, tools, choose }) {
-  const dialog = document.querySelector('#palette');
+  const dialog = /** @type {HTMLDialogElement} */ (document.querySelector('#palette'));
   const input = dialog.querySelector('input'), list = dialog.querySelector('ul');
   let rows = [], at = 0;
   function search() {
@@ -60,7 +60,7 @@ export function palette({ esc, icon, getState, faces, tools, choose }) {
       pick(at);
     }
   });
-  dialog.addEventListener('click', event => {
+  dialog.addEventListener('click', (/** @type {any} */ event) => {
     const found = event.target.closest('[data-found]');
     if (found) pick(Number(found.dataset.found));
     else if (event.target === dialog) dialog.close();

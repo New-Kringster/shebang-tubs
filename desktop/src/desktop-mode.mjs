@@ -1,4 +1,4 @@
-import { validLook, defaultIcon } from '../ui/devices.js';
+import { validLook, defaultIcon } from '../ui/assets/fleet/devices.js';
 import { check } from './common.mjs';
 
 // A Desktop's job is a property of this profile. It never follows the user
