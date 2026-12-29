@@ -698,12 +698,15 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   const withMoves = (list: Record<string, unknown>[], mode: string) => (moved.get(mode) ?? []).reduce((now, { host, to, service }) => now.map((t) => ({
     ...t, publics: (t.publics as { service: string; addresses: string[] }[] | undefined)?.map((p) => ({ ...p, addresses: [...p.addresses.filter((a) => a !== host), ...(t.name === to && p.service === service ? [host] : [])] })),
   })), list);
-  /** Whether the CDN is on, once a test has changed it. Off in the cdn-off… states, unable to start in cdn-failed. */
-  const cdnOn = new Map<string, boolean>();
-  const features = (mode: string) => {
-    const on = cdnOn.get(mode) ?? !mode.startsWith('cdn-off'), failed = on && mode === 'cdn-failed';
-    return [{ id: 'cdn', title: 'CDN & Functions', on, state: failed ? 'failed' : on ? 'on' : 'off', ...(failed ? { reason: 'Port 7072 is already in use.' } : {}), ...(on && !failed && mode !== 'empty' ? { losing: '6 links' } : {}) }];
-  };
+  /** Which features are on, once a test has changed them. The CDN is off in the cdn-off… states and can't start in cdn-failed. */
+  const featureOn = new Map<string, boolean>();
+  const features = (mode: string) => [
+    { id: 'cdn', title: 'CDN & Functions', about: 'Public links for files, pages and small functions', losing: '6 links', without: 'will stop working, even in apps, but you’ll keep your files.' },
+    { id: 'registries', title: 'Private registry access', about: 'Use saved logins to download private images for your apps', losing: '2 logins', without: 'will stay saved, but apps that need to download private images won’t deploy or update.' },
+  ].map(({ losing, without, ...f }) => {
+    const on = featureOn.get(`${mode} ${f.id}`) ?? !(f.id === 'cdn' && mode.startsWith('cdn-off')), failed = on && f.id === 'cdn' && mode === 'cdn-failed';
+    return { ...f, on, state: failed ? 'failed' : on ? 'on' : 'off', ...(failed ? { reason: 'Port 7072 is already in use.' } : {}), ...(on && !failed && mode !== 'empty' ? { losing, without } : {}) };
+  });
   /** What an agent asked the owner for, per ask-… state, until the page is opened again. */
   const asks = new Map<string, Record<string, unknown> & { results: unknown[] }>();
   const askOf = (mode: string) => {
@@ -885,7 +888,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         kind: 'owner', username: 'sam@example.com', shebangEmail: 'sam@example.com', methods: { password: false, sherlock: true },
       });
       if (p === '/v1/session' && ownerState(mode)) return json(200, ownerState(mode)!.session);
-      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, modules: { cdn: features(mode)[0]!.state } });
+      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, modules: Object.fromEntries(features(mode).map((f) => [f.id, f.state])) });
       if (p === '/v1/instance' && req.method === 'PUT') {
         const b = await body();
         if (b.name === 'www') return json(409, { error: 'www is reserved; choose another name' });
@@ -900,18 +903,19 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         return json(200, { ...dashAddr(mode), ...(typeof b.name === 'string' ? { name: b.name } : {}), ...(typeof b.dashboardPublic === 'boolean' ? { public: b.dashboardPublic } : {}) });
       }
       if (p === '/v1/modules') {
-        if (mode === 'cdn-off-late') await new Promise((r) => setTimeout(r, 1200));
+        if (mode === 'cdn-off-late' || mode === 'features-late') await new Promise((r) => setTimeout(r, 1200));
         return json(200, features(mode));
       }
-      if (p === '/v1/modules/cdn') {
+      if (p.startsWith('/v1/modules/')) {
+        const id = p.slice('/v1/modules/'.length);
         // Long enough to see it happen.
         if (mode === 'cdn-off-slow') await new Promise((r) => setTimeout(r, 20_000));
         const { on } = await body();
         if (mode.endsWith('-unsaved')) return json(500, { error: 'No space left on the disk.' });
-        if (on && mode === 'cdn-failed') return json(500, { error: 'CDN & Functions didn’t start. Port 7072 is already in use.' });
-        cdnOn.set(mode, !!on);
-        if (mode === 'cdn-shared') activity.unshift({ id: activity[0]!.id + 1, at: new Date().toISOString(), actor: 'owner', summary: `Turned ${on ? 'on' : 'off'} cdn`, feature: 'cdn', ok: true, ms: 12 });
-        return json(200, features(mode)[0]);
+        if (on && mode === 'cdn-failed' && id === 'cdn') return json(500, { error: 'CDN & Functions didn’t start. Port 7072 is already in use.' });
+        featureOn.set(`${mode} ${id}`, !!on);
+        if (mode === 'cdn-shared') activity.unshift({ id: activity[0]!.id + 1, at: new Date().toISOString(), actor: 'owner', summary: `Turned ${on ? 'on' : 'off'} ${id}`, feature: id, ok: true, ms: 12 });
+        return json(200, features(mode).find((f) => f.id === id));
       }
       if (p === '/v1/cdn' && features(mode)[0]!.state !== 'on') return json(409, { error: 'CDN & Functions is off. Turn it on in Settings or with module.set.' });
       if (p === '/v1/cdn') return json(200, mode === 'empty' ? { origin: 'https://cdn-demo.example.com', folders: [], colors: {}, items: [] } : { origin: 'https://cdn-demo.example.com', folders: ['guide', 'guide/images', 'press', 'press/2026', 'press/2026/logos', 'press/drafts'], colors: { press: '#4d9de0', 'press/2026': '#ff6fae', 'press/drafts': '#3ddc97' }, items: [

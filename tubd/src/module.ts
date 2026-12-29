@@ -37,6 +37,8 @@ export interface Module<T extends object = object> {
   id: string;
   /** What people call it. */
   title: string;
+  /** What it is for, on its row in Settings. A few words, no full stop. */
+  about: string;
   actions: readonly ModuleAction<T>[];
   /** Files it kept in the state folder itself from before it was a module. They stay there. */
   older?: readonly string[];
@@ -44,8 +46,10 @@ export interface Module<T extends object = object> {
   start(ctx: ModuleContext): Promise<T> | T;
   /** Removes what outlives Tubs, such as a container. Run when Tubs starts and this is off. */
   clear?(ctx: Pick<ModuleContext, 'use' | 'path' | 'log'>): Promise<void> | void;
-  /** What stops working when it is turned off, such as "12 links". */
+  /** What turning it off touches, such as "12 links". Tubs asks first when there is something. */
   losing?(self: T): string | undefined;
+  /** What happens to that: the rest of the sentence, such as "will stop working." */
+  without?: string;
 }
 
 export const defineModule = <T extends object>(module: Module<T>): Module<T> => module;

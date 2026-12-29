@@ -257,10 +257,6 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `limit` (integer, query, optional): recent alerts to show, default 50
 
-### `GET /v1/registries`
-
-`registries.list`: The private registries tubd signs in to before pulling images: each host and user, never the password.
-
 ### `GET /v1/mesh/hosted/hub`
 
 `mesh.hosted.hub`: On the connected Shebang MESH account. Everything on the hosted head: {endpoint, ready, block, networks, nodes, rules, limits, dns}.
@@ -481,6 +477,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 `ssh.certificate`: Used by `shebang-tubs ssh <machine>`: a certificate for one machine that lasts five minutes, with its addresses and host keys.
 
 - `machine` (string, body): its name
+
+### `GET /v1/registries`
+
+`registries.list`: The private registries tubd signs in to before pulling images: each host and user, never the password.
 
 ## Apps (`apps`)
 
@@ -1487,20 +1487,6 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 - `id` (string, path): the channel
 
-### `PUT /v1/registries`
-
-`registries.set` (sensitive): A login for a private registry (ghcr.io, registry.gitlab.com, docker.io for private Docker Hub images), so tubs can use its images. tubd checks it with the registry first and keeps it in its state folder (mode 600); reads never show the password. Again to change it.
-
-- `host` (string, body): the registry: ghcr.io, registry.gitlab.com, docker.io, or host:port
-- `username` (string, body): the user name
-- `password` (string, body): the password or an access token with read access to packages
-
-### `DELETE /v1/registries/:host`
-
-`registries.remove`: tubd stops signing in to the registry; images already pulled stay.
-
-- `host` (string, path): the registry, as registries.list shows it
-
 ### `POST /v1/mesh/hosted/codes`
 
 `mesh.hosted.codes.create` (sensitive): On the connected Shebang MESH account. A code that puts machines on the hosted head: {code, commands: {unix, join, container}}. {network} (default: default), {name} for one machine, {uses} (1 to 1000; another tubs instance joining needs several), {ttlMinutes} (default 60, up to 30 days).
@@ -1606,6 +1592,20 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 `tub.clerk.claim`: Takes the tub's Clerk app into the owner's Clerk account: {claimed, claimUrl?}.
 
 - `name` (string, path): the tub
+
+### `PUT /v1/registries`
+
+`registries.set` (sensitive): A login for a private registry (ghcr.io, registry.gitlab.com, docker.io for private Docker Hub images), so tubs can use its images. tubd checks it with the registry first and keeps it in its state folder (mode 600); reads never show the password. Again to change it.
+
+- `host` (string, body): the registry: ghcr.io, registry.gitlab.com, docker.io, or host:port
+- `username` (string, body): the user name
+- `password` (string, body): the password or an access token with read access to packages
+
+### `DELETE /v1/registries/:host`
+
+`registries.remove`: tubd stops signing in to the registry; images already pulled stay.
+
+- `host` (string, path): the registry, as registries.list shows it
 
 ## Terminal (`terminal`)
 
@@ -2138,7 +2138,7 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/modules`
 
-`module.list`: Lists features you can turn on or off while the rest of Tubs keeps running. Returns [{id, title, on, state, reason?, losing?}]. on is the requested setting. state is off, starting, on, stopping or failed. reason explains a failure. losing describes what stops working if you turn the feature off.
+`module.list`: Lists features you can turn on or off while the rest of Tubs keeps running. Returns [{id, title, about, on, state, reason?, losing?, without?}]. on is the requested setting. state is off, starting, on, stopping or failed. reason explains a failure. losing and without together say what happens if you turn the feature off.
 
 ### `PUT /v1/modules/:id`
 

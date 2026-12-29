@@ -37,7 +37,6 @@
 //   GET    /v1/downloads/:token           one-time export download
 //   POST   /mcp                           MCP (src/mcp.ts): the same actions as tools
 //   GET    /v1/tubs/:name/terminal        (WebSocket) a terminal, see createUpgradeHandler
-import type { Registries } from './registries.ts';
 import type { Duplex } from 'node:stream';
 import { acceptWebSocket, bridge, refuseUpgrade, type ExecSession } from './terminal.ts';
 import { MAX_OBJECT } from './shared-objects.ts';
@@ -159,8 +158,6 @@ export interface HandlerDeps {
   /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
   telemetry?: Pick<import('./telemetry.ts').Telemetry, 'status' | 'set'>;
   analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic' | 'totals'>;
-  /** Private registry logins (src/registries.ts). */
-  registries?: Pick<Registries, 'list' | 'set' | 'remove'>;
   /** Alerts: their settings, channels and the recent ones. */
   alerts?: Pick<Alerts, 'get' | 'set' | 'addChannel' | 'removeChannel' | 'test'>;
   /** Off-site storage for snapshots: its settings and a test. */

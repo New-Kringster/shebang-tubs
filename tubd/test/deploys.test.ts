@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { after, before, describe, it } from 'node:test';
 import { registry } from '../src/actions/catalog/index.ts';
 import { parseMeta } from '../src/meta.ts';
-import { Registries, registryKey } from '../src/registries.ts';
+import { Registries, registryKey } from '../src/modules/registries/registries.ts';
 import { pulledServicesOf, TubStore } from '../src/store.ts';
 
 describe('required keys', () => {
@@ -140,7 +140,7 @@ describe('registry logins', () => {
 
   it('checks a login with the password on stdin, keeps it privately, and writes it for docker', async () => {
     const conf = path.join(dir, 'docker', 'config.json');
-    const r = new Registries(path.join(dir, 'state'), login, conf);
+    const r = new Registries(path.join(dir, 'state', 'registries.json'), login, conf);
     const v = await r.set('ghcr.io', 'braven', 'ghp_secret', 'owner');
     assert.deepEqual(calls.at(-1), { args: ['login', 'ghcr.io', '--username', 'braven', '--password-stdin'], input: 'ghp_secret' });
     assert.ok(!calls.at(-1)!.args.includes('ghp_secret'), 'never on the command line');
@@ -155,7 +155,7 @@ describe('registry logins', () => {
 
   it('keeps what else is in docker\'s config, puts logins back at start, and forgets one', async () => {
     const conf = path.join(dir, 'docker2', 'config.json');
-    const r = new Registries(path.join(dir, 'state2'), login, conf);
+    const r = new Registries(path.join(dir, 'state2', 'registries.json'), login, conf);
     await r.set('docker.io', 'braven', 'dckr_pat');
     await writeFile(conf, JSON.stringify({ auths: {}, currentContext: 'x' }));
     await r.apply();
@@ -170,7 +170,7 @@ describe('registry logins', () => {
 
   it('keeps nothing when the registry refuses the login', async () => {
     refuse = true;
-    const r = new Registries(path.join(dir, 'state3'), login, path.join(dir, 'docker3', 'config.json'));
+    const r = new Registries(path.join(dir, 'state3', 'registries.json'), login, path.join(dir, 'docker3', 'config.json'));
     await assert.rejects(r.set('ghcr.io', 'braven', 'wrong'), /ghcr\.io did not accept that login: .*denied/);
     assert.deepEqual(await r.list(), []);
     await assert.rejects(r.set('ghcr.io', '', 'x'), /username is required/);

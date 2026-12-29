@@ -1,4 +1,4 @@
-// Turning CDN & Functions off and on in the real dashboard: what it asks, what leaves the sidebar, and its page meanwhile.
+// Turning features off and on in the real dashboard: what each asks, what leaves the sidebar, and the CDN's page meanwhile.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { startMock } from './mock.ts';
@@ -25,8 +25,10 @@ try {
     return labels.includes('CDN & Functions');
   };
 
+  /** The CDN's switch. */
+  const CDN = '.features .switch[aria-label="CDN & Functions"]';
   const page = await open('#/settings/features');
-  const sw = page.locator('.features .switch');
+  const sw = page.locator(CDN);
   await sw.waitFor();
   assert.ok(await inRail(page) && await searched(page));
 
@@ -40,7 +42,7 @@ try {
 
   await sw.click();
   await page.locator('.confirm-dialog .btn-danger').click();
-  await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('.features .switch')?.checked);
+  await page.waitForFunction((at) => !document.querySelector<HTMLInputElement>(at)?.checked, CDN);
   assert.equal(await inRail(page), false, 'its page leaves the sidebar');
   assert.equal(await searched(page), false, 'and the search');
 
@@ -50,6 +52,27 @@ try {
   await page.locator('.cdn-off .btn').click();
   await page.locator('.cdn-item').first().waitFor();
   assert.ok(await inRail(page) && await searched(page));
+
+  // Every feature says in its own words what it is for and what turning it off does. This one has no page to hide.
+  await page.evaluate(() => { location.hash = '#/settings/features'; });
+  const logins = page.locator('.features .switch[aria-label="Private registry access"]');
+  await logins.waitFor();
+  assert.match(await page.locator('.features').innerText(), /Use saved logins to download private images for your apps/);
+  await logins.click();
+  assert.match(await page.locator('.confirm-dialog').innerText(), /Private registry access[\s\S]*2 logins will stay saved, but apps/);
+  await page.locator('.confirm-dialog .btn-danger').click();
+  await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('.features .switch[aria-label="Private registry access"]')?.checked);
+  assert.ok(await sw.isChecked() && await inRail(page));
+  await logins.click();
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>('.features .switch[aria-label="Private registry access"]:not(:disabled)')?.checked);
+
+  // The rows take the space that was kept for them.
+  const slow = await open('#/settings/features', 'features-late');
+  await slow.locator('.features [aria-busy]').waitFor();
+  const tall = () => slow.locator('.features').evaluate((el) => el.getBoundingClientRect().height);
+  const kept = await tall();
+  await slow.locator(CDN).waitFor();
+  assert.ok(Math.abs(await tall() - kept) <= 1, `${kept}px were kept, and the rows take ${await tall()}px`);
 
   // After a reload the sidebar is right from the first draw.
   const off = await open('#/tubs', 'cdn-off');
@@ -73,17 +96,17 @@ try {
   await library.locator('.cdn-item').first().waitFor();
   await here.locator('.rail [data-nav=cdn]').waitFor();
   const elsewhere = (on: boolean) => there.evaluate((on) => fetch('/v1/modules/cdn', { method: 'PUT', headers: { 'content-type': 'application/json', 'x-tubd-csrf': '1' }, body: JSON.stringify({ on }) }).then((r) => r.status), on);
-  await there.locator('.features .switch').waitFor();
+  await there.locator(CDN).waitFor();
   assert.equal(await elsewhere(false), 200);
   await Promise.all([
     here.locator('.rail [data-nav=cdn]').waitFor({ state: 'hidden' }),
-    there.waitForFunction(() => !document.querySelector<HTMLInputElement>('.features .switch')?.checked),
+    there.waitForFunction((at) => !document.querySelector<HTMLInputElement>(at)?.checked, CDN),
     library.locator('.cdn-off h1:text("is off")').waitFor(),
   ]);
   await elsewhere(true);
   await Promise.all([
     here.locator('.rail [data-nav=cdn]').waitFor(),
-    there.waitForFunction(() => document.querySelector<HTMLInputElement>('.features .switch')?.checked),
+    there.waitForFunction((at) => document.querySelector<HTMLInputElement>(at)?.checked, CDN),
     library.locator('.cdn-item').first().waitFor(),
   ]);
 
@@ -99,15 +122,15 @@ try {
 
   // A choice that can't be saved says so, and the switch goes back.
   const full = await open('#/settings/features', 'cdn-unsaved');
-  await full.locator('.features .switch').click();
+  await full.locator(CDN).click();
   await full.locator('.confirm-dialog .btn-danger').click();
   await full.locator('.confirm-dialog :text("No space left")').waitFor();
   await full.keyboard.press('Escape');
-  assert.ok(await full.locator('.features .switch').isChecked());
+  assert.ok(await full.locator(CDN).isChecked());
   const fullOff = await open('#/settings/features', 'cdn-off-unsaved');
-  await fullOff.locator('.features .switch').click();
+  await fullOff.locator(CDN).click();
   await fullOff.locator('.toast:has-text("No space left")').waitFor();
-  assert.equal(await fullOff.locator('.features .switch').isChecked(), false);
+  assert.equal(await fullOff.locator(CDN).isChecked(), false);
   assert.deepEqual(errors, []);
   console.log('Features turn off and on, and their pages follow');
 } finally {

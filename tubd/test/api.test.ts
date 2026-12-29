@@ -291,11 +291,6 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
       agents,
       settings,
       store,
-      registries: {
-        list: async () => [{ host: 'ghcr.io', username: 'braven', setAt: '' }],
-        set: async (host, username, password) => (calls.push(`registry ${host} ${username} ${password.length}`), { host, username, setAt: '' }),
-        remove: async (host) => (calls.push(`unregistry ${host}`), { removed: host }),
-      },
       auth,
       web: await WebAssets.load(webDir),
       downloads: new Downloads(),
@@ -832,17 +827,14 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await fetch(base + '/v1/hooks/deploy/notes', { headers: { authorization: 'Bearer tubh_good' } })).status, 401, 'only POST: a GET is an ordinary API call with a wrong key');
   });
 
-  it('redeploys, makes deploy hooks and keeps registry logins through the API', async () => {
+  it('redeploys and makes deploy hooks through the API', async () => {
     calls.splice(0);
     assert.equal((await req('POST', '/v1/tubs/notes/redeploy', { headers: key(), body: { noCache: true } })).status, 200);
     const hook = await req('POST', '/v1/tubs/notes/hook', { headers: key() });
     assert.equal(hook.status, 200);
     assert.equal(((await hook.json()) as { path: string }).path, '/v1/hooks/deploy/notes');
     assert.equal((await req('DELETE', '/v1/tubs/notes/hook', { headers: key() })).status, 200);
-    assert.deepEqual(((await (await req('GET', '/v1/registries', { headers: key() })).json()) as { registries: unknown[] }).registries, [{ host: 'ghcr.io', username: 'braven', setAt: '' }]);
-    assert.equal((await req('PUT', '/v1/registries', { headers: owner(), body: { host: 'ghcr.io', username: 'braven', password: 'ghp_secret' } })).status, 200);
-    assert.equal((await req('DELETE', '/v1/registries/ghcr.io', { headers: owner() })).status, 200);
-    assert.deepEqual(calls.splice(0), ['redeploy notes nocache', 'hook notes', 'unhook notes', 'registry ghcr.io braven 10', 'unregistry ghcr.io']);
+    assert.deepEqual(calls.splice(0), ['redeploy notes nocache', 'hook notes', 'unhook notes']);
   });
 
   it('takes GitHub pushes only when signed with the webhook secret, without a session or CSRF header', async () => {
