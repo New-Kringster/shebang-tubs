@@ -2239,7 +2239,7 @@ joins the parts. The code is at tag `archive/shared-volumes`, and
 ## Tub leaders and fleet services
 
 Full Tubs hosts the ordinary controller. Remote control keeps the Desktop
-tools for development and managing other machines. A **Tub leader**
+tools for managing other machines. A **Tub leader**
 coordinates membership, shared defaults and available services. A **node**
 can host the same apps. A role has no bearing on SSH, sudo, app control,
 whether a dashboard is public or whether an app should start. The separate

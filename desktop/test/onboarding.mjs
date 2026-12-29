@@ -128,7 +128,7 @@ async function capture(name, fit = false) {
   }
 }
 try {
-  await launch('development');
+  await launch('remote');
   await title('How will you use Tubs?');
   assert(await page.isChecked('[name=mode][value=remote]'), 'Remote control is ready to go');
   assert(!(await page.locator('nav').isVisible()));
@@ -194,7 +194,7 @@ try {
   await connect.getByText('Find the machines linked to your account', { exact: true }).waitFor();
   await page.getByText('Enter your leader’s dashboard address', { exact: true }).waitFor();
   assert.equal(await connect.locator('.badge img').getAttribute('src'), 'assets/connect.svg');
-  assert.equal(await page.getByRole('button', { name: /Open Fleet|Start developing/ }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /Open Fleet/ }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Setup later' }).count(), 1);
   assert((await connect.boundingBox()).height > (await page.locator('[data-key=setup-direct]').boundingBox()).height);
   await capture('remote', true);
@@ -204,26 +204,8 @@ try {
   await click('setup-later');
   await title('Machines');
   assert.equal(logins, 0);
-  await page.getByRole('button', { name: 'Start developing' }).click();
-  await title('Develop');
   assert.equal((await read()).computer, undefined);
   assert.equal((await read()).desktopMode, 'remote');
-  await capture('develop');
-  await page.fill('#create input', 'ocean-site');
-  await page.locator('#create button').click();
-  await title('ocean-site');
-  const opened = app.waitForEvent('window', { timeout: 8000 });
-  await click('preview');
-  const preview = await opened;
-  await preview.waitForURL('https://preview.invalid/**', { timeout: 8000 });
-  assert.equal(await preview.locator('h1').textContent(), 'ocean-site');
-  assert.equal(await preview.evaluate(() => typeof window.desktop), 'undefined');
-  await preview.close();
-  await click('agentBrief');
-  const brief = await app.evaluate(({ clipboard }) => clipboard.readText());
-  assert(brief.includes('ocean-site') && brief.includes('deployment to me') && !brief.includes('test-account'));
-  assert.equal(await page.locator('#target').count(), 0);
-  await capture('project');
   await click('defaults');
   await capture('mode');
   await click('change-mode');
@@ -233,7 +215,7 @@ try {
   assert.equal((await read()).desktopMode, 'remote');
   assert.equal(logins, 0);
   await assert.rejects(stat(join(profile, 'this-computer.json')), { code: 'ENOENT' });
-  await launch('development');
+  await launch('remote');
   await title('Machines');
   assert.equal((await read()).computer, undefined);
   assert.equal(await page.locator('[data-key=startHere], [data-key=checkHere]').count(), 0);
@@ -241,7 +223,7 @@ try {
   const saved = JSON.parse(await readFile(join(profile, 'fleet.json')));
   assert.equal(saved.desktopMode, 'remote');
   assert(!JSON.stringify(saved.defaults).includes('remote'));
-  console.log('Remote development, local project handoff, switch cancellation and restart passed.');
+  console.log('Remote control without an account, switch cancellation and restart passed.');
   await launch('account');
   await choose('remote');
   await click('signIn');

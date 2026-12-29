@@ -29,7 +29,7 @@ export function onboarding({ icon, esc, button, primary, submit, logo, scene, te
     return `<div class="welcome">
       <section class="welcome-art panel"><div>${logo}<h1>How will you use Tubs?</h1></div>${scene}</section>
       <form id="choose-mode"><div class="roles" role="radiogroup" aria-label="How will you use Tubs?">
-        ${option('remote', 'Remote control', 'Manage apps on your other machines. Build projects here and deploy them there.')}
+        ${option('remote', 'Remote control', 'Manage apps on your other machines.')}
         ${option('full', 'Full Tubs', 'Manage your other machines and run apps on this computer too. Tubs sets up Docker for you.')}
       </div>
       <div class="welcome-actions">${state.desktopMode ? button('setup-cancel', 'Cancel', '', 'quiet') : '<small>You can change this later.</small>'}${submit('Continue')}</div></form>

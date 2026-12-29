@@ -19,7 +19,7 @@ add sign-in to any tub without asking you for keys.
 ## Desktop and headless setup
 
 The [Desktop development build](desktop/README.md) can run private apps here
-or deploy them to another machine. **Full Tubs → Set up Docker** installs a
+and manage your other machines. **Full Tubs → Set up Docker** installs a
 background Docker Engine. You can also keep using an existing local engine.
 **Remote control** skips Docker setup. Both modes include Fleet for managing
 other Desktops and headless installations. For a new Linux server, use the

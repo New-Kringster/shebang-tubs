@@ -2,10 +2,9 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 
 // Only errors written here for people may cross IPC. Transport and parser
-// errors can contain credentials, server-supplied text or project contents.
+// errors can contain credentials, or server-supplied text.
 export class Notice extends Error {}
 export class Unreachable extends Notice {}
-export class NameTaken extends Notice {}
 export function check(condition, message = 'Check the details and try again.') {
   if (!condition) throw new Notice(message);
 }

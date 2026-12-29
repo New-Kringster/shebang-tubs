@@ -21,7 +21,6 @@ import { AccountStore, SessionExpired } from './account-store.mjs';
 import { Nearby } from './nearby.mjs';
 import { PairOffer } from './offer.mjs';
 import { Pairing } from './pairing.mjs';
-import { agentBrief, createSite, Development } from './project.mjs';
 
 const here = import.meta.dirname;
 const entry = pathToFileURL(join(here, '../ui/index.html')).href;
@@ -34,26 +33,6 @@ function protect(win) {
   const target = wc.session;
   target.on('will-download', block);
   win.on('closed', () => target.removeListener('will-download', block));
-}
-
-function preview(project) {
-  check(project?.summary.preview);
-  const partition = 'preview-' + randomUUID();
-  const s = session.fromPartition(partition);
-  s.protocol.handle('https', (req) => project.respond(req.url));
-  s.webRequest.onBeforeRequest((details, next) => next({ cancel: !details.url.startsWith('https://preview.invalid/') }));
-  const win = new BrowserWindow({
-    title: 'Local preview',
-    width: 900,
-    height: 650,
-    webPreferences: { ...isolated, partition },
-  });
-  protect(win);
-  win.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith('https://preview.invalid/')) event.preventDefault();
-  });
-  win.on('closed', () => s.protocol.unhandle('https'));
-  return win.loadURL('https://preview.invalid/');
 }
 
 export async function run({
@@ -120,7 +99,6 @@ export async function run({
     portalUrl,
     gateways,
   );
-  const development = new Development();
   fleet.remoteOnly = desktopMode === 'remote';
   let leaderSync;
   let account, sync, expiredSync, job, busy, quitting, copied, timer;
@@ -182,8 +160,6 @@ export async function run({
       available: !!begin,
       nearbyEnabled: watchNearby ? !data.ignoreNearby : undefined,
       hints: nearby.view(),
-      project: development.project?.summary,
-      review: development.review,
       remote: !!account && !paused,
       remembered,
       unavailable,
@@ -197,9 +173,6 @@ export async function run({
     const attached = pair.view()?.address;
     if (attached) nearby.mute(nearby.view().filter(h => h.address === attached).map(h => h.key));
     updateOffer();
-  }
-  async function pick() {
-    return (await dialog.showOpenDialog(win, { properties: ['openDirectory'] })).filePaths[0];
   }
   async function confirm(message, detail, label) {
     const answer = await dialog.showMessageBox(win, {
@@ -227,7 +200,7 @@ export async function run({
   // A search selection can open a tab. Only the trusted picker knows
   // about other machines. The page cannot supply an instance or arguments.
   const dashboard = new Dashboard(win, changed, open, confirm, (key, id) => {
-    if (!quitting && !busy && !pair.pending && !development.review && dashboard.state?.id === id)
+    if (!quitting && !busy && !pair.pending && dashboard.state?.id === id)
       win.webContents.send('choose', key, id);
   }, id => fleet.invalidateList(id), (id, step) => {
     const machine = data.machines.find(m => m.owned && m.id === id);
@@ -701,7 +674,7 @@ export async function run({
     if (!win.isDestroyed()) win.webContents.send('choose', key, id);
   });
   function updateOffer() {
-    offer.update(!!(quitting || busy || configuring || dashboard.parked === 'sheet' || ssh.session || pair.pending || development.review ||
+    offer.update(!!(quitting || busy || configuring || dashboard.parked === 'sheet' || ssh.session || pair.pending ||
       !win.isFocused() || Date.now() < quietUntil));
   }
   function listenNearby() {
@@ -858,7 +831,7 @@ export async function run({
       refresh(true);
     },
     async desktopSetup({ action, name, separate, device: input, address, role, source, syncDefaults, remote, automatic }) {
-      check(localServer && !pair.pending && !development.review && !startingHere, 'Wait for setup to finish.');
+      check(localServer && !pair.pending && !startingHere, 'Wait for setup to finish.');
       if (action === 'open') {
         configuring = true;
         return;
@@ -1127,7 +1100,7 @@ export async function run({
       dashboard.park(hidden === true ? 'sheet' : hidden);
     },
     navigate({ id, key }) {
-      check(!pair.pending && !development.review && dashboard.navigate(id, key),
+      check(!pair.pending && dashboard.navigate(id, key),
         'This page is no longer available. Reopen the machine in Fleet.');
     },
     expandRail(expanded) {
@@ -1390,39 +1363,6 @@ export async function run({
         persist();
       }
       await session.fromPartition('persist:machine-' + id).clearStorageData();
-      development.review = null;
-    },
-    async project({ action, name }) {
-      check(['new', 'open', 'reload'].includes(action));
-      const folder = action === 'reload' ? development.project?.summary.folder : await pick();
-      if (!folder) return;
-      await development.load(action === 'new' ? await createSite(folder, name) : folder);
-    },
-    async folder() {
-      check(development.project);
-      check(!(await shell.openPath(development.project.summary.folder)), 'Couldn’t open the project folder.');
-    },
-    agentBrief() {
-      check(development.project && !development.review);
-      clipboard.writeText(agentBrief(development.project.summary));
-    },
-    async preview() {
-      await development.reload();
-      return preview(development.project);
-    },
-    async review(id) {
-      development.review = null;
-      if (id) {
-        await development.reload();
-        // Whether this adds a tub or updates one has to be known by now.
-        const row = fleet.row(id);
-        if (!row.tubs) await fleet.inspect(row, true).catch(() => {});
-        development.prepare(fleet, id);
-      }
-    },
-    deploy(nonce) {
-      // The review on screen named the machine, the files and what they replace.
-      return development.deploy(fleet, nonce);
     },
   };
 
@@ -1464,7 +1404,7 @@ export async function run({
     if (readyToClose) return;
     event.preventDefault();
     if (quitting) return;
-    if (startingHere || ['finish', 'deploy'].includes(busy)) {
+    if (startingHere || busy === 'finish') {
       dialog.showMessageBox(win, { message: 'Wait for this operation to finish before closing Desktop.' });
       return;
     }
