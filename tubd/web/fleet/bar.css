@@ -9,6 +9,9 @@
   flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 30%;
   background: color-mix(in srgb, var(--device-color) 14%, var(--well));
 }
+/* One that the dashboard draws itself: any icon, or a picture. */
+.device-look.own { background: #131313; overflow: hidden; }
+.device-look.own::before { display: none; }
 .device-look::before { content: ''; width: 56%; height: 56%; background: var(--device-color); mask: var(--mark) center / contain no-repeat; }
 .look-laptop { --mark: url("devices/laptop.svg"); }
 .look-monitor { --mark: url("devices/monitor.svg"); }

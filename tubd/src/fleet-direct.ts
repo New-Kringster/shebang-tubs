@@ -164,10 +164,12 @@ export class DirectFleet {
   }
   status() {
     const d = this.data;
+    const at = new Map([...d.peers, ...d.standbys ?? []].map(p => [p.id, p.address]));
+    if (d.parent) at.set(d.parent.id, d.parent.origin);
     return {
       group: this.group, lead: this.lead, joined: this.joined, address: this.address, online: !this.joined || !!this.using,
       active: this.using && { name: this.using.name, id: this.using.id },
-      members: d.members.filter(m => m.id !== this.self).map(m => ({ id: m.id, name: m.name, role: m.role, profile: m.profile })),
+      members: d.members.filter(m => m.id !== this.self).map(m => ({ id: m.id, name: m.name, role: m.role, profile: m.profile, address: at.get(m.id) })),
       conflict: !!d.conflict, pending: d.pending !== undefined,
     };
   }

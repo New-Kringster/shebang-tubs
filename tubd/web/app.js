@@ -19,6 +19,7 @@ import { desktopTools } from './desktop-tools.js';
 import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
 import { machineList } from './machines.js';
 import { fleetMap } from './fleet-map.js';
+import { machineMenu } from './nearby.js';
 import { FULL, LIGHT } from './logos.js';
 import { paleColor, tubColor } from './tub-look.js';
 import { RULE_NAMES } from './rule-names.js';
@@ -333,7 +334,26 @@ const side = /** @type {HTMLElement} */ (document.querySelector('.nav'));
 /** @param {boolean} on */
 function chrome(on) {
   side.hidden = !on;
+  if (!on) {
+    askedFleet = undefined;
+    machines.forget();
+  }
+  showMachines();
 }
+/** The menu to the owner's other machines, once there are any. */
+const machines = machineMenu({
+  places: async (here) => {
+    /** @type {[ProjectFleet, Leadership | null]} */
+    const [fleet, leader] = await Promise.all([fleetWithLooks(),
+      api('GET', '/v1/leader').catch((err) => { if (err instanceof ApiError && err.status === 404) return null; throw err; })]);
+    return tubsPlaces(here, fleet, leader);
+  },
+  mark: (m) => {
+    const look = m.id === 'here' ? m.profile : safeLook(m.profile);
+    return look?.icon || look?.iconUrl ? dashboardMark(look) : undefined;
+  },
+});
+const showMachines = () => machines.show(!side.hidden && !document.body.classList.contains('onboarding'));
 
 /** @param {...Node} nodes */
 function render(...nodes) {
@@ -3906,6 +3926,14 @@ let homeName = '';
 /** @typedef {{id?:string, name:string, url?:string, online?:boolean, version?:string, profile?:IconLook, tubs?:{name:string,mesh?:string}[]}} ProfilePeer */
 /** @typedef {{instances?:ProfilePeer[], workers?:ProfilePeer[]}} ProjectFleet */
 
+/** @type {{ at: number, answer: Promise<ProjectFleet> } | undefined} */
+let askedFleet;
+/** The fleet with everyone's pictures. This asks every worker, so whoever wants it again within `age` gets the same answer. */
+function fleetWithLooks(age = 120_000) {
+  if (!askedFleet || Date.now() - askedFleet.at >= age) askedFleet = { at: Date.now(), answer: api('GET', '/v1/fleet?profiles=true') };
+  return askedFleet.answer;
+}
+
 /** Load portraits independently so an unreachable worker never holds up the page. */
 function projectProfiles() {
   /** @type {Promise<ProjectFleet> | undefined} */
@@ -3914,7 +3942,7 @@ function projectProfiles() {
   const load = () => {
     if (!pending || Date.now() >= expires) {
       expires = Date.now() + 120000;
-      pending = api('GET', '/v1/fleet?profiles=true').catch(() => ({}));
+      pending = fleetWithLooks().catch(() => ({}));
     }
     return pending;
   };
@@ -13037,6 +13065,7 @@ function updateHomeMark(inst) {
   const overview = document.querySelector('[data-nav=overview]');
   overview?.querySelector('.instance-mark')?.remove();
   overview?.append(dashboardMark(inst.profile));
+  machines.is(inst);
 }
 
 /** @param {IconLook & {name: string}} target @param {(() => Promise<void>) | undefined} refresh @param {boolean} [instance]
@@ -13586,7 +13615,7 @@ function connectRoute(name, computer, linked, broken = false, peer = 'Fleet') {
 /** @typedef {{role?: string, source: string, active?: string, online: boolean,
  * web?: { domain?: string, apps: {name:string, enabled:boolean, available:boolean, url?:string}[] },
  * direct: {joined: boolean, pending: boolean, conflict: boolean, address?: string,
- * members: {id:string, name:string, role?:string, profile?:IconLook}[]} }} Leadership */
+ * members: {id:string, name:string, role?:string, profile?:IconLook, address?:string}[]} }} Leadership */
 
 /** What Connect knows of the fleet, for the map above it.
  * @typedef {{ show?: (st: FleetConnection, leader: Leadership | undefined, refresh: () => void) => void }} FleetLink */
@@ -17659,13 +17688,13 @@ function assistantMarks(tools, name) {
 }
 
 /** Where Tubs is known to run: here, on fleet workers and members, and on the account's other instances.
- * @param {Instance | undefined} inst @param {ProjectFleet} fleet @param {Leadership | null} [leader] @returns {import('./machines.js').Place[]} */
+ * @param {{ name?: string, profile?: IconLook } | undefined} inst @param {ProjectFleet} fleet @param {Leadership | null} [leader] @returns {import('./machines.js').Place[]} */
 const tubsPlaces = (inst, fleet, leader) => [
   ...inst ? [{ kind: /** @type {const} */ ('here'), name: inst.name || 'tub', profile: inst.profile }] : [],
   ...(fleet.workers ?? []).map((w) => ({ kind: /** @type {const} */ ('worker'), id: w.id, name: w.name || bare(w.url ?? '').split(/[:/]/)[0] || 'tub',
-    online: w.online, version: w.version, count: w.tubs?.length, profile: w.profile })),
-  ...(leader?.direct.members ?? []).map((m) => ({ kind: /** @type {const} */ ('member'), member: m.id, name: m.name, role: m.role, profile: m.profile })),
-  ...(fleet.instances ?? []).map((x) => ({ kind: /** @type {const} */ ('other'), name: x.name, profile: x.profile })),
+    online: w.online, version: w.version, count: w.tubs?.length, profile: w.profile, url: w.url })),
+  ...(leader?.direct.members ?? []).map((m) => ({ kind: /** @type {const} */ ('member'), member: m.id, name: m.name, role: m.role, profile: m.profile, address: m.address })),
+  ...(fleet.instances ?? []).map((x) => ({ kind: /** @type {const} */ ('other'), account: x.id, name: x.name, profile: x.profile })),
 ];
 
 /** The picture chosen in Personalize where Tubs runs on this machine. @param {import('./machines.js').Shown} m */
@@ -17719,7 +17748,7 @@ function fleetOverview() {
       if (late) slow = Date.now();
       await Promise.all([
         read('inst', api('GET', '/v1/instance')), read('ssh', api('GET', '/v1/ssh')), read('tubs', api('GET', '/v1/tubs')),
-        ...(late ? [read('tunnel', api('GET', '/v1/tunnel')), read('net', network()), read('fleet', api('GET', '/v1/fleet?profiles=true')),
+        ...(late ? [read('tunnel', api('GET', '/v1/tunnel')), read('net', network()), read('fleet', fleetWithLooks(5000)),
           read('leader', api('GET', '/v1/leader')), read('relay', api('GET', '/v1/relay/settings'))] : []),
       ]);
     }
@@ -17747,7 +17776,7 @@ function agentList(link) {
   // An offline worker takes a while to give up on, so this is asked far less often than the rest.
   const look = () => {
     looked = Date.now();
-    return api('GET', '/v1/fleet?profiles=true').then((f) => { fleet = f; return draw(); }).catch(() => undefined);
+    return fleetWithLooks(5000).then((f) => { fleet = f; return draw(); }).catch(() => undefined);
   };
   void look();
   if (link) link.show = (_st, lead, again) => { leader = lead; reread = again; void draw().catch(() => undefined); };
@@ -18223,6 +18252,7 @@ function route() {
   document.body.dataset.page = welcome ? 'welcome' : section;
   // First-run setup has no side menu, so a stray click can't leave it; Open dashboard and Done are the ways out.
   document.body.classList.toggle('onboarding', !!welcome);
+  showMachines();
   const go = () => {
     const show = fleet ? showFleet(fleet[1]) : connect
       ? finishCloudflare(new URLSearchParams(connect[1]))
@@ -18293,6 +18323,7 @@ async function start() {
         history.replaceState(null, '', '/#/settings/services');
       }
     } catch {}
+    await machines.ready();
     chrome(true);
     if (receiptTimer === undefined) {
       await pullReceipts();

@@ -32,6 +32,16 @@ it('shows a machine once when several lists have it', () => {
   assert.deepEqual(only?.tubs, { kind: 'worker', id: 'w', name: 'office', online: true, version: '0.67.0', member: 'm', role: 'node' });
 });
 
+it('keeps another machine of the account with this instance’s name apart', () => {
+  assert.deepEqual(seen([], [{ kind: 'here', name: 'tub' }, { kind: 'other', name: 'tub', account: 'a' }]), [['tub', 'here', true], ['tub', 'other', true]]);
+});
+
+it('takes from one list what another leaves out', () => {
+  const profile = { icon: 'rocket', color: '#9b7bff' };
+  const [only] = oneEach([], [{ kind: 'worker', id: 'w', name: 'office', online: false, count: 0, profile: undefined }, { kind: 'other', name: 'office', account: 'a', profile }]);
+  assert.deepEqual(only?.tubs, { kind: 'worker', id: 'w', name: 'office', online: false, count: 0, account: 'a', profile });
+});
+
 it('keeps a fleet member with this instance’s name apart, and this instance first', () => {
   assert.deepEqual(seen([machine('1', 'macbook')], [{ kind: 'here', name: 'studio' }, { kind: 'member', member: 'm', name: 'studio' }]),
     [['studio', 'here', true], ['macbook', undefined, false], ['studio', 'member', true]]);

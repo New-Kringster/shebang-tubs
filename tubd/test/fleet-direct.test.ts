@@ -141,6 +141,11 @@ test('direct standby takes over, serves a new revision and hands back on recover
   await second.link.tick();
   assert.deepEqual(second.link.preferences(), { ...change, revision: 1 });
   assert.deepEqual(worker.routes.at(-1)?.map(c => c.name), ['studio', 'backup']);
+  // Where each one's dashboard is, for as far as this machine was told.
+  const known = (m: typeof main) => Object.fromEntries(m.link.status().members.map(({ name, address }) => [name, address]));
+  assert.deepEqual(known(worker), { studio: main.address, backup: second.address });
+  assert.deepEqual(known(second), { studio: main.address, garden: undefined });
+  assert.deepEqual(known(main), { backup: second.address, garden: undefined });
   down.add(main.address);
   await second.link.tick();
   await worker.link.tick();

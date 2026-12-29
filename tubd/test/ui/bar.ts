@@ -66,6 +66,17 @@ const names: [string, () => Promise<void>][] = [
       assert.equal((await chosen(page)).at(-1), id);
     }
   }],
+  ['the button says its menu is open for as long as it is', async () => {
+    const page = await open('#/', { id: 'a', machines: fleet });
+    await page.click(picker);
+    await show(page, { id: 'a', machines: fleet.slice(0, 2) });
+    assert.equal(await page.locator(menu + ' b').count(), 3);
+    assert.equal(await page.getAttribute(picker, 'aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.getAttribute(picker, 'aria-expanded'), 'false');
+    await show(page, { id: 'a', machines: fleet });
+    assert.equal(await page.getAttribute(picker, 'aria-expanded'), 'false');
+  }],
   ['alone, there is nothing to switch to', async () => {
     const page = await open('#/tubs', { id: 'a', machines: [studio], minutes: 58 });
     await page.click(picker);

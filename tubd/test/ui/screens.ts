@@ -463,6 +463,11 @@ export const SCREENS: Screen[] = [
     await p.click('#machine-switcher');
     await p.waitForSelector('#switch-menu:popover-open');
   } },
+  // A machine's own page, when Tubs knows of others.
+  { name: 'machine-menu', mode: 'fleet-all', hash: '#/', ready: '#machine-switcher b', screenOnly: true, then: async p => {
+    await p.click('#machine-switcher');
+    await p.waitForSelector('#switch-menu:popover-open');
+  } },
   { name: 'bar-ending', mode: 'mesh-own', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async p => {
     await showBar(p, { id: 'a', machines: NEAR, minutes: 4 });
     await p.waitForSelector('.time-left:not([hidden])');

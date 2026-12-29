@@ -5,8 +5,8 @@ import { readable } from './readings.js';
 
 // The mark at the top left says which machine is on screen. The same mark
 // opens this menu to change it, or to look at every machine at once. `more` is
-// what an app adds at its end.
-export function switcher({ api, esc, icon, live, getState, viewing, embedded, more = () => '' }) {
+// what an app adds at its end, and `face` how it draws a machine.
+export function switcher({ api, esc, icon, live, getState, viewing, embedded, more = () => '', face = (m, look) => machineMark(look) }) {
   const menu = /** @type {HTMLElement} */ (document.querySelector('#switch-menu'));
   const still = /** @type {HTMLCanvasElement} */ (document.querySelector('#still'));
   let shown = false, dismissed = false, choosing = false, holding, held = false, turn = 0;
@@ -16,10 +16,10 @@ export function switcher({ api, esc, icon, live, getState, viewing, embedded, mo
     const state = getState(), id = viewing(), m = state.machines.find(m => m.id === id);
     const away = embedded()?.away && embedded().origin;
     const [mark, name, detail] = away ? [machineMark(live.faces().get(id)), '', away] :
-      m ? [machineMark(live.faces().get(id)), m.name, m.here ? 'This computer' : ''] :
+      m ? [face(m, live.faces().get(id)), m.name, m.here ? 'This computer' : ''] :
       [state.machines.length ? fleetMark(live.faces()) : machineMark({ ...defaultIcon, icon: 'server' }), 'Fleet', state.machines.length ? state.machines.length + (state.machines.length === 1 ? ' machine' : ' machines') : ''];
     const label = 'Viewing ' + (away || name) + '. Switch machine';
-    return `<button id="machine-switcher" data-key="switch" class="picker" type="button" aria-haspopup="menu" aria-controls="switch-menu"
+    return `<button id="machine-switcher" data-key="switch" class="picker" type="button" aria-haspopup="menu" aria-controls="switch-menu" aria-expanded="${shown}"
         title="Switch machine" aria-label="${esc(label)}">${mark}
       <span class="instance-info" data-instance="${esc(id)}">${name ? `<b>${esc(name)}</b>` : ''}${detail ? `<small${away ? ' class="provider"' : ''}>${esc(detail)}</small>` : ''}</span>${icon('chevron-down')}</button>`;
   }
@@ -30,7 +30,7 @@ export function switcher({ api, esc, icon, live, getState, viewing, embedded, mo
     const item = (id, mark, name, small, tone, score) => `<button type="button" role="menuitemradio" tabindex="-1" aria-checked="${id === now}" data-key="scope" data-id="${esc(id)}" data-part="${esc(id)}">
       ${mark}<span><b>${esc(name)}</b><small${tone ? ` data-tone="${tone}"` : ''}>${tone ? '<i></i>' : ''}${esc(small)}</small></span><em>${score}</em>${id === now ? icon('check') : ''}</button>`;
     return `${machines.length > 1 ? item('fleet', fleetMark(live.faces()), 'Fleet', 'All ' + machines.length + ' machines together', '', percent(busiest?.peak)) + '<hr data-part="line">' : ''}
-      ${rows.map(r => item(r.m.id, machineMark(r.look), r.m.name, (r.m.here ? 'This computer · ' : '') + r.text, r.tone, percent(r.peak))).join('')}
+      ${rows.map(r => item(r.m.id, face(r.m, r.look), r.m.name, (r.m.here ? 'This computer · ' : '') + r.text, r.tone, percent(r.peak))).join('')}
       ${machines.length ? '<hr data-part="end">' : ''}
       <button type="button" role="menuitem" tabindex="-1" class="plain" data-key="add" data-part="add">${icon('plus')}<span>Add machine</span></button>
       ${hints?.length && !pairing ? `<button type="button" role="menuitem" tabindex="-1" class="plain" data-key="nearby" data-part="nearby">${icon('radio')}<span>${hints.length} nearby</span></button>` : ''}${more()}`;

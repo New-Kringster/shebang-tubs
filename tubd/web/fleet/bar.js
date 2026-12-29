@@ -1,3 +1,5 @@
+import { validLook } from './devices.js';
+import { machineMark } from './marks.js';
 import { looks } from './readings.js';
 import { morph } from './morph.js';
 import { switcher } from './switcher.js';
@@ -16,11 +18,12 @@ const shapes = {
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[name]}</svg>`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 
-/** @typedef {{ id: string, name: string, status: 'Online' | 'Offline' | 'Disabled', profile?: { icon: string, color: string } }} Near */
+/** @typedef {{ id: string, name: string, status: 'Online' | 'Offline' | 'Disabled', says?: string, profile?: { icon: string, color: string } }} Near `says` takes the place of a state that isn't known. */
 /** @typedef {{ id: string, machines: Near[], until?: number }} Shown `until` is when a remote session ends. */
-/** `go` gets the id of another machine, `fleet` or `add`.
- * @param {{ go(id: string): void, end?(): Promise<unknown> }} o */
-export function machineBar({ go, end }) {
+/** `go` gets the id of another machine, `fleet` or `add`, and says false when this page stays.
+ * `mark` draws a picture that Fleet's own faces don't have.
+ * @param {{ go(id: string): boolean | void, end?(): Promise<unknown>, mark?(m: Near): Element | undefined }} o */
+export function machineBar({ go, end, mark: picture }) {
   /** @type {Shown} */
   let shown = { id: '', machines: [] };
   const make = (tag, props = {}) => Object.assign(document.createElement(tag), props);
@@ -47,18 +50,34 @@ export function machineBar({ go, end }) {
   const minutes = () => Math.max(0, Math.ceil((shown.until - Date.now()) / minute));
   const words = () => minutes() + ' min left';
   const faces = () => looks(shown.machines);
+  // A picture of its own is put in once the menu is drawn: a page's policy
+  // allows no styles in what is drawn as text.
+  const pictures = new WeakMap(), own = m => picture && m.profile && !validLook(m.profile);
+  function fill(root) {
+    for (const place of root.querySelectorAll('[data-face]')) {
+      const m = shown.machines.find(m => m.id === place.dataset.face), now = JSON.stringify(m?.profile);
+      if (pictures.get(place) === now) continue;
+      const made = m && own(m) && picture(m);
+      if (made) place.replaceChildren(made);
+      else place.outerHTML = machineMark(faces().get(place.dataset.face));
+      pictures.set(place, now);
+    }
+  }
   const switching = switcher({
     esc, icon, api: { peek: async () => undefined }, getState: () => shown, viewing: () => shown.id, embedded: () => undefined,
-    live: { faces, machines: () => shown.machines.map(m => ({ m, look: faces().get(m.id), ...reach(m) })) },
+    live: { faces, machines: () => shown.machines.map(m => ({ m, look: faces().get(m.id), ...m.says ? { text: m.says } : reach(m) })) },
+    face: (m, look) => own(m) ? `<span class="device-look own" data-keep data-face="${esc(m.id)}" aria-hidden="true"></span>` : machineMark(look),
     more: () => !shown.until || !end ? '' : `<hr data-part="session"><button type="button" role="menuitem" tabindex="-1" class="plain" data-key="end" data-part="end-session">${icon('log-out')}<span>End remote session</span><small>${words()}</small></button>`,
   });
   function draw() {
-    if (!shown.machines.length) return;
+    if (!shown.machines.length) return void [mark, menu].forEach(e => e.replaceChildren());
     morph(mark, switching.picker());
+    fill(mark);
     time.hidden = !end || !shown.until || minutes() > soon;
     // A phone only has room for the time.
     if (!time.hidden && left.textContent !== words()) left.replaceChildren(minutes() + ' min', make('i', { textContent: ' left' }));
     switching.refresh();
+    fill(menu);
   }
   async function finish() {
     stop.disabled = true;
@@ -66,7 +85,10 @@ export function machineBar({ go, end }) {
   }
   bar.addEventListener('click', event => {
     const { target } = event;
-    if (target instanceof Element && target.closest('#machine-switcher')) void switching.open();
+    if (target instanceof Element && target.closest('#machine-switcher')) {
+      void switching.open();
+      fill(menu);
+    }
   });
   stop.addEventListener('click', () => void finish());
   menu.addEventListener('click', event => {
@@ -76,11 +98,23 @@ export function machineBar({ go, end }) {
     const { key, id } = chosen.dataset;
     if (key === 'end') return void finish();
     if (key === 'scope' && id === shown.id) return;
+    if (go(key === 'scope' ? id : key) === false) return;
     document.body.classList.add('turning');
-    go(key === 'scope' ? id : key);
+    // Unsaved edits can keep a person here after all.
+    setTimeout(stay, 6000);
   });
+  const stay = () => document.body.classList.remove('turning');
   // Coming back to this page from the next one.
-  addEventListener('pageshow', () => document.body.classList.remove('turning'));
+  addEventListener('pageshow', stay);
   setInterval(draw, 3000);
-  return { /** @param {Shown} next */ show(next) { shown = next; draw(); } };
+  return {
+    /** @param {Shown} next */
+    show(next) { shown = next; draw(); },
+    /** @param {boolean} on */
+    visible(on) {
+      bar.hidden = !on;
+      document.body.classList.toggle('with-machine', on);
+      if (!on && menu.matches(':popover-open')) menu.hidePopover();
+    },
+  };
 }
