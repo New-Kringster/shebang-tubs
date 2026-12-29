@@ -12628,12 +12628,18 @@ function confirmDialog(o) {
  * confirmDialog for a change that the page shows. Closed before that is done,
  * it still waits for it, and says it when it fails.
  * @param {Parameters<typeof confirmDialog>[0] & { run: () => Promise<void> }} o
+ * @returns {Promise<boolean | undefined>} whether it worked; undefined when it was never tried. One that
+ *   failed can have gone through before the answer was lost, so the page is drawn again after that too.
  */
 async function confirmChange(o) {
   /** @type {Promise<void> | undefined} */
   let going;
-  const yes = await confirmDialog({ ...o, run: () => (going = o.run().finally(() => { going = undefined; })) });
-  if (yes || !going) return yes;
+  let tried = false;
+  const yes = await confirmDialog({ ...o, run: () => {
+    tried = true;
+    return going = o.run().finally(() => { going = undefined; });
+  } });
+  if (yes || !going) return tried ? yes : undefined;
   return going.then(() => true, (err) => { toast(err instanceof Error ? err.message : String(err), 'bad'); return false; });
 }
 
@@ -15476,8 +15482,8 @@ async function changeApp(host, tubs, onto, redraw) {
     ready: (set) => { ready = set; say(); },
     run: async () => { if (to) await api('POST', `/v1/tubs/${encodeURIComponent(from.tub)}/addresses/${encodeURIComponent(host)}/move`, { to: to.tub, service: to.service }); },
   });
-  if (changed) await redraw().catch((err) => void toast(err instanceof Error ? err.message : String(err), 'bad'));
-  return changed;
+  if (changed !== undefined) await redraw().catch((err) => void toast(err instanceof Error ? err.message : String(err), 'bad'));
+  return !!changed;
 }
 
 /**
@@ -15539,9 +15545,9 @@ function tunnelSwitch(x, t, known, redraw) {
       busy = false;
       return;
     }
-    if (!await confirmChange({ title: ['Turn off', name], words, act: here ? 'Turn off and continue' : 'Turn off', run: off })) return;
-    if (here && to) return showOff(name, to);
-    await drawn();
+    const gone = await confirmChange({ title: ['Turn off', name], words, act: here ? 'Turn off and continue' : 'Turn off', run: off });
+    if (gone && here && to) return showOff(name, to);
+    if (gone !== undefined) await drawn();
   } });
   return sw;
 }
