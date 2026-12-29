@@ -390,8 +390,8 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    with `gw_priority: -1`, so its default route stays on the tub's own
    network whatever the network names sort as; that needs Docker 28 (API
    1.48), and on an older engine tubd leaves `tubd-mesh` out and the tubs
-   meet through the hub. tubd refreshes the sidecars of tubs already on the
-   hub at start.
+   meet through the hub. A newer tubd leaves the sidecars of running tubs as
+   they are until the owner agrees (see "Starting a newer tubd").
 
    **Any instance can be the head** (0.40.0, Braven 2026-12-10: "i want the
    mesh system to be bundled with tubs so the user can make that tubs
@@ -863,9 +863,9 @@ network) and no larger Docker network overlaps, kept in
 `.tubd/subnets.json`. A /16 holds 1024. Each block is checked against every
 Docker network on the host, so two instances on one machine share a range;
 the block is kept in the tub's record, and one another network took is
-replaced. On start tubd moves tubs Docker sized, one at a time: Compose
-recreates the network (a few seconds) for a running tub; a stopped one moves
-when it starts; a paused one is left. tubd's own new edge and mesh-head
+replaced. A tub on a network Docker sized moves when it starts. A running
+one waits for the owner (see "Starting a newer tubd"), because Compose
+recreates its network, which takes a few seconds; a paused one is left. tubd's own new edge and mesh-head
 networks get blocks too (existing ones stay). Instance info shows the
 networks left, the `networks.low` alert fires under a tenth (or 10), and
 Docker's own network errors are explained. Rejected: changing Docker's
@@ -1279,8 +1279,44 @@ $TUBD_DIR/
   .tubd/auth-providers.json  sign-in providers, the default, Clerk keys (mode 600)
   .tubd/state.json        also each tub's sign-in client and unused Clerk claim link (mode 600)
   .tubd/onboarded         present once the owner finished or skipped the first-run steps
+  .tubd/holds.json        restarts the owner agreed to that aren't finished yet
+  .tubd/parts/            what a slim core downloaded, and the signed list it came from
   .tubd/staging/, exports/
 ```
+
+### Starting a newer tubd
+
+A newer tubd restarts nothing that a running tub, or anyone elsewhere,
+uses. It works out what waits from what runs (`src/parts/restarts.ts`), in
+six parts: `addresses` (connectors and Caddy), `sites` (the shared sites),
+`head` (the mesh head's agent), `gateway` (the mesh gateway and the tubs'
+sidecars), `networks` (tubs on a network Docker sized) and `relay`. A part
+that affects nobody is replaced at start. When it can't tell, it waits.
+
+- **Holds** (`src/parts/hold.ts`): each helper container keeps the image it
+  runs until the owner agrees in Settings under Updates
+  (`POST /v1/updates/finish`). New addresses and settings still reach it
+  meanwhile. One that has to be replaced for another reason gets the new
+  image.
+- **An approval** names the tubs it covers and the versions they move to.
+  It is saved in `.tubd/holds.json` until it is done, so a restart that was
+  cut short is finished at the next start. If that tubd wants another
+  version, or another tub needs a restart by then, the owner is asked again.
+- **The relay's broker** runs on tubd's own image, which every release
+  changes. Its version is a hash of the relay's sources, kept as a label on
+  the container (`src/relay/version.ts`), so it waits only when the relay
+  itself changed.
+- **Parts**: the usual image has everything inside. A slim core (the
+  Dockerfile's `slim` target) has a `build.json` and downloads the site
+  runtime and the mesh's images and clients itself (`src/parts/slim.ts`),
+  from the signed list of its own version or its channel's current one. It
+  starts without them after a short wait and tries again every five
+  minutes. Until they are here, sites and mesh tubs that need them say so.
+  Only once the files of the installed list are gone for good does it take
+  a newer list, and never one that needs a newer core.
+
+How updates are built, signed and published is in
+[telemetry.md](telemetry.md#publishing-an-update-in-parts).
 
 HTTP API. Agents send `Authorization: Bearer <instance key>`; the dashboard
 uses the owner's session cookie (see "Dashboard" for the owner-only routes):
