@@ -9,7 +9,7 @@ import { Cloudflare } from '../src/cloudflare.ts';
 import { CLOUDFLARE_SCOPES, CloudflareConnect } from '../src/cloudflare-connect.ts';
 import { CloudflareLogin, decodeOriginCert } from '../src/cloudflare-login.ts';
 import { Edge, ingressRules, type EdgeOptions } from '../src/edge.ts';
-import { cdnHostname } from '../src/cdn.ts';
+import { cdnHostname } from '../src/cdn-host.ts';
 import { TubError } from '../src/errors.ts';
 import { buildOverride } from '../src/override.ts';
 import { Holds } from '../src/parts/hold.ts';
@@ -90,6 +90,45 @@ describe('the CDN address', () => {
       assert.ok(ingress!.some((r: { hostname?: string; service: string }) => r.hostname === 'cdn.example.com' && r.service === 'http://tubd-dashboard:7072'));
       assert.ok(ingress!.some((r: { hostname?: string }) => r.hostname === 'notes.example.com'));
       assert.throws(() => chosen.hostname('cdn'), /serves the CDN/);
+
+      // Off: out of the routes, and still its own.
+      const serves = () => [...cf.s.ingress.values()][0]!.some((r: { hostname?: string }) => r.hostname === 'cdn.example.com');
+      const { fetchFn } = cf;
+      let down = true;
+      const flaky = new Edge(tmp, { cloudflare: t => new Cloudflare(t, (...a) => down ? Promise.reject(new Error('Cloudflare is down')) : fetchFn(...a)), docker: dk.docker,
+        cdnHost: 'cdn.example.com', dashboard: { label: 'home', container: 'tubd-self', port: 7070 } });
+      await chosen.withdrawCdn();
+      assert.equal(chosen.cdnReady, false);
+      assert.ok(!serves());
+      assert.ok([...cf.s.ingress.values()][0]!.some((r: { hostname?: string }) => r.hostname === 'notes.example.com'), 'the others stay');
+      assert.ok([...cf.s.records.values()].some((r) => r.name === 'cdn.example.com'), 'its DNS record stays');
+      assert.throws(() => chosen.hostname('cdn'), /kept for the CDN/);
+      // Routes set while it is off leave it out.
+      await chosen.setRoutes([notes]);
+      assert.ok(!serves());
+      const restarted = make('cdn.example.com');
+      await restarted.init();
+      assert.throws(() => restarted.hostname('cdn'), /kept for the CDN/, 'also after a restart');
+      await restarted.publishCdn([notes]);
+      assert.ok(serves(), 'the same address again');
+      // The name goes back once the CDN is on and empty.
+      await restarted.withdrawCdn();
+      await restarted.releaseCdn();
+      assert.equal(restarted.hostname('cdn'), 'cdn.example.com');
+      const later = make('cdn.example.com');
+      await later.init();
+      assert.equal(later.hostname('cdn'), 'cdn.example.com');
+
+      // Cloudflare out of reach: it says so, and asking again tries again.
+      down = false;
+      await flaky.init();
+      await flaky.publishCdn([notes]);
+      down = true;
+      await assert.rejects(flaky.withdrawCdn(), /Cloudflare/);
+      down = false;
+      assert.ok(serves());
+      await flaky.withdrawCdn();
+      assert.ok(!serves());
     } finally { await rm(tmp, { recursive: true, force: true }); }
   });
 });

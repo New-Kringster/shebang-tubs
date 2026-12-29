@@ -482,6 +482,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `machine` (string, body): its name
 
+### `GET /v1/modules`
+
+`module.list`: Features that can be turned on and off while the rest runs: [{id, title, on, state, reason?, losing?}]. on is what was chosen; state is off, starting, on, stopping or failed, with the reason; losing is what stops working when it is turned off.
+
 ## Apps (`apps`)
 
 Deploy, run, logs, addresses, files, snapshots, history, limits.
@@ -2108,6 +2112,25 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 - `id` (string, path): worker instance ID
 - `name` (string, path): tub on the worker
 
+### `GET /v1/ui/requests`
+
+`ui.requests`: For the dashboard: agents' requests waiting for the owner, oldest first, with whether each card step is already done (settled), then apps to set up (tub, steps, saved: the keys Shared keys has, answered with tub.setup.answer). Only the signed-in owner can read it.
+
+### `POST /v1/ui/requests/:id/answer`
+
+`ui.request.answer`: For the dashboard: state open, done or closed, and results, one for each step ({state: "done"}, {state: "skipped"} or null). Only the signed-in owner can.
+
+- `id` (string, path): the request
+- `state` (open | done | closed, body): open, done or closed
+- `results` (any, body, optional): one entry for each step
+
+### `PUT /v1/modules/:id`
+
+`module.set`: Turns a feature on or off, and answers once it is. Its files are kept while it is off. Asking for the state a failed one should be in tries again.
+
+- `id` (string, path): the feature, as module.list names it
+- `on` (boolean, body): whether it runs
+
 ### `GET /v1/cdn`
 
 `cdn.list`: Public files, pages, linked paths, stateless functions and expiry dates, with every folder, the colors given to folders and the folder each resource is in.
@@ -2166,15 +2189,3 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 `cdn.delete` (destructive): Remove the file, page or function and stop serving it.
 
 - `id` (string, path): Resource ID
-
-### `GET /v1/ui/requests`
-
-`ui.requests`: For the dashboard: agents' requests waiting for the owner, oldest first, with whether each card step is already done (settled), then apps to set up (tub, steps, saved: the keys Shared keys has, answered with tub.setup.answer). Only the signed-in owner can read it.
-
-### `POST /v1/ui/requests/:id/answer`
-
-`ui.request.answer`: For the dashboard: state open, done or closed, and results, one for each step ({state: "done"}, {state: "skipped"} or null). Only the signed-in owner can.
-
-- `id` (string, path): the request
-- `state` (open | done | closed, body): open, done or closed
-- `results` (any, body, optional): one entry for each step

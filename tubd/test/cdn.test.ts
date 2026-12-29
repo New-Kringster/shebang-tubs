@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Cdn } from '../src/cdn.ts';
+import { Cdn } from '../src/modules/cdn/cdn.ts';
 
 test('direct delivery, references, ranges, duplicates, removal and hard expiry', async t => {
   const cdn = new Cdn(':memory:', () => 'https://cdn.example.org');

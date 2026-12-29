@@ -1,11 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { Functions } from './cdn-worker.ts';
 import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
-import { TubError } from './errors.ts';
-import type { SitesFrom } from './sites.ts';
-import { readAll } from './actions/util.ts';
+import { readAll, TubError } from 'tubd/module';
+import { Functions, type RuntimeImage } from './functions.ts';
 
 const types: Record<string, string> = {
   html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript', mjs: 'text/javascript',
@@ -39,23 +37,13 @@ function links(html: string, origin: string, path: string) {
   return JSON.stringify([...refs]);
 }
 
-/** TUBD_CDN_HOST: one label on a domain. Compose passes '' when unset. */
-export function cdnHostname(value?: string): string | undefined {
-  const host = value?.trim().toLowerCase();
-  if (!host) return undefined;
-  const labels = host.split('.');
-  if (host.length > 253 || labels.length < 3 || !labels.every(l => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l)))
-    throw new Error('TUBD_CDN_HOST must be a hostname such as cdn.example.com');
-  return host;
-}
-
 export class Cdn {
   private db: DatabaseSync;
   private functions: Functions;
   private origin: () => string;
   private publish: () => Promise<void>;
-  constructor(file: string, origin: () => string, publish = async () => {}, runtimeDir?: string, sites?: SitesFrom) {
-    this.functions = new Functions(runtimeDir, sites);
+  constructor(file: string, origin: () => string, publish = async () => {}, runtimeDir?: string, image?: RuntimeImage) {
+    this.functions = new Functions(runtimeDir, image);
     this.origin = origin;
     this.publish = publish;
     this.db = new DatabaseSync(file);
@@ -66,7 +54,8 @@ export class Cdn {
     // row keeps a folder that holds nothing.
     this.db.exec('CREATE TABLE IF NOT EXISTS places(id TEXT PRIMARY KEY, folder TEXT NOT NULL); CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS folder_colors(path TEXT PRIMARY KEY, color TEXT NOT NULL)');
   }
-  close() { this.db.close(); return this.functions.close(); }
+  /** The database last: a function or an upload that is ending may still write to it. */
+  async close() { await this.functions.end(); this.db.close(); }
   sweep() {
     this.db.prepare('DELETE FROM resources WHERE expires <= ?').run(Date.now());
     this.db.exec('DELETE FROM places WHERE id NOT IN (SELECT id FROM resources)');

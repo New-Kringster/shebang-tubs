@@ -29,7 +29,7 @@ import { IconLibrary } from './icons.ts';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
-import { Cdn, cdnHostname } from './cdn.ts';
+import { cdnAddress, cdnHostname } from './cdn-host.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,9 +67,13 @@ import { SharedKeys } from './keys.ts';
 import { Registries } from './registries.ts';
 import { Alerts } from './alerts.ts';
 import { Offsite } from './offsite.ts';
+import { registry } from './actions/catalog/index.ts';
+import { ModuleHost } from './modules/host.ts';
+import { builtIn } from './modules/index.ts';
 import { Holds } from './parts/hold.ts';
 import { PartStore } from './parts/install.ts';
 import { readBuild, SlimParts } from './parts/slim.ts';
+import { ensureSitesImage } from './sites.ts';
 import { TubStore } from './store.ts';
 import { CgroupControl } from './limits.ts';
 import { DiskControl } from './disks.ts';
@@ -241,16 +245,17 @@ await registries.apply().catch((e: Error) => console.error(`registry logins: ${e
 
 const fleet = new Fleet(store.stateDir, instanceSettings.uuid);
 await fleet.init();
-// A distinct listener keeps uploaded HTML off the dashboard origin.
-const cdnOrigin = process.env.TUBD_CDN_ORIGIN?.trim().replace(/\/+$/, '');
+// The features that start and stop on their own, with what they need from here (src/modules/).
 const cdnPort = inDocker ? 7072 : Number(process.env.TUBD_CDN_PORT || 7072);
-const address = () => cdnOrigin || (edge.cdnHost ? 'https://' + edge.cdnHost : inDocker ? '' : 'http://127.0.0.1:' + cdnPort);
-const publish = async () => { if (!cdnOrigin && !edge.cdnReady) await store.publishCdn(); };
-const cdn = new Cdn(path.join(store.stateDir, 'cdn.sqlite'), address, publish, inDocker ? store.stateDir : undefined, parts);
-cdn.sweep();
-setInterval(() => cdn.sweep(), 60000).unref();
-http.createServer({ requestTimeout: 15000 }, (req, res) => void cdn.serve(req, res))
-  .listen(cdnPort, inDocker ? '0.0.0.0' : '127.0.0.1');
+let addressesUp!: () => void;
+const cdnPlace = cdnAddress({ edge, publish: () => store.publishCdn(), ready: new Promise((ok) => { addressesUp = ok; }),
+  local: inDocker ? '' : 'http://127.0.0.1:' + cdnPort, fixed: process.env.TUBD_CDN_ORIGIN?.trim().replace(/\/+$/, '') });
+const modules = new ModuleHost({ stateDir: store.stateDir, registry, services: {
+  'cdn-address': cdnPlace,
+  'cdn-place': { port: cdnPort, host: inDocker ? '0.0.0.0' : '127.0.0.1', runtimeDir: inDocker ? store.stateDir : undefined },
+  'functions-image': () => ensureSitesImage(parts ?? process.env.TUBD_SITES_DIR ?? '/opt/sites'),
+} });
+await modules.init(builtIn);
 // Never forward a sign-in token to a custom services endpoint or from a different issuer.
 const remoteEnabled = process.env.TUBD_REMOTE_DASHBOARD === '1';
 const instanceSubject = () => remoteEnabled ? auth.fleetSubject : auth.shebangSub;
@@ -314,7 +319,7 @@ const handler = createHandler({
     else void directory?.register(sub,token).catch(()=>{});
   },
   relaySettings,
-  cdn,
+  modules,
   fleet,
   registries,
   meshHead,
@@ -344,7 +349,9 @@ const handler = createHandler({
   offsite,
 });
 await store.syncDashboard().catch((e: Error) => console.error(`dashboard not published: ${e.message}`));
-if (cdn.hasItems()) await publish().catch((e: Error) => console.error('CDN address unavailable:', e.message));
+// The CDN's address before the routes are set, or they would drop it for a moment.
+addressesUp();
+await cdnPlace.settled();
 await store.syncRoutes().catch((e: Error) => console.error(`routes not updated: ${e.message}`));
 await store.syncHooks().catch((e: Error) => console.error(`webhooks not updated: ${e.message}`));
 // Mobile connect back up, when it is on.

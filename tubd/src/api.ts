@@ -113,7 +113,8 @@ export interface HandlerDeps {
   instanceDirectory?: Pick<import('./relay/directory.ts').InstanceDirectory, 'profiles'>;
   registerInstance?: (sub:string,token:string)=>void;
   relaySettings?: import('./relay/dashboard.ts').RelaySettings;
-  cdn?: import('./cdn.ts').Cdn;
+  /** The features that start and stop on their own (src/modules/). */
+  modules?: import('./modules/host.ts').ModuleHost;
   fleet?: import('./fleet.ts').Fleet;
   store: Store;
   auth: Auth;
@@ -754,7 +755,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     if (a.id === 'actions.list') {
       return send(res, 200, registry.actions.map((x) => {
         const v = allowed(mode, caller, { group: x.group, sensitive: x.sensitive === true }, grant);
-        return { ...registry.describe(x), allowed: v.ok, ...(v.ok ? {} : { reason: v.reason }) };
+        const reason = v.ok ? x.module && deps.modules?.off(x.module) : v.reason;
+        return { ...registry.describe(x), allowed: !reason, ...(reason ? { reason } : {}) };
       }));
     }
     if (a.method !== 'GET') ctx.receipt = { summary: fill(a.done ?? a.title, found.path), ...tubOf(a, found.path) };

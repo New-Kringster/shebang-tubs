@@ -10,7 +10,7 @@ import { after, describe, it, type TestContext } from 'node:test';
 import { copyAssets, ignoreMatcher, SharedSites, SITE_COMPOSE_MARK, SiteCompose, WORKER, workerdConfig } from '../src/shared-sites.ts';
 import { Holds } from '../src/parts/hold.ts';
 import { ensureSitesImage, ensureSiteImages, NEVER_SERVED, SITES_IMAGE, siteImagesIn, writeSiteFiles } from '../src/sites.ts';
-import { Functions } from '../src/cdn-worker.ts';
+import { Functions } from '../src/modules/cdn/functions.ts';
 import { NotHere } from '../src/parts/wanted.ts';
 import { useDocker } from './docker-bin.ts';
 import { partsOnTheirWay } from './parts-kit.ts';
@@ -496,7 +496,7 @@ describe('a site on the installed parts', () => {
   it('runs a function once they are here, though the first call came too early', async () => {
     let asked = 0;
     const sites = { image: async () => { asked++; throw new NotHere('sites'); } };
-    const functions = new Functions(await folder(), sites);
+    const functions = new Functions(await folder(), sites.image);
     for (const n of [1, 2]) {
       await assert.rejects(functions.run('export default {}'), { status: 503, message: 'Tubs is still setting up sites. Try again shortly.' });
       assert.equal(asked, n, 'each call asks anew');
