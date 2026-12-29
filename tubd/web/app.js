@@ -11237,7 +11237,7 @@ function meshCard(inst, open, views) {
   const pic = banner(f, 'buoys');
   const head = h('div', { class: 'svc-incs mesh-head' }, skelRows(2));
   const status = h('div', { class: 'mesh-sync' });
-  f.body.append(head, status, ...(views ? [views.frame] : []));
+  f.body.append(head, status, ...(views ? [views.frame, ...(inst.leaderAvailable ? [fleetAddresses()] : [])] : []));
   f.el.addEventListener('mesh-lost', (e) => { e.preventDefault(); views?.set(''); void load(); });
   let timer = 0;
   const load = async () => {
@@ -13453,26 +13453,7 @@ function connectRoute(name, computer, linked, broken = false, peer = 'Fleet') {
     h('span', { class: 'link-end' }, h('span', {}, icon(peer === 'Fleet' ? 'monitor' : 'server', 26)), peer));
 }
 
-/** Group kept together so arrow keys move between the two roles.
- * @param {string} [current] */
-function fleetRoles(current) {
-  const selected = current || 'leader';
-  const field = h('fieldset', { class: 'fleet-roles' }, h('legend', {}, 'Fleet role'));
-  for (const [role, glyph, label, detail] of [
-    ['leader', 'network', 'Tub leader', 'Keep fleet settings here and host shared services.'],
-    ['node', 'server', 'Node', 'Run apps and use your leader’s services.'],
-  ]) {
-    const input = h('input', { type: 'radio', name: 'role', value: role, checked: selected === role });
-    field.append(h('label', {}, icon(glyph, 22), h('span', {}, h('strong', {}, label),
-      !current && role === 'leader' ? h('small', { class: 'fleet-recommended' }, 'Best for a new fleet') : null,
-      h('small', {}, detail)), input));
-  }
-  return { field, value: () => field.querySelector('input:checked')?.getAttribute('value') || selected };
-}
-
 /** @typedef {{role?: string, source: string, active?: string, online: boolean,
- * offered: {mesh: boolean, proxy: boolean}, mesh?: string, proxy?: string,
- * meshReady?: string, hostMesh?: string,
  * web?: { domain?: string, apps: {name:string, enabled:boolean, available:boolean, url?:string}[] },
  * direct: {joined: boolean, pending: boolean, conflict: boolean, address?: string,
  * members: {id:string, name:string, role?:string, profile?:IconLook}[]} }} Leadership */
@@ -13492,41 +13473,18 @@ async function disconnectMember(member, after) {
   after();
 }
 
-/** @param {Leadership} status @param {FleetConnection} st @param {boolean} native
- * @param {() => void} refresh @param {boolean} [mapped] the map shows the other devices */
-function leadershipPanel(status, st, native, refresh, mapped) {
-  const { direct, role } = status;
-  const group = h('div', { class: 'leader-controls' });
-  const err = h('div');
-  const report = (/** @type {unknown} */ e) => err.replaceChildren(errorBox(e));
+/** @param {object} input @returns {Promise<any>} */
+async function changeFleet(input) {
+  const updated = await api('POST', '/v1/leader', input);
+  if (!updated) throw Error('Check your connection and try again.');
+  return updated;
+}
+
+/** Linking machines without a Shebang account: the private invitation, made on one and used on the other.
+ * Tubs picks which of them leads. @param {Leadership} status @param {() => void} refresh */
+function directLinks({ direct, role, source }, refresh) {
   const compact = 'btn btn-small';
   const primary = 'btn btn-primary';
-  /** @param {object} input */
-  const change = async input => {
-    const updated = await api('POST', '/v1/leader', input);
-    if (!updated) throw Error('Check your connection and try again.');
-    return updated;
-  };
-  const choose = () => setupDialog('Choose fleet role', close => {
-    const roles = fleetRoles(role);
-    const error = h('div');
-    const save = btn('check', st.connected ? 'Approve with Shebang' : 'Save', { class: primary, onclick: async () => {
-      save.disabled = true;
-      try {
-        if (st.connected) {
-          const result = await api('POST', '/v1/connect/sign-in',
-            { scope: st.enabled ? 'manage' : 'show', role: roles.value(), agree: false });
-          if (result?.url) location.assign(result.url);
-        } else {
-          await change({ action: 'role', role: roles.value() });
-          close();
-          refresh();
-        }
-      } catch (e) { error.replaceChildren(errorBox(e)); }
-      finally { save.disabled = false; }
-    } });
-    return h('div', { class: 'setup-fields' }, roles.field, error, h('div', { class: 'actions' }, save));
-  });
   const invite = () => setupDialog('Invite a device', close => {
     const error = h('div');
     const input = h('input', { type: 'url', autocomplete: 'off', spellcheck: false, required: true,
@@ -13537,14 +13495,14 @@ function leadershipPanel(status, st, native, refresh, mapped) {
       if (!input.reportValidity() || create.disabled) return;
       create.disabled = true;
       try {
-        const result = await change({ action: 'invite', address: input.value.trim(), standby: standby.checked });
+        const result = await changeFleet({ action: 'invite', address: input.value.trim(), standby: standby.checked });
         const link = h('input', { type: 'password', 'aria-label': 'Private invitation', readOnly: true, autocomplete: 'off' });
         link.value = result.invitation;
         const copy = btn('copy', 'Copy', { class: primary, onclick: async () => {
           try { await navigator.clipboard.writeText(link.value); copy.replaceChildren(icon('check'), 'Copied'); }
           catch { link.type = 'text'; link.select(); toast('Copy the selected link'); }
         } });
-        box.replaceChildren(h('p', {}, 'On the new device, choose Join a leader and paste this link.'),
+        box.replaceChildren(h('p', {}, 'On the new device, choose Join with an invitation and paste this link.'),
           link, h('small', { class: 'muted' }, 'Share privately. One use within 30 minutes.'),
           h('div', { class: 'actions' }, btn('check', 'Done', { onclick: () => { link.value = ''; close(); } }), copy));
         copy.focus();
@@ -13553,28 +13511,24 @@ function leadershipPanel(status, st, native, refresh, mapped) {
       } catch (e) { error.replaceChildren(errorBox(e)); }
       finally { create.disabled = false; }
     } });
-    box.append(h('label', { class: 'field' }, h('span', {}, 'Leader address'), input),
+    box.append(h('label', { class: 'field' }, h('span', {}, 'This machine’s address'), input),
       h('small', { class: 'muted' }, 'Use an HTTPS address the device can reach.'),
-      h('label', { class: 'check' }, standby, h('span', {}, 'Backup leader',
-        h('small', { class: 'hint' }, 'Keeps a fleet copy and can take over.'))),
+      h('label', { class: 'check' }, standby, h('span', {}, 'Allow this device to take over',
+        h('small', { class: 'hint' }, 'It keeps a copy of your fleet settings and takes over if this machine goes offline.'))),
       error, h('div', { class: 'actions' }, create));
     return box;
   });
-  const join = () => setupDialog('Join a fleet', close => {
+  const join = () => setupDialog('Join with an invitation', close => {
     const error = h('div');
     const input = h('input', { type: 'password', required: true, autocomplete: 'off', maxLength: 512,
       placeholder: 'Paste link', spellcheck: false });
-    const standby = h('input', { type: 'checkbox' });
-    const option = h('label', { class: 'check', hidden: true }, standby, 'Backup leader');
-    input.oninput = () => {
-      option.hidden = !input.value.trim().endsWith('&standby=1');
-      standby.checked = !option.hidden;
-    };
     const submit = btn('network', 'Join', { class: primary, onclick: async () => {
       if (!input.reportValidity()) return;
       submit.disabled = true;
       try {
-        await change({ action: 'join', invitation: input.value.trim(), role: standby.checked ? 'leader' : 'node' });
+        // The link says whether this machine may take over.
+        const invitation = input.value.trim();
+        await changeFleet({ action: 'join', invitation, role: invitation.endsWith('&standby=1') ? 'leader' : 'node' });
         input.value = '';
         close();
         refresh();
@@ -13583,111 +13537,117 @@ function leadershipPanel(status, st, native, refresh, mapped) {
     } });
     return h('div', { class: 'setup-fields' }, h('label', { class: 'field' }, h('span', {}, 'Private invitation'), input),
       h('small', { class: 'muted' }, 'Trust the sender before joining. Devices share names, synced preferences and available Mesh services.'),
-      option, error, h('div', { class: 'actions' }, submit));
+      error, h('div', { class: 'actions' }, submit));
   });
+  const rows = [];
+  if (!direct.joined && (role === 'leader' || source === 'local')) rows.push(minorRow('Invite a device', 'Link another machine directly without a Shebang account.',
+    btn('plus', 'Invite', { class: compact, onclick: invite })));
+  if (source === 'local' && !direct.members.length) rows.push(minorRow('Join with an invitation', 'Use the private link from another machine.',
+    btn('network', 'Join', { class: compact, onclick: join })));
+  return rows;
+}
 
-  const local = status.source === 'local';
+/** A machine linked directly to another: whether it is reached, and what only a person can settle.
+ * @param {Leadership} status @param {() => void} refresh */
+function directFleet(status, refresh) {
+  const { direct, role } = status;
+  const group = h('div', { class: 'direct-fleet' });
+  const err = h('div');
+  const report = (/** @type {unknown} */ e) => err.replaceChildren(errorBox(e));
+  const compact = 'btn btn-small';
   const lead = role === 'leader';
-  const title = lead ? 'Tub leader' : role ? 'Node' : 'Fleet role';
-  const detail = !role ? 'Set up this machine as a leader or a node.' :
-    local ? lead ? 'This machine keeps your fleet settings.' : 'Ready to join a fleet.' :
-    !status.online ? 'Looking for your fleet…' :
-    status.active ? 'Current leader · ' + status.active : 'Shebang Connect is the backup.';
-  const controls = [];
-  if (!direct.joined && !direct.members.length) {
-    if (st.connected && native) controls.push(btn('laptop', 'Change role', { class: compact, 'data-open-connect': 'true' }));
-    else controls.push(btn('pencil', role ? 'Change role' : 'Choose role', { class: compact, onclick: choose }));
+  group.append(identityCard(null, status.online && status.active ? 'Linked to ' + status.active : 'Looking for your fleet',
+    status.online ? 'Connected directly without Shebang Connect.' : 'Your apps are still running.', btn('x', 'Leave', { class: compact, onclick: async () => {
+      if (!await confirmDialog({ title: 'Leave this fleet?', preview: connectRoute('This machine', false, false, true, status.active ?? 'Fleet'), words: 'Your apps will keep running.',
+        act: 'Leave', danger: true })) return;
+      try { await changeFleet({ action: 'leave', confirm: true }); refresh(); } catch (e) { report(e); }
+    } })));
+  if (direct.conflict) group.append(identityCard(icon('alert', 20), 'Both leaders changed preferences',
+    'Choose the copy to keep.', ...[true, false].map(keepLocal => btn('check', keepLocal ? 'This copy' : 'Primary copy',
+      { class: compact, onclick: async () => {
+        try { await changeFleet({ action: 'resolve', keepLocal }); refresh(); } catch (e) { report(e); }
+      } }))));
+  if (direct.pending) group.append(h('small', { class: 'muted' }, 'Changes will sync when the primary leader returns.'));
+  if (lead) {
+    const address = h('input', { type: 'url', value: direct.address || '', required: true, placeholder: 'https://backup.example.com' });
+    group.append(h('details', { class: 'connect-manual', open: !direct.address },
+      h('summary', {}, 'Backup address'), h('label', { class: 'field' }, h('span', {}, 'Address other devices use to reach this machine'), address),
+      btn('check', 'Save address', { class: compact, onclick: async () => {
+        if (!address.reportValidity()) return;
+        try { await changeFleet({ action: 'standby', address: address.value }); refresh(); } catch (e) { report(e); }
+      } })));
   }
-  if (lead && !direct.joined) controls.push(btn('plus', 'Invite a device', { class: compact, onclick: invite }));
-  if (local && !direct.members.length) controls.push(btn('network', 'Join a leader', { class: compact, onclick: join }));
-  group.append(identityCard(icon(lead ? 'network' : 'server', 23), title, detail, ...controls));
-  const facts = [];
-  if (status.mesh || status.offered.mesh) facts.push(settingFact('Mesh', status.mesh || 'Hosted here'));
-  if (status.proxy || status.offered.proxy) facts.push(settingFact('Web proxy', status.proxy || status.web?.domain || 'Hosted here'));
-  if (facts.length) group.append(h('div', { class: 'leader-facts' }, facts));
-  if (status.hostMesh) {
-    const address = status.hostMesh;
-    const start = btn('network', 'Host Mesh', { class: compact, onclick: async () => {
-      const server = new URL(address);
-      if (!await confirmDialog({ title: 'Host Mesh here?', act: 'Host',
-        words: ['Mesh devices must reach WireGuard at ', notable(server.hostname), ' over ', notable('UDP port 51820'), '. Only Mesh-enabled tubs connect.'] })) return;
-      start.disabled = true;
-      try {
-        await api('PUT', '/v1/mesh/head', { kind: 'own', host: server.hostname, port: 51820, publicUrl: address, enable: true });
-        refresh();
-      } catch (e) { report(e); }
-      finally { start.disabled = false; }
-    } });
-    group.append(identityCard(icon('route', 20), 'Host your fleet’s Mesh', 'Use this leader for private connections.', start));
-  } else if (status.meshReady) {
-    const enable = btn('network', 'Use Mesh', { class: compact, onclick: async () => {
-      if (!await confirmDialog({ title: 'Turn on Mesh?', act: 'Turn on',
-        words: 'Choose tubs on their pages. Mesh prefers your leaders.' })) return;
-      enable.disabled = true;
-      try { await api('PUT', '/v1/mesh/head', { kind: 'fleet', enable: true }); refresh(); }
-      catch (e) { report(e); }
-      finally { enable.disabled = false; }
-    } });
-    group.append(identityCard(icon('route', 20), 'Mesh is available', 'Ready to use ' + status.meshReady + '.', enable));
-  }
-  if (status.web?.apps.length) {
-    const addresses = h('details', { class: 'connect-manual leader-apps' },
-      h('summary', {}, 'Web addresses on your leaders'));
-    for (const app of status.web.apps) {
+  group.append(err);
+  return group;
+}
+
+/** Fleet > Network: a second public address for an app, through another machine's reverse proxy.
+ * Nothing shows until one of them offers it. */
+function fleetAddresses() {
+  const box = h('div', { class: 'fleet-addresses' });
+  const err = h('div');
+  const compact = 'btn btn-small';
+  const load = async () => {
+    /** @type {Leadership | undefined} */
+    const status = await api('GET', '/v1/leader').catch(() => undefined);
+    const apps = status?.web?.apps ?? [];
+    box.replaceChildren(...(apps.length ? [moreRows('Web addresses through your fleet', 'A second public address', ...apps.map(app => {
       const name = app.name;
       const on = app.enabled;
-      const next = on ? 'Stop sharing' : 'Use leader';
-      const button = btn(on ? 'x' : 'globe', next, { class: compact, 'aria-label': next + ' · ' + name,
+      const button = btn(on ? 'x' : 'globe', on ? 'Stop sharing' : 'Share', { class: compact, 'aria-label': (on ? 'Stop sharing ' : 'Share ') + name,
         disabled: !on && !app.available, onclick: async () => {
           if (!await confirmDialog({
-            title: [on ? 'Remove the leader address of' : 'Share publicly', name],
+            title: [on ? 'Remove the fleet address of' : 'Share publicly', name],
             words: on ? 'Your original web address stays available.' :
-              'The new public leader address skips existing sign-in rules. The original stays.',
-            act: on ? next : 'Share', danger: on,
+              'The new public address skips existing sign-in rules. The original stays.',
+            act: on ? 'Stop sharing' : 'Share', danger: on,
           })) return;
           button.disabled = true;
-          try { await change({ action: 'publish', name, enabled: !on, confirm: true }); refresh(); }
-          catch (e) { report(e); }
+          try { await changeFleet({ action: 'publish', name, enabled: !on, confirm: true }); err.replaceChildren(); await load(); }
+          catch (e) { err.replaceChildren(errorBox(e)); }
           finally { button.disabled = false; }
         } });
       const link = app.url && /^https:\/\//.test(app.url)
         ? out(app.url, { class: compact, 'aria-label': 'Open ' + name }, icon('external', 16), 'Open') : null;
       const line = !on ? 'Original address' : link && app.url ? bare(app.url) :
-        app.available ? 'Using the original address until HTTPS is ready.' : 'Waiting for a leader or public address.';
-      addresses.append(identityCard(icon('box', 18), name, line, ...(link ? [link] : []), button));
-    }
-    group.append(addresses);
-  }
-  if (!mapped && canDisconnect(status)) {
-    group.append(h('details', { class: 'connect-manual' }, h('summary', {}, 'Direct devices · ' + direct.members.length),
-      direct.members.map(member => identityCard(icon('server', 18), member.name,
-        member.role === 'leader' ? 'Backup leader' : 'Node',
-        iconBtn('x', 'Disconnect ' + member.name, { onclick: () => disconnectMember(member, refresh).catch(report) })))));
-  }
-  if (direct.joined) {
-    if (lead) {
-      const address = h('input', { type: 'url', value: direct.address || '', required: true, placeholder: 'https://backup.example.com' });
-      group.append(h('details', { class: 'connect-manual', open: !direct.address },
-        h('summary', {}, 'Backup address'), h('label', { class: 'field' }, h('span', {}, 'How other devices reach this leader'), address),
-        btn('check', 'Save address', { class: compact, onclick: async () => {
-          if (!address.reportValidity()) return;
-          try { await change({ action: 'standby', address: address.value }); refresh(); } catch (e) { report(e); }
-        } })));
-    }
-    if (direct.conflict) group.append(identityCard(icon('alert', 20), 'Both leaders changed preferences',
-      'Choose the copy to keep.', ...[true, false].map(keepLocal => btn('check', keepLocal ? 'This copy' : 'Primary copy',
-        { class: compact, onclick: async () => {
-          try { await change({ action: 'resolve', keepLocal }); refresh(); } catch (e) { report(e); }
-        } }))));
-    if (direct.pending) group.append(h('small', { class: 'muted' }, 'Changes will sync when the primary leader returns.'));
-    group.append(btn('x', 'Leave direct fleet', { class: compact, onclick: async () => {
-      if (!await confirmDialog({ title: 'Leave this fleet?', preview: connectRoute(title, false, false, true, status.active ?? 'Tub leader'), words: 'Your apps will keep running.',
-        act: 'Leave', danger: true })) return;
-      try { await change({ action: 'leave', confirm: true }); refresh(); } catch (e) { report(e); }
-    } }));
-  }
-  group.append(err);
-  return group;
+        app.available ? 'Using the original address until HTTPS is ready.' : 'Waiting for another machine or a public address.';
+      return minorRow(name, line, ...(link ? [link] : []), button);
+    })), err] : []));
+  };
+  void load();
+  return box;
+}
+
+/** @param {FleetConnection} st */
+const remoteAllows = (st) => st.fullAvailable
+  ? 'Anyone signed in to Tubs Desktop with your Shebang account can access this machine’s dashboard, files and terminals. Shebang Connect can read the traffic it relays.'
+  : 'See this machine in Fleet, and start or stop its tubs.';
+
+/** Agreeing is pressing the button these words sit beside. @param {string} before */
+const termsLine = (before) => h('p', { class: 'muted small' }, before + ' you agree to the ',
+  h('button', { type: 'button', class: 'linkish', onclick: () => termsDialog(() => {}, true) }, 'Shebang services terms'), '.');
+
+/** First-run setup: remote control starts on, and leaving the step asks Shebang for the one approval it needs.
+ * Off, or where Shebang can't sign in, setup goes on without it.
+ * @param {FleetConnection} st @param {() => void} changed */
+function remoteChoice(st, changed) {
+  const here = shebangHere();
+  const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: here,
+    'aria-label': 'Allow remote control', onchange: () => { note.hidden = !sw.checked; changed(); } }));
+  const next = 'Next, approve remote control in Shebang.';
+  const note = st.agreed ? h('p', { class: 'muted small' }, next) : termsLine(next + ' By continuing,');
+  const el = h('div', { class: 'setup-remote' }, here
+    ? identityCard(null, 'Allow remote control', remoteAllows(st), sw)
+    : identityCard(null, 'Allow remote control', 'Approving here requires HTTPS or localhost. You can turn it on later in Fleet → Connect.'), ...(here ? [note] : []));
+  return { el, on: () => sw.checked,
+    off() { sw.checked = false; note.hidden = true; changed(); },
+    /** Where Shebang asks, and where it comes back to. @param {'#/' | '#/welcome/2'} back @returns {Promise<string>} */
+    async approval(back) {
+      const reply = await api('POST', '/v1/connect/sign-in', { scope: 'manage', back, agree: !st.agreed,
+        ...(st.agreed ? {} : { terms: termsVersion }), ...(st.viewAvailable ? { view: true } : {}) });
+      if (!reply?.url) throw Error('Check your connection and try again.');
+      return reply.url;
+    } };
 }
 
 /** The owner's fleet choices: one switch, for being in Fleet and usable from it.
@@ -13723,16 +13683,19 @@ function connectCard(inst, computer, link) {
     s.status(st.retiring ? 'Disconnecting' : !st.connected ? '' : !st.enabled
       ? 'Visible only' : st.online ? '' : 'Connecting', st.connected ? 'ok' : 'off');
     const rows = h('div', { class: 'connect-rows' });
-    const direct = leader?.direct.joined;
-    const controls = leader && leadershipPanel(leader, st, useDesktop, () => { previous = ''; void refresh(); }, !!link?.show);
-    if (direct || !inst.connectAvailable && controls) {
-      s.body.replaceChildren(controls || '', error);
-      s.status(leader?.online ? 'Direct' : 'Looking for leader', leader?.online ? 'ok' : 'off');
+    const again = () => { previous = ''; void refresh(); };
+    if (leader?.direct.joined) {
+      s.body.replaceChildren(directFleet(leader, again), error);
+      s.status(leader.online ? '' : 'Reconnecting', leader.online ? 'ok' : 'off');
       return;
     }
-    s.body.replaceChildren(rows, ...(controls ? [controls] : []), error);
+    const direct = leader ? directLinks(leader, again) : [];
+    s.body.replaceChildren(rows, error);
+    if (!inst.connectAvailable) {
+      rows.append(...direct);
+      return;
+    }
     if (st.retiring) {
-      controls?.remove();
       rows.append(identityCard(null, 'Leaving Fleet',
         'Remote access has stopped. This machine leaves Fleet when it reconnects.'));
       return;
@@ -13740,10 +13703,11 @@ function connectCard(inst, computer, link) {
     // The guest never receives a Desktop bearer. A trusted user gesture
     // opens the same native sheet used by the Fleet and Connect tabs.
     if (useDesktop) {
-      rows.append(identityCard(null, 'Control this machine remotely',
+      rows.append(identityCard(null, 'Allow remote control',
         !st.connected ? 'Off. It is not in Fleet.' : st.enabled ? 'On.' : 'Visible in Fleet. Remote control is off.',
         btn('laptop', st.connected ? 'Manage access' : 'Set up Connect',
           { class: 'btn btn-small', 'data-open-connect': 'true' })));
+      if (direct.length) rows.append(moreRows('Other ways to connect', '', ...direct));
       return;
     }
     const change = async (/** @type {'manage'|'hide'} */ scope) => {
@@ -13753,8 +13717,7 @@ function connectCard(inst, computer, link) {
       try {
         if (scope === 'manage') {
           const reply = await api('POST', '/v1/connect/sign-in', { scope, agree: !st.agreed, ...(st.agreed ? {} : { terms: termsVersion }),
-            ...(st.viewAvailable ? { view: true } : {}),
-            ...(!st.connected && leader?.role ? { role: leader.role } : {}) });
+            ...(st.viewAvailable ? { view: true } : {}) });
           if (reply?.url) location.assign(reply.url);
           return;
         }
@@ -13776,23 +13739,19 @@ function connectCard(inst, computer, link) {
     };
     const on = st.connected && st.enabled;
     const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: on,
-      'aria-label': 'Control this machine remotely', onclick: (/** @type {MouseEvent} */ event) => {
+      'aria-label': 'Allow remote control', onclick: (/** @type {MouseEvent} */ event) => {
         event.preventDefault();
         void change(on ? 'hide' : 'manage');
       } });
     // What turning it on allows is said before it is on, and stays there while it is.
-    const allows = st.fullAvailable
-      ? 'Anyone using your Shebang account in Tubs Desktop can use this dashboard, files and terminals. Shebang Connect can read traffic it relays.'
-      : 'See this machine in Fleet, and start or stop its tubs.';
-    rows.append(identityCard(null, 'Control this machine remotely',
+    const allows = remoteAllows(st);
+    rows.append(identityCard(null, 'Allow remote control',
       on && !st.online ? 'Connecting…' : !st.connected || on ? allows
         : `Visible in Fleet. Remote control is off.${st.fullAvailable ? ' Once on: ' + allows : ''}`, sw));
     if (st.connected && !on) rows.append(minorRow('Leave Fleet', '', btn('x', 'Leave', { class: 'btn btn-small', onclick: () => change('hide') })));
-    if (!st.connected && leader?.role) rows.append(h('p', { class: 'muted small' }, leader.role === 'leader'
-      ? 'This leader keeps a copy of your device list and synced preferences.' : 'This machine tries your leaders first, then Shebang.'));
-    if (!st.agreed) rows.append(h('p', { class: 'muted small' }, 'By turning this on you agree to the ',
-      h('button', { type: 'button', class: 'linkish', onclick: () => termsDialog(() => {}, true) }, 'Shebang services terms'), '.'));
-    rows.append(moreRows('Another way to connect', '', h('a', { href: '/v1/remote-dashboard' }, 'Open manual approval')));
+    if (!st.agreed) rows.append(termsLine('By turning this on,'));
+    rows.append(moreRows('Other ways to connect', '', minorRow('Manual approval', 'Approve with a one-time code from dash.tubs.dev.',
+      h('a', { class: 'btn btn-small', href: '/v1/remote-dashboard' }, 'Open')), ...direct));
   };
   let timer = 0;
   const schedule = (/** @type {FleetConnection} */ st) => {
@@ -16836,16 +16795,36 @@ async function showWelcome(step) {
   };
   /** What a step does before moving on (the name step saves the name); false stays. @type {(() => Promise<boolean>) | undefined} */
   let leaving;
+  const open = h('button', { class: 'btn btn-primary', type: 'button', onclick: () => finish() });
+  const openLabel = () => { open.textContent = remote?.on() ? 'Approve with Shebang' : 'Open dashboard'; };
+  /** On the first step of a new setup: remote control, on until switched off. @type {ReturnType<typeof remoteChoice> | undefined} */
+  let remote;
+  /** Asks for the approval remote control needs, after `then`. False when there is nothing to ask.
+   * @param {'#/' | '#/welcome/2'} back @param {() => Promise<unknown>} [then] */
+  const approved = async (back, then) => {
+    if (!remote?.on()) return false;
+    const url = await remote.approval(back);
+    await then?.();
+    location.assign(url);
+    return true;
+  };
   const go = async (/** @type {number} */ n) => {
     if (n > step && leaving && !(await leaving())) return;
+    if (step === 1 && n > 1) {
+      try { if (await approved('#/welcome/2')) return; }
+      catch (err) { remote?.off(); return void toast(err instanceof Error ? err.message : String(err), 'bad'); }
+    }
     if (n < step || !(await unsaved())) location.hash = `#/welcome/${n}`;
   };
   const finish = async () => {
     if ((step === 1 && leaving && !await leaving()) || await unsaved()) return;
+    const done = () => api('POST', '/v1/onboarding');
     try {
-      await api('POST', '/v1/onboarding');
+      if (await approved('#/', done)) return;
+      await done();
       location.hash = '#/';
     } catch (err) {
+      remote?.off();
       toast(err instanceof Error ? err.message : String(err), 'bad');
     }
   };
@@ -16874,7 +16853,10 @@ async function showWelcome(step) {
     const domain = t?.tunnels?.[0]?.domain;
     const identity = welcomeIcon(inst);
     const field = nameInput(inst?.name ?? 'tub', domain, t?.relay, identity);
-    const roles = inst?.canManageFleet && !inst.role ? fleetRoles() : undefined;
+    // Only a new setup starts with remote control on. An existing machine is never switched on without a press.
+    /** @type {FleetConnection | undefined} */
+    const link = inst?.connectAvailable && !inst.onboarded ? await api('GET', '/v1/connect').catch(() => undefined) : undefined;
+    if (link && !link.connected && !link.retiring) remote = remoteChoice(link, () => openLabel());
     const error = h('div');
     // Sent back here because the name is taken (or not allowed) on tubs.dev.
     const problem = sessionStorage.getItem(NAME_PROBLEM);
@@ -16892,7 +16874,6 @@ async function showWelcome(step) {
           await api('PUT', '/v1/instance', { name });
         }
         await identity.save(name);
-        if (roles) await api('POST', '/v1/leader', { action: 'role', role: roles.value() });
         return true;
       } catch (err) {
         error.replaceChildren(errorBox(err));
@@ -16905,7 +16886,7 @@ async function showWelcome(step) {
       { class: 'wizard' },
       h('h1', {}, 'Personalize'),
       h('p', { class: 'lead' }, 'Give your instance a name and an icon you’ll recognize.'),
-      h('form', { class: 'name-card', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), finish()) }, error, field.el, identity.el, roles?.field),
+      h('form', { class: 'name-card', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), finish()) }, error, field.el, identity.el, remote?.el),
     );
   } else if (step === 2) {
     body = h('div', { class: 'wizard' }, h('h1', {}, 'Shebang services'), h('p', { class: 'lead' }, 'Add shared sign-in and private networking to your apps. You can also run Tubs without these services.'), await servicesAgreement());
@@ -16942,10 +16923,11 @@ async function showWelcome(step) {
   const heading = h('div', { class: 'setup-heading' },
     h('span', {}, `Step ${step} of ${WELCOME_STEPS.length}`),
     step === 1 || last ? null : h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: finish }, 'Open dashboard'));
+  openLabel();
   const actions = h('div', { class: 'wizard-nav' },
     step > 1 ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => go(step - 1) }, icon('back', 17), 'Back') : null,
     step === 1 ? h('button', { class:'btn btn-quiet', type:'button', onclick: () => go(2) }, 'Optional setup') : null,
-    step === 1 ? h('button', { class:'btn btn-primary', type:'button', onclick: finish }, 'Open dashboard') :
+    step === 1 ? open :
     last ? h('button', { class: 'btn btn-primary', type: 'button', onclick: finish }, 'Done', icon('check', 17))
       : h('button', { class: 'btn wizard-next btn-primary', type: 'button', onclick: () => go(step + 1) }, 'Next', icon('back', 17)));
   render(h('section', { class: 'setup-shell', 'aria-label': 'Set up Tubs' },

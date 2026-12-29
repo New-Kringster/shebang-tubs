@@ -200,6 +200,11 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.pick-grid .icon-pick:nth-child(121)[aria-selected=true]');
   } },
   { name: 'onboarding-name', mode: 'fresh', hash: '#/welcome/1', ready: '.name-address img[src="/brands/instance-hat.svg"]' },
+  // Remote control starts on in a new setup. Off, the step just opens the dashboard.
+  { name: 'onboarding-name-remote-off', mode: 'fresh', hash: '#/welcome/1', ready: '.setup-remote .switch:checked', then: async p => {
+    await p.locator('.setup-remote .switch').click();
+    await p.getByRole('button', { name: 'Open dashboard' }).waitFor();
+  } },
   { name: 'onboarding-name-shuffle', mode: 'fresh', hash: '#/welcome/1', ready: '.personal-icons [aria-pressed=true] img', then: async p => {
     await p.locator('.name-row input').fill('before-shuffle');
     await p.click('.name-row button');
@@ -1671,54 +1676,47 @@ export const SCREENS: Screen[] = [
   { name: 'settings-workspace', mode: 'workspace', hash: '#/fleet/connect', ready: '.connect-rows [data-open-connect]' },
   { name: 'settings-workspace-linked', mode: 'workspace-linked', hash: '#/fleet/connect', ready: '.connect-rows [data-open-connect]' },
   { name: 'settings-connect', mode: 'connect-off', hash: '#/fleet/connect', ready: '.connect-rows .switch' },
-  { name: 'settings-connect-role', mode: 'connect-off', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Choose role' }).click();
-    await p.locator('.setup-dialog .fleet-roles').waitFor();
+  { name: 'settings-connect-other', mode: 'connect-off', hash: '#/fleet/connect', ready: '.connect-rows .set-more', then: async p => {
+    await p.locator('.connect-rows .set-more summary').click();
   } },
-  { name: 'settings-connect-join', mode: 'connect-off', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Join a leader' }).click();
+  { name: 'settings-connect-join', mode: 'connect-off', hash: '#/fleet/connect', ready: '.connect-rows .set-more', screenOnly: true, then: async p => {
+    await p.locator('.connect-rows .set-more summary').click();
+    await p.getByRole('button', { name: 'Join', exact: true }).click();
     await p.locator('.setup-dialog input').first().waitFor();
   } },
-  { name: 'settings-connect-leader', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.leader-controls', then: async p => {
+  { name: 'settings-connect-leader', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.connect-rows .set-more', then: async p => {
     await p.getByRole('button', { name: 'More for kitchen' }).waitFor();
   } },
-  { name: 'settings-connect-invite', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Invite a device' }).click();
+  { name: 'settings-connect-invite', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.connect-rows .set-more', screenOnly: true, then: async p => {
+    await p.locator('.connect-rows .set-more summary').click();
+    await p.getByRole('button', { name: 'Invite', exact: true }).click();
     await p.locator('.setup-dialog input').first().waitFor();
   } },
-  { name: 'settings-connect-invitation', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Invite a device' }).click();
+  { name: 'settings-connect-invitation', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.connect-rows .set-more', screenOnly: true, then: async p => {
+    await p.locator('.connect-rows .set-more summary').click();
+    await p.getByRole('button', { name: 'Invite', exact: true }).click();
     await p.getByRole('button', { name: 'Create', exact: true }).click();
     await p.getByRole('button', { name: 'Copy', exact: true }).waitFor();
   } },
-  { name: 'settings-connect-host-mesh', mode: 'fleet-capable', hash: '#/fleet/connect', ready: '.leader-controls' },
-  { name: 'settings-connect-start-head', mode: 'fleet-capable', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Host Mesh' }).click();
+  // A second public address through another machine is a matter for Network, once one offers it.
+  { name: 'fleet-network-addresses', mode: 'fleet-proxy', hash: '#/fleet/network', ready: '.fleet-addresses .set-more', then: async p => {
+    await p.locator('.fleet-addresses summary').click();
+  } },
+  { name: 'fleet-network-share', mode: 'fleet-proxy', hash: '#/fleet/network', ready: '.fleet-addresses .set-more', screenOnly: true, then: async p => {
+    await p.locator('.fleet-addresses summary').click();
+    await p.getByRole('button', { name: 'Share garden' }).click();
     await p.locator('dialog').waitFor();
   } },
-  { name: 'settings-connect-use-mesh', mode: 'fleet-use', hash: '#/fleet/connect', ready: '.leader-controls' },
-  { name: 'settings-connect-mesh-confirm', mode: 'fleet-use', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Use Mesh' }).click();
-    await p.locator('dialog').waitFor();
-  } },
-  { name: 'settings-connect-proxy', mode: 'fleet-proxy', hash: '#/fleet/connect', ready: '.leader-apps', then: async p => {
-    await p.locator('.leader-apps summary').click();
-  } },
-  { name: 'settings-connect-publish', mode: 'fleet-proxy', hash: '#/fleet/connect', ready: '.leader-apps', screenOnly: true, then: async p => {
-    await p.locator('.leader-apps summary').click();
-    await p.getByRole('button', { name: 'Use leader · garden' }).click();
-    await p.locator('dialog').waitFor();
-  } },
-  { name: 'settings-connect-remove', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
+  { name: 'settings-connect-remove', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.connect-rows .set-more', screenOnly: true, then: async p => {
     await p.getByRole('button', { name: 'More for kitchen' }).click();
     await p.getByRole('menuitem', { name: 'Disconnect' }).click();
     await p.locator('dialog').waitFor();
   } },
-  { name: 'settings-connect-node', mode: 'fleet-joined', hash: '#/fleet/connect', ready: '.leader-controls' },
-  { name: 'settings-connect-backup', mode: 'fleet-backup', hash: '#/fleet/connect', ready: '.leader-controls' },
-  { name: 'settings-connect-conflict', mode: 'fleet-conflict', hash: '#/fleet/connect', ready: '.leader-controls' },
-  { name: 'settings-connect-leave', mode: 'fleet-joined', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Leave direct fleet' }).click();
+  { name: 'settings-connect-node', mode: 'fleet-joined', hash: '#/fleet/connect', ready: '.direct-fleet' },
+  { name: 'settings-connect-backup', mode: 'fleet-backup', hash: '#/fleet/connect', ready: '.direct-fleet' },
+  { name: 'settings-connect-conflict', mode: 'fleet-conflict', hash: '#/fleet/connect', ready: '.direct-fleet' },
+  { name: 'settings-connect-leave', mode: 'fleet-joined', hash: '#/fleet/connect', ready: '.direct-fleet', screenOnly: true, then: async p => {
+    await p.locator('.direct-fleet').getByRole('button', { name: 'Leave' }).click();
     await p.locator('dialog').waitFor();
   } },
   { name: 'settings-connect-terms', mode: 'connect-off', hash: '#/fleet/connect', ready: '.connect-rows .linkish', screenOnly: true, then: async p => {
@@ -1736,7 +1734,7 @@ export const SCREENS: Screen[] = [
   } },
   // In Fleet from before, or from Desktop, without control: nothing is widened until the switch is pressed.
   { name: 'settings-connect-leave-fleet', mode: 'connect-show', hash: '#/fleet/connect', ready: '.connect-rows .switch:not(:checked)', screenOnly: true, then: async p => {
-    await p.locator('.connect-rows .minor .btn').click();
+    await p.locator('.connect-rows > .minor .btn').click();
     await p.waitForSelector('dialog[open] .link-break');
   } },
   { name: 'settings-account', hash: '#/settings/account', ready: 'details[open] .linked' },

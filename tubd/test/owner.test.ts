@@ -256,8 +256,8 @@ describe('an owner whose shebang account gives no email', () => {
       req.on('error', fail).end(body);
     });
     const HOST = 'tub.example.com';
-    const ask = async (cookie: string) => {
-      const res = await send(HOST, 'POST', '/v1/connect/sign-in', { cookie, 'x-tubd-csrf': '1', origin: `https://${HOST}` }, '{"scope":"manage"}');
+    const ask = async (cookie: string, returns?: string) => {
+      const res = await send(HOST, 'POST', '/v1/connect/sign-in', { cookie, 'x-tubd-csrf': '1', origin: `https://${HOST}` }, JSON.stringify({ scope: 'manage', back: returns }));
       assert.equal(res.statusCode, 200, res.text);
       const back = new URL(sherlock.consent(JSON.parse(res.text).url, { sub: 'user-braven' }));
       assert.equal(back.origin, `https://${HOST}`);
@@ -269,6 +269,18 @@ describe('an owner whose shebang account gives no email', () => {
       const ok = await send(HOST, 'GET', first.at, { cookie: first.browser });
       assert.equal(ok.headers.location, '/#/fleet/connect');
       assert.deepEqual(approved, ['manage user-braven']);
+
+      // First-run setup goes on where it was, approved or declined, and nowhere it did not ask for.
+      const landed = async (back: string, declined = false) => {
+        const a = await ask(cookie, back);
+        const at = declined ? a.at.replace(/code=[^&]+/, 'error=access_denied') : a.at;
+        return (await send(HOST, 'GET', at, { cookie: a.browser })).headers.location;
+      };
+      assert.equal(await landed('#/'), '/#/');
+      assert.equal(await landed('#/welcome/2'), '/#/welcome/2');
+      assert.equal(await landed('//evil.example'), '/#/fleet/connect');
+      assert.equal(approved.splice(1).length, 3);
+      assert.match(await landed('#/welcome/2', true) ?? '', /^\/\?error=Remote%20control%20is%20off.*#\/welcome\/2$/);
 
       const elsewhere = await ask(cookie);
       await send('other.example.com', 'GET', elsewhere.at, { cookie: elsewhere.browser });

@@ -247,7 +247,7 @@ try {
   await click('setup-back');
   await click('setup-solo');
   await shots('computer-role');
-  assert(await page.locator('[name=role][value=leader]').isChecked());
+  assert.equal(await page.locator('#setup-create [name=role]').inputValue(), 'leader');
   await page.locator('#setup-create button.primary').click();
   await page.locator('.making').waitFor();
   await shots('computer-starting');

@@ -552,17 +552,15 @@ function pairScreen() {
       <form id="finish"><div class="columns">
       <label>Machine name<input name="name" required maxlength="63" value="${esc(suggested)}"></label>
       <label>Owner username<input name="username" required maxlength="64" value="owner"></label></div>
-      ${roleField()}
+      <input type="hidden" name="role" value="${suggestedRole()}">
       <details class="optional" id="personal-defaults"><summary>Dashboard defaults</summary>
       <small>${summary(p.preferences).split(' · ').slice(0, 3).join(' · ')}</small>
       <label>Do you have a domain?<select name="domain"><option value="">Decide later</option><option value="own" ${p.preferences.webChoice === 'own' ? 'selected' : ''}>Yes</option><option value="none" ${p.preferences.webChoice === 'none' ? 'selected' : ''}>No</option></select>
       <small>This choice won’t publish anything.</small></label></details>
       ${state.account && state.remote ? `<div class="inset">
-      <label class="tick"><input type="checkbox" name="enroll">Keep this machine in Fleet</label>
-      <small>Share its name with ${accountWords('your shebang account')} and agree to the ${terms}.</small>
-      <div id="pair-control" hidden><label class="tick"><input type="checkbox" name="manage" checked>Allow remote control</label>
-        <small>Anyone signed in to Tubs Desktop with this account can use the dashboard, files and terminals. Shebang Connect can read traffic it relays.</small></div></div>` : ''}
-      <details class="optional" id="direct-pair"><summary>Use a direct leader invitation</summary>
+      <label class="tick"><input type="checkbox" name="manage" checked>Allow remote control</label>
+      <small>This machine will appear in Fleet. Anyone signed in to Tubs Desktop with ${accountWords('your shebang account')} can access its dashboard, files and terminals. Shebang Connect can read the traffic it relays. By finishing setup, you agree to the ${terms}.</small></div>` : ''}
+      <details class="optional" id="direct-pair"><summary>Use an invitation</summary>
         <label>Private invitation<input name="invitation" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste the link from Fleet → Connect"></label>
       </details>
       <div class="inset"><div class="row"><b>New owner password</b>${button('password', p.saved ? 'Copy again' : 'Copy password', 'copy')}</div>
@@ -963,14 +961,8 @@ function syncPanel() {
     ${more ? '</details>' : ''}`;
 }
 
+// The role a machine joins with. Tubs picks it, and Connect elects the leader.
 const suggestedRole = current => current || (state.machines.some(m => m.role === 'leader') ? 'node' : 'leader');
-function roleField() {
-  const first = !state.machines.some(m => m.role === 'leader'), value = suggestedRole();
-  return `<label>Fleet role<select name="role">
-    <option value="leader" ${value === 'leader' ? 'selected' : ''}>Tub leader${first ? ' · Recommended' : ''}</option>
-    <option value="node" ${value === 'node' ? 'selected' : ''}>Node${first ? '' : ' · Recommended'}</option>
-  </select><small>Leaders store synced preferences and device details. Nodes run your apps.</small></label>`;
-}
 
 function accessScreen() {
   if (access?.ended) return wizard('Remote control is off', `
@@ -1059,10 +1051,14 @@ function updateForms() {
     code.querySelector('button').disabled = !canFind || !/^\d{4} \d{4}$/.test(code.elements.value.value);
   }
   const finish = $('#finish');
-  if (finish?.elements.enroll) {
-    $('#pair-control').hidden = !finish.elements.enroll.checked;
-    $('#direct-pair').hidden = finish.elements.enroll.checked;
-    if (finish.elements.enroll.checked) finish.elements.invitation.value = '';
+  if (finish?.elements.manage) {
+    $('#direct-pair').hidden = finish.elements.manage.checked;
+    if (finish.elements.manage.checked) finish.elements.invitation.value = '';
+  }
+  // An invitation says whether this machine may take over.
+  if (finish) {
+    const invitation = finish.elements.invitation.value;
+    finish.elements.role.value = !invitation ? suggestedRole() : invitation.endsWith('&standby=1') ? 'leader' : 'node';
   }
   if (finish) finish.querySelector('.primary').disabled = !state.pairing?.saved || !finish.elements.confirmed.checked;
   const forward = $('#forward');
@@ -1453,7 +1449,7 @@ async function act(key, id, form) {
       return await openOwn(state.computer.id);
     }
     if (key === 'setup-create' || key === 'setup-resume') {
-      if (!await send('desktopSetup', { action: 'full', role: form?.role, source: setup.source, syncDefaults: !!form?.syncDefaults, separate: !!state.computer?.existing })) return;
+      if (!await send('desktopSetup', { action: 'full', role: form?.role, source: setup.source, remote: form?.remote === 'on', syncDefaults: !!form?.syncDefaults, separate: !!state.computer?.existing })) return;
       targetFolder = target = undefined;
       if (state.computer.stage === 'running') return await openOwn(state.computer.id);
       openHere = true;
@@ -1734,7 +1730,7 @@ async function act(key, id, form) {
     }
     if (key === 'finish') {
       ready = await send('finish', { ...form, confirmed: form.confirmed === 'on',
-        scope: form.enroll === 'on' ? form.manage === 'on' ? 'manage' : 'show' : undefined });
+        scope: form.manage === 'on' ? 'manage' : undefined });
       if (state.dashboard) await send('park', 'workspace');
       beforePair = undefined;
       return render('ready');
@@ -1904,8 +1900,6 @@ document.addEventListener('input', (event) => {
       account: state.account, original: el.form.dataset.original, choices: Object.fromEntries(new FormData(el.form)),
     };
   }
-  if (el.form?.id === 'finish' && el.name === 'invitation' && el.value)
-    el.form.elements.role.value = el.value.endsWith('&standby=1') ? 'leader' : 'node';
   if (el.form?.id === 'code')
     el.value = el.value
       .replace(/\D/g, '')

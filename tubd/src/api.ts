@@ -130,7 +130,7 @@ export interface HandlerDeps {
   /** Receipts for every change. */
   activity?: Pick<Activity, 'add' | 'since'> & Partial<Pick<Activity, 'days'>>;
   /** Sign in with shebang for the owner; without it, only a password. */
-  shebang?: Pick<OwnerShebang, 'start' | 'finish'> & Partial<Pick<OwnerShebang, 'embedOrigin' | 'accountClient'>>;
+  shebang?: Pick<OwnerShebang, 'start' | 'finish'> & Partial<Pick<OwnerShebang, 'embedOrigin' | 'accountClient' | 'flow'>>;
   /** Shebang services (MQTT, TURN) for tubs; without it tubs can't ask for them. */
   services?: Pick<ShebangServices, 'status' | 'ownerAvatar' | 'start' | 'finish' | 'disconnect' | 'redeem'>;
   /** The public icon library tubs pick their icon from. */
@@ -504,6 +504,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
         if (input.role !== undefined && input.role !== 'leader' && input.role !== 'node') throw new TubError(400, 'Choose a fleet role.');
         const flow = await shebang.start(origin, 'fleet', undefined, undefined, {
           role: input.role, scope: input.scope, session: caller.session, agree: input.agree === true, terms: typeof input.terms === 'string' ? input.terms : undefined, view: input.view === true && input.scope === 'manage',
+          ...(input.back === '#/' || input.back === '#/welcome/2' ? { back: input.back } : {}),
         });
         res.setHeader('set-cookie', shebangCookie(req, flow.browser, 600));
         return send(res, 200, { url: flow.url });
@@ -612,13 +613,19 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
         if (!shebang) return send(res, 501, { error: 'Sign in with shebang is not set up on this instance' });
         res.setHeader('set-cookie', shebangCookie(req, '', 0));
         let mode: ShebangMode = 'login';
+        // First-run setup goes on where it was. Anywhere else, back to Connect.
+        let fleetBack = '/#/fleet/connect';
         try {
+          const flow = shebang.flow?.(url.searchParams.get('state') ?? '', cookie(req, 'tubd_shebang'));
+          if (flow?.mode === 'fleet') {
+            mode = 'fleet';
+            if (flow.fleet?.back) fleetBack = '/' + flow.fleet.back;
+          }
           if (url.searchParams.get('error')) {
             throw new TubError(400, url.searchParams.get('error_description') || (url.searchParams.get('error') === 'access_denied' ? 'you declined in sherlock' : url.searchParams.get('error')!));
           }
           const done = await shebang.finish(url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '', cookie(req, 'tubd_shebang'),
             async (choice, sub, token, origin) => {
-              mode = 'fleet';
               // The Lax flow cookie and OIDC state bind the browser. The
               // owner cookie is Strict and may not accompany this redirect.
               // Revalidate the very session that initiated the CSRF-protected
@@ -633,7 +640,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
             });
           const register = () => done.register?.(token => deps.registerInstance?.(done.who.sub,token));
           mode = done.mode;
-          if (mode === 'fleet') return backTo(res, '/#/fleet/connect');
+          if (mode === 'fleet') return backTo(res, fleetBack);
           const started = Date.now();
           const account = shebangLabel(done.who);
           if (mode === 'link') {
@@ -651,7 +658,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
           return backTo(res, '/#/');
         } catch (err) {
           if (!(err instanceof TubError || err instanceof AuthError)) console.error(err);
-          if ((mode as ShebangMode) === 'fleet') return backTo(res, '/#/fleet/connect', 'Could not connect. Check the linked account and try again.');
+          if ((mode as ShebangMode) === 'fleet') return backTo(res, fleetBack, fleetBack === '/#/fleet/connect' ? 'Could not connect. Check the linked account and try again.'
+            : 'Remote control is off. You can turn it on in Fleet → Connect.');
           return backTo(res, mode === 'link' ? '/#/settings' : '/', (err as Error).message);
         }
       }

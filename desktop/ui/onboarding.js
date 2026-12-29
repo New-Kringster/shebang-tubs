@@ -168,36 +168,31 @@ export function onboarding({ icon, esc, button, primary, submit, logo, scene, te
         <input type="${remote ? 'url' : 'password'}" required name="address" autocomplete="off" maxlength="1024" spellcheck="false"
           placeholder="${remote ? 'https://studio.example.com' : 'Paste the invitation link'}"></label>
       <small>${remote ? 'Sign in on the leader’s dashboard to open it here.' :
-        'On your leader, open Fleet → Connect → Invite a device. The link works once.'}</small>
+        'On your leader, open Fleet → Connect → Other ways to connect → Invite a device. The link works once.'}</small>
       ${submit(remote ? 'Open leader' : 'Continue')}</form>`);
   }
 
+  // Tubs picks what this computer does in the fleet. An invitation that lets it take over says so.
   function role() {
     const cloud = setup.source === 'connect';
     const direct = setup.source === 'direct';
     const current = cloud && state.machines.find(m => m.role === 'leader' && m.remoteId);
-    const leader = direct || !!current;
-    const fixed = direct && !setup.standby;
-    const option = (key, title, text, img) => `<label class="choice role-radio">
-      <span class="badge">${icon(img)}</span><span><b>${title}${(key === 'node') === leader ? '<em>Recommended</em>' : ''}</b><small>${text}</small></span>
-      <input type="radio" name="role" value="${key}" ${(key === 'node') === leader ? 'checked' : ''}></label>`;
-    return panel(fixed ? 'Join this fleet?' : 'This computer’s role', `<form id="setup-create">
+    const lead = direct ? setup.standby : !current;
+    return panel(direct ? 'Join this fleet?' : 'Start Tubs here', `<form id="setup-create">
       ${direct || current ? `<div class="leader-preview">
         <span><span class="device-look ${lookClass(state.device)}"></span>${esc(state.device.name)}</span>
         <i aria-hidden="true"></i>
         <span>${icon('crown')}${esc(direct ? setup.host : current.name)}</span>
       </div>` : ''}
-      ${fixed ? `<input type="hidden" name="role" value="node">${check('Join as a node',
-        'Run apps here. Your leader keeps device details and coordinates shared services.', 'server')}` :
-        `<div class="choices">
-          ${option('leader', leader ? 'Backup leader' : 'Tub leader', leader ? 'Keep a second copy of fleet settings and take over if needed.' :
-            'Keep device details and synced preferences here. Share available services.', 'crown')}
-          ${option('node', 'Node', 'Run apps here and let a leader handle shared services.', 'server')}
-        </div>`}
-      ${cloud ? `<small>${esc(state.account)} · Shebang backs up device details and synced preferences under the ${terms}.</small>` : ''}
-      ${!state.syncing && (cloud || setup.source === 'direct')
+      <input type="hidden" name="role" value="${lead ? 'leader' : 'node'}">
+      ${direct ? check(lead ? 'Join and stand by' : 'Join and run apps', lead ? 'Keeps a copy of the fleet settings and takes over if the other machine goes offline.' :
+        'The other machine keeps the device list and shared settings.', 'server') :
+        !cloud ? check('Your private dashboard', 'You can connect it to your other machines later.', 'server') : ''}
+      ${cloud ? `<div class="inset"><label class="tick"><input type="checkbox" name="remote" ${setup.remote === false ? '' : 'checked'}>Allow remote control</label>
+        <small>Anyone signed in to Tubs Desktop as ${esc(state.account)} can access this computer’s dashboard, files and terminals. Shebang Connect can read the traffic it relays, and backs up device details and synced preferences. By continuing, you agree to the ${terms}.</small></div>` : ''}
+      ${!state.syncing && (cloud || direct)
         ? '<label class="tick"><input type="checkbox" name="syncDefaults">Sync my dashboard defaults</label>' : ''}
-      <div class="actions">${submit(fixed ? 'Join and start' : 'Start Tubs')}<small>Dashboard starts private.</small></div>
+      <div class="actions">${submit(direct ? 'Join and start' : 'Start Tubs')}<small>Dashboard starts private.</small></div>
     </form>`);
   }
 

@@ -30,7 +30,7 @@ for (const path of [
 }
 await copyFile('node_modules/lucide-static/LICENSE', dir + 'lucide-LICENSE');
 const names =
-  'terminal house server server-plus server-cog code-xml settings-2 cloud cloud-check copy check plus arrow-left arrow-right arrow-up-right arrow-down chevron-down chevron-right refresh-cw folder-open folder-plus play upload key-round wifi radio trash-2 log-out user circle-check shield-check monitor laptop plug unplug boxes container ellipsis lock-keyhole shield-question clock-3 cloud-off circle-dashed layout-grid table-2 file-code-2 key power folder-down list-checks globe x circle-alert panels-top-left hard-drive circuit-board network list compass settings search chevron-up chevron-left history rocket gamepad-2 coffee download crown cable link-2 copy-check palette milestone hard-drive-download circle-help info external-link cpu memory-stick layers bell scroll-text square'.split(
+  'terminal house server server-plus server-cog code-xml settings-2 ship cloud cloud-check copy check plus arrow-left arrow-right arrow-up-right arrow-down chevron-down chevron-right refresh-cw folder-open folder-plus play upload key-round wifi radio trash-2 log-out user circle-check shield-check monitor laptop plug unplug boxes container ellipsis lock-keyhole shield-question clock-3 cloud-off circle-dashed layout-grid table-2 file-code-2 key power folder-down list-checks globe x circle-alert panels-top-left hard-drive circuit-board network list compass settings search chevron-up chevron-left history rocket gamepad-2 coffee download crown cable link-2 copy-check palette milestone hard-drive-download circle-help info external-link cpu memory-stick layers bell scroll-text square'.split(
     ' ',
   );
 for (const name of names) {

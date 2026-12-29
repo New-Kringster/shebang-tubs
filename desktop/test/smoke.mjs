@@ -37,6 +37,7 @@ const api = createHandler({
     usage: async () => ({ cpuPercent: [], memoryPercent: [] }),
     meshHeadView: async () => ({ choice: { kind: 'shebang' }, own: { on: false } }),
     logs: async () => '',
+    setups: async () => [],
     get: async name => ({ name, services: [{ service: 'web', state: 'running' }] }),
     list: async () => [{ name: 'notes', services: [{ state: 'running' }] }],
     async deploy(name, zip, _password, by) {
@@ -195,7 +196,7 @@ try {
       );
       assert(
         await page.evaluate(() => [...document.images].every((img) => !img.complete || img.naturalWidth)),
-        name + ' has a broken icon',
+        name + ' has a broken icon: ' + await page.evaluate(() => [...document.images].filter(i => i.complete && !i.naturalWidth).map(i => i.outerHTML.slice(0, 200)).join(' ')),
       );
       if (width === 390)
         assert(

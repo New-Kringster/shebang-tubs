@@ -136,8 +136,8 @@ export async function checkDashboard(dir, flags, binary) {
       assert.equal(await run("document.querySelector('.workspace > .nav')?.getBoundingClientRect().height"), 0);
       assert.equal(await page.locator('nav.nav:visible').count(), 1);
       if (name === 'network')
-        assert.equal(await run('document.querySelector(".network-workspace").offsetHeight'), rect.height - 20,
-          'The embedded network map should fill the available height');
+        assert(await run('document.querySelector("iframe.mesh-editor").offsetHeight') > rect.height / 2,
+          'The network map should take most of the window');
       if (name === 'account-menu')
         assert(await run('document.querySelector("#account-actions").getBoundingClientRect().right >= innerWidth - 12'));
       assert(await page.evaluate(bounds => [...document.querySelectorAll('nav.nav button, #controls button')].every(button => {

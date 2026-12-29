@@ -3748,29 +3748,12 @@ body.onboarding .workspace main:has(.welcome-first) { padding-top: clamp(48px, 1
 .workspace .fleet-head:has(.view-switch[hidden]) .row:has(.core-group[hidden]) { display: none; }
 .workspace .fleet-head:has(.view-switch[hidden]) .row { width: auto; }
 
-/* The same two choices in initial setup and in Settings. Keep native keyboard controls. */
-.fleet-roles { min-width: 0; padding: 0; border: 0; margin: 0; text-align: left; }
-.fleet-roles legend { padding: 0; font-size: 14px; font-weight: 600; }
-.fleet-roles label {
-  display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center;
-  gap: 14px; margin-top: 10px; padding: 15px; background: var(--well);
-  border: 1px solid var(--edge); border-radius: 16px; cursor: pointer;
-}
-.fleet-roles label:has(:checked) { background: #62c7a20c; border-color: #91dfc573; }
-.fleet-roles label:has(:checked) svg, .fleet-roles .fleet-recommended { color: #7df5d0; }
-.fleet-roles label:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
-.fleet-roles label:hover { background: #ffffff09; }
-.fleet-roles strong { font-size: 15px; font-weight: 600; }
-.fleet-roles small { display: block; margin-top: 4px; color: var(--ink-2); font-size: 13px; line-height: 1.4; }
-.fleet-roles input[type=radio] { appearance: auto; accent-color: #7df5d0; height: 18px; width: 18px; margin: 0; }
-/* Only the wide name step has room for two choices across. Keep dialogs stacked. */
-.name-card .fleet-roles {
-  margin-top: 28px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr));
-  column-gap: 12px;
-}
-.name-card .fleet-roles label { padding: 13px; gap: 10px; }
+/* First-run setup: remote control under the name and icon, with what it allows and the terms. */
+.setup-remote { display: grid; gap: 8px; margin-top: 28px; padding: 15px; background: var(--well); border: 1px solid var(--edge); border-radius: 16px; }
+.setup-remote .identity-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: center; margin: 0; padding: 0; background: none; border: 0; }
+.setup-remote .identity-actions:empty { display: none; }
+.setup-remote > p { margin: 0; }
+.setup-remote .linkish { font-size: inherit; padding: 0; }
 
 /* On phones and short windows, share the title line with the step count. */
 @media (max-height: 820px), (max-width: 560px) {
@@ -3780,22 +3763,19 @@ body.onboarding .workspace main:has(.welcome-first) { padding-top: clamp(48px, 1
   .wizard:has(.name-card) h1 { padding-right: 90px; }
   .wizard:has(.name-card) .lead { margin-block: 6px 18px; }
   .wizard:has(.name-card) { margin-bottom: 20px; }
-  .name-card .fleet-roles { margin-top: 18px; }
-  .name-card .fleet-roles label { padding: 10px; margin-top: 8px; }
+  .setup-remote { margin-top: 18px; padding: 12px; }
   .setup-page:has(.name-card) .wizard-nav { padding-top: 14px; }
 }
 
-.leader-controls, .leader-facts { display: grid; align-content: start; gap: 12px; min-width: 0; }
-.leader-controls { grid-column: 1 / -1; }
-.leader-controls > .btn { justify-self: start; }
-.leader-controls > :empty { display: none; }
-.settings-page .leader-controls > .identity-card + * { margin-top: 0; }
-.leader-controls .connect-manual > :not(summary) { margin-top: 12px; }
-.leader-facts { grid-template-columns: repeat(auto-fit, minmax(min(230px,100%), 1fr)); }
+.direct-fleet { display: grid; align-content: start; gap: 12px; min-width: 0; padding-bottom: 12px; }
+.direct-fleet > .btn { justify-self: start; }
+.direct-fleet > :empty { display: none; }
+.settings-page .direct-fleet > .identity-card + * { margin-top: 0; }
+.direct-fleet .connect-manual > :not(summary) { margin-top: 12px; }
 .setup-fields .check small { display: block; margin-top: 5px; }
 @media (max-width: 760px) {
-  .settings-page .leader-controls .identity-card { grid-template-columns: auto minmax(0,1fr); }
-  .leader-controls .identity-actions { grid-column: 1 / -1; flex-wrap: wrap; justify-content: start; }
+  .settings-page .direct-fleet .identity-card { grid-template-columns: auto minmax(0,1fr); }
+  .direct-fleet .identity-actions { grid-column: 1 / -1; flex-wrap: wrap; justify-content: start; }
 }
 
 /* The toggle covers the short preview, leaving the first choice usable. */
@@ -3952,8 +3932,8 @@ body .popup.popup :is(.btn-primary, .btn-cloudflare):not(.actions *, .grant-row 
 .popup .seg-opt .icon { display: none; }
 .popup :is(.seg-opt:has(input:checked), .expiry-presets button[aria-pressed=true]) { background: #fff; color: #050505; box-shadow: 0 0 22px #ffffff40; }
 .popup legend { padding: 0 4px 8px; color: #8a8a8a; font-size: 15px; font-weight: 450; }
-.popup :is(.kinds, .fleet-roles) { margin: 0; }
-.popup .fleet-roles > legend, .popup .kinds:first-of-type:has([name=kind]) > legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.popup .kinds { margin: 0; }
+.popup .kinds:first-of-type:has([name=kind]) > legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .popup .tag-input { min-height: var(--line-h); padding: 8px 14px; border: 1px solid #ffffff1f; border-radius: 18px; background: #0c0c0c; }
 body .popup.popup .tag-input input[type=text]:is(input, :focus) { min-height: 28px; height: auto; padding: 0 4px; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .popup .tag-input:focus-within { outline: none; border-color: #ffffff4d; box-shadow: 0 0 26px #ffffff2e; }
