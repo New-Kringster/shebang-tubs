@@ -1930,6 +1930,10 @@ export const SCREENS: Screen[] = [
   {name:'sharing-off-domain',mode:'sharing-off',hash:'#/settings/public',ready:'.shared-proxy',screenOnly:true,then:async p=>{
     await p.locator('.shared-proxy').first().scrollIntoViewIfNeeded();
   }},
+  // A machine on Tubs 0.67.0, opened from Tubs Desktop or dash.tubs.dev.
+  {name:'older-fleet',mode:'older',hash:'#/fleet',ready:'.fm-card'},
+  {name:'older-machines',mode:'older',hash:'#/fleet/machines',ready:'.agents-box .mc-row'},
+  {name:'older-settings',mode:'older',hash:'#/settings/updates',ready:'.fold[data-title="Updates"]'},
   {name:'sharing-off-fleet',mode:'sharing-off-guest',hash:'#/fleet',ready:'.fm-friends .fm-card'},
   {name:'sharing-turn-off',mode:'sharing-owner',hash:'#/settings/features',ready:'.features .switch[aria-label="Sharing"]',screenOnly:true,then:async p=>{
     await p.locator('.features .switch[aria-label="Sharing"]').click();

@@ -85,6 +85,14 @@ class ApiError extends Error {
   }
 }
 
+/** The machine runs a Tubs from before there was such a thing. */
+class OlderTubs extends ApiError {
+  /** @param {number} status */
+  constructor(status) { super(status, 'Update Tubs on this machine to use this feature.'); }
+}
+/** Something else to go on with where the machine's Tubs is too old to answer. @template T @param {T} instead */
+const ifOlder = (instead) => (/** @type {unknown} */ err) => { if (err instanceof OlderTubs) return instead; throw err; };
+
 /** A request nothing answered: the network, or tubd itself, was gone. */
 class Unreached extends Error {
   /** @param {string} method */
@@ -206,8 +214,9 @@ async function api(method, path, body) {
         slip?.remove();
         return void showSignIn();
       }
-      // The dashboard can be newer than the machine it shows: Tubs Desktop brings its own.
-      if (res.status === 404 && data?.error === 'not_found' && method !== 'GET') throw new ApiError(404, 'Update Tubs on this machine to use this feature.');
+      // The dashboard can be newer than the machine it shows: Tubs Desktop and dash.tubs.dev bring their own.
+      // tubd answers these two, and nothing else, for a path or method it doesn't have.
+      if (!data?.message && (data?.error === 'not_found' || data?.error === 'method_not_allowed')) throw new OlderTubs(res.status);
       throw new ApiError(res.status, (data && (data.message || data.error)) || `request failed (${res.status})`, data?.issues);
     }
     slip?.done(true);
@@ -4257,7 +4266,7 @@ function openGoTo() {
     { label: 'Deploy a tub zip or compose file', ic: 'upload', words: 'deploy upload new zip compose add', go: () => deployDialog(), rank: 1 },
     { label: 'Deploy from GitHub', ic: 'github', words: 'deploy github repository repo git new', go: () => sourceDialog(undefined, undefined), rank: 1 },
     { label: 'Activity', sub: 'Every change, by you or an agent', ic: 'clock', words: 'activity changes receipts history log', go: () => openReceipts(), rank: 1 },
-    ...SETTINGS_NAMES.map(([id, w]) => ({ label: w, sub: 'Settings', ic: 'gear', words: `settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/settings/${id}`), rank: 2 })),
+    ...SETTINGS_NAMES.filter(([id]) => id !== 'features' || signedOwner.modules).map(([id, w]) => ({ label: w, sub: 'Settings', ic: 'gear', words: `settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/settings/${id}`), rank: 2 })),
     ...FLEET_NAMES.map(([id, w]) => ({ label: w, sub: 'Fleet', ic: 'ship', words: `fleet settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/fleet/${id}`), rank: 2 })),
     { label: 'Show aquarium', sub: 'Settings', ic: 'gear', words: 'settings show aquarium background fish animation moving seaweed', go: to('#/settings/profile'), rank: 2 },
   ]);
@@ -11236,6 +11245,8 @@ function sharingCard(open) {
     } catch(e){error.replaceChildren(errorBox(e));}
     finally{busy=false;root.inert=false;}
   }
+  /** In place of what the card says while sharing is off. */
+  const back=()=>{if(!root.isConnected){f.status('','off');f.body.replaceChildren(root);}};
   async function load(){
     if(!f.el.open || busy) return;
     const seq=++version;
@@ -11243,9 +11254,9 @@ function sharingCard(open) {
       if(await drawStopped('sharing',f,pic,load)){f.el.classList.remove('set-half');return;}
       const state=await api('GET','/v1/relay/settings');
       if(seq!==version || !f.el.open) return;
-      if(!root.isConnected){f.status('','off');f.body.replaceChildren(root);}
+      back();
       draw(state);
-    } catch(e){if(seq===version)root.replaceChildren(errorBox(e),btn('refresh','Retry',{onclick:load}));}
+    } catch(e){if(seq===version){back();root.replaceChildren(errorBox(e),btn('refresh','Retry',{onclick:load}));}}
   }
   /** @param {RelayView} s */
   function draw(s){
@@ -13621,6 +13632,8 @@ function featuresCard() {
   const kept = Array.from(Object.keys(signedOwner.modules ?? { cdn: '' }), () => identityCard(null, skel('skel-line w-40'), skel('skel-line w-70')));
   const body = h('div', { class: 'features' }, h('div', { 'aria-busy': 'true', 'aria-label': 'Loading' }, kept));
   f.body.append(body);
+  // An older Tubs has none that can be turned off: the card shows once there are some.
+  f.el.hidden = !signedOwner.modules;
   /** @param {Feature} m */
   const row = (m) => {
     const failed = m.state === 'failed', moving = m.state === 'starting' || m.state === 'stopping';
@@ -13646,6 +13659,7 @@ function featuresCard() {
     /** @type {Feature[]} */
     const list = await api('GET', '/v1/modules');
     list.forEach(noteFeature);
+    f.el.hidden = false;
     const failed = list.find((m) => m.state === 'failed');
     f.status(failed ? `${failed.title} isn’t running` : '', failed ? 'bad' : 'off');
     swap(body, ...list.filter(listed).map(row));
@@ -13655,7 +13669,10 @@ function featuresCard() {
   };
   // A row whose own change is under way, or asks first, is drawn when that is through.
   redrawFeatures = async () => { if (body.isConnected && !body.querySelector('.switch:disabled') && !document.querySelector('dialog[open]')) await draw().catch(() => undefined); };
-  draw().catch((err) => swap(body, errorBox(err)));
+  draw().catch((err) => {
+    f.el.hidden = err instanceof OlderTubs;
+    swap(body, errorBox(err));
+  });
   return f.el;
 }
 
@@ -18069,7 +18086,7 @@ function fleetOverview() {
       const late = Date.now() - slow > 30_000;
       if (late) slow = Date.now();
       await Promise.all([
-        read('inst', api('GET', '/v1/instance')), read('ssh', featureRuns('ssh') ? api('GET', '/v1/ssh') : Promise.resolve({ machines: [], agents: [] })), read('tubs', api('GET', '/v1/tubs')),
+        read('inst', api('GET', '/v1/instance')), read('ssh', featureRuns('ssh') ? api('GET', '/v1/ssh').catch(ifOlder({ machines: [], agents: [] })) : Promise.resolve({ machines: [], agents: [] })), read('tubs', api('GET', '/v1/tubs')),
         ...(late ? [read('tunnel', api('GET', '/v1/tunnel')), read('net', network()), read('fleet', fleetWithLooks(5000)),
           read('leader', api('GET', '/v1/leader')), read('relay', api('GET', '/v1/relay/settings'))] : []),
       ]);
@@ -18094,6 +18111,8 @@ function agentList(link) {
   let leader;
   let reread = () => {};
   let looked = 0;
+  /** The machine runs a Tubs from before it could list the machines. */
+  let older = false;
   api('GET', '/v1/instance').then((i) => { inst = i; return draw(); }).catch(() => undefined);
   // An offline worker takes a while to give up on, so this is asked far less often than the rest.
   const look = () => {
@@ -18121,9 +18140,10 @@ function agentList(link) {
     places, every: !!link, tubs: tubsLine,
     // The agents are still listed while SSH is off: each has a key that can be taken back.
     stopped: async () => {
-      const f = await stoppedFeature('ssh');
-      return f && { words: f.failed ? f.reason ?? '' : f.moving ? '' : `${f.title} is off`, tone: f.failed ? 'bad' : '', start: () => startFeature(f, draw),
-        agents: agents.map(({ id, name }) => ({ id, name, state: /** @type {const} */ ('unknown'), access: {} })) };
+      const f = older ? undefined : await stoppedFeature('ssh');
+      const known = agents.map(({ id, name }) => ({ id, name, state: /** @type {const} */ ('unknown'), access: {} }));
+      if (older) return { words: 'Update Tubs here to see each agent’s machine and SSH access.', tone: '', start: () => null, agents: known };
+      return f && { words: f.failed ? f.reason ?? '' : f.moving ? '' : `${f.title} is off`, tone: f.failed ? 'bad' : '', start: () => startFeature(f, draw), agents: known };
     },
     marks: (id, name) => assistantMarks(agents.find((x) => x.id === id)?.tools, name),
     detail: (id) => {
@@ -18165,7 +18185,12 @@ function agentList(link) {
           h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => answerRequest(k, true, draw) }, 'Give it'))));
     }
     // The minute matters, not the second: the popup says when each was last used.
-    await list.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools]), leader?.direct]));
+    const now = JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools]), leader?.direct]);
+    try { await list.refresh(now); } catch (err) {
+      if (!(err instanceof OlderTubs)) throw err;
+      older = true;
+      await list.refresh(now);
+    }
   };
   draw().catch((err) => box.replaceChildren(errorBox(err)));
   const timer = setInterval(() => {
