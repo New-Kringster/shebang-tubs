@@ -3685,9 +3685,18 @@ export class TubStore {
       );
       const was: Before = { rec, deployment: this.deployments.get(name), images: await this.builtImages(name, dir), putOverrideBack: await keepFile(this.overrideFile(name), path.join(this.stateDir, 'staging')), code: this.stagingDir(name) };
       const put = async () => {
-        if (Snapshots.hasData(dir)) was.safety = (await this.takeSnapshot(name, rec, { reason: 'restore', by: opts.by, note: `Before restoring ${taken}`, prune: false })).id;
-        was.head = await this.history.head(name);
         was.ran = (await compose.ps()).some((s) => ['running', 'restarting', 'paused'].includes(s.state));
+        if (Snapshots.hasData(dir)) {
+          // Its export starts services of the tub, by the names of their images: those must not be the other version's yet.
+          const built = await this.builtImages(name, dir);
+          await this.nameImages(name, was.images);
+          try {
+            was.safety = (await this.takeSnapshot(name, rec, { reason: 'restore', by: opts.by, note: `Before restoring ${taken}`, prune: false })).id;
+          } finally {
+            await this.nameImages(name, built);
+          }
+        }
+        was.head = await this.history.head(name);
         was.stopped = true;
         await compose.stop();
         await this.snapshots.restore(name, id, dir, { ...this.snapshotDisk(rec), swapping: () => { was.dataGone = true; } });
@@ -3728,16 +3737,17 @@ export class TubStore {
 
   /** After a restore that failed: the tub's code, data and record as they were, started if it ran. Resolves to the error to give. */
   private async goBack(name: string, was: Before, failed: unknown): Promise<unknown> {
-    if (!was.stopped) return failed;
     const err = failed instanceof Error ? failed : new Error(String(failed));
     const dir = this.tubDir(name);
     try {
+      // Also for a tub that was never stopped: a build has taken over these names, and the next start goes by them.
+      await this.nameImages(name, was.images);
+      if (!was.stopped) return failed;
       if (was.codeGone) for (const entry of await readdir(dir)) if (!KEEP_ON_UPDATE.has(entry)) await rm(path.join(dir, entry), { recursive: true, force: true });
       for (const entry of await readdir(was.code).catch(() => [])) await rename(path.join(was.code, entry), path.join(dir, entry));
       await rm(was.code, { recursive: true, force: true });
       await was.putOverrideBack();
       if (was.deployment) this.deployments.set(name, was.deployment);
-      for (const [svc, image] of was.images) await run('docker', ['tag', image, builtImageName(name, svc)]);
       if (was.head) await this.history.git(name, ['update-ref', 'refs/heads/main', was.head]);
       const state = await this.state.read();
       state.tubs[name] = was.rec;
@@ -3766,6 +3776,11 @@ export class TubStore {
       if (id) out.set(svc, id);
     }
     return out;
+  }
+
+  /** Gives a tub's images, by id, the names its services start from. */
+  private async nameImages(name: string, images: Map<string, string>): Promise<void> {
+    for (const [svc, id] of images) await run('docker', ['tag', id, builtImageName(name, svc)]);
   }
 
   deleteSnapshot(name: string, id: string): Promise<void> {

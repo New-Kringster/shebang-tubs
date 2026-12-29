@@ -78,7 +78,9 @@ async function setup() {
       fillIn: async (v: unknown) => v,
       ps: async () => [{ service: 'web', state: now.running ? 'running' : 'exited' }],
       // Like Compose, a build gives its images the tub's names, and a run starts what its service depends on.
-      build: async () => writeFile(path.join(images, builtImageName('notes', 'web')), `built from ${await readFile(path.join(dir, 'code'), 'utf8')}\n`),
+      build: async (services: string[]) => {
+        for (const s of services) await writeFile(path.join(images, builtImageName('notes', s)), `built from ${await readFile(path.join(dir, 'code'), 'utf8')}\n`);
+      },
       runOnce: async (_profile: string, service: string) => { now.calls.push(`${service} on ${await image()}`); now.running = true; },
       stop: async () => { now.calls.push('stop'); now.running = false; },
       down: async () => { now.calls.push('down'); now.running = false; },
@@ -321,5 +323,43 @@ describe('a restore that fails', () => {
     const err = await t.failed(t.store.restoreSnapshot('notes', id));
     assert.match(err.message, /Going back failed too: two does not start\. Its data was not touched$/);
     assert.equal(await t.read('data/x'), 'today');
+  });
+
+  /** Its own images, with a service that dumps its data for a snapshot. */
+  const BUILT = { 'tub.yaml': 'name: notes\n', 'compose.yaml': 'services: { web: { build: . }, export: { build: ., profiles: [tub-export] } }\n', Dockerfile: 'FROM a\n' };
+
+  it('leaves the names of the images with the version that runs, also when it fails before the swap', async () => {
+    const t = await setup();
+    const three = await t.deploy('three', BUILT);
+    await t.deploy('four', BUILT);
+    const id = await t.snapshot(three, 'old', 'A=old\n');
+    const before = await t.all();
+    t.now.calls.length = 0;
+    t.store.snapshots.take = () => Promise.reject(new Error('the disk is full'));
+    const err = await t.failed(t.store.restoreSnapshot('notes', id, { code: true }));
+    assert.equal(err.message, 'the disk is full');
+    assert.ok(!t.now.calls.includes('stop'));
+    assert.equal(await t.image(), 'built from four');
+    assert.deepEqual(await t.all(), before);
+  });
+
+  it('takes the snapshot of the data with the version that runs, not with the one it built', async () => {
+    const t = await setup();
+    const three = await t.deploy('three', BUILT);
+    await t.deploy('four', BUILT);
+    t.now.calls.length = 0;
+    await t.store.restoreSnapshot('notes', await t.snapshot(three, 'old', 'A=old\n'), { code: true });
+    assert.deepEqual(t.now.calls, ['export on built from four', 'stop', 'up three']);
+    assert.equal(await t.image(), 'built from three');
+  });
+
+  it('leaves a stopped tub stopped, also when that snapshot had to start some of it', async () => {
+    const t = await setup();
+    await t.deploy('three', BUILT);
+    t.now.running = false;
+    const before = await t.all();
+    t.now.refuses = async () => (await t.read('data/x')) === 'old' && 'cannot read this data';
+    await t.failed(t.store.restoreSnapshot('notes', await t.snapshot(t.two, 'old', 'A=old\n'), { code: true }));
+    assert.deepEqual(await t.all(), before);
   });
 });
