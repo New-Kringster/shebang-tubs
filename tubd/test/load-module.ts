@@ -1,12 +1,13 @@
-// Loads a copy of a module from a folder outside the program. The copy needs a folder of its own, because Node never reads
+// Loads a copy of a module from a folder outside the program, as an update of one would be. Nothing in Tubs does this yet:
+// where such a copy is kept and signed is for the updates design to say. The copy needs a folder of its own, because Node never reads
 // the same file twice, and a link to this Tubs beside it, so both share the core's errors and types instead of a second copy.
 import { mkdir, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { TubError } from '../errors.ts';
-import type { AnyModule } from './host.ts';
+import { TubError } from '../src/errors.ts';
+import type { AnyModule } from '../src/modules/host.ts';
 
-const TUBD = path.resolve(import.meta.dirname, '../..');
+const TUBD = path.resolve(import.meta.dirname, '..');
 
 export async function loadModule(folder: string): Promise<AnyModule> {
   const link = path.join(folder, 'node_modules', 'tubd');

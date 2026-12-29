@@ -37,6 +37,9 @@ export function moduleActions(m: AnyModule): Action[] {
   }));
 }
 
+/** A reason as a sentence of its own, after another one. */
+const sentence = (reason = ''): string => reason.charAt(0).toUpperCase() + reason.slice(1);
+
 const within = async <T>(ms: number, what: string, work: Promise<T>): Promise<T> => {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`${what} took longer than ${ms / 1000} seconds`)), ms); });
@@ -137,7 +140,7 @@ export class ModuleHost {
       this.entries.set(module.id, { module, on: chosen ? chosen[module.id] !== false : false, state: 'off', queue: Promise.resolve() });
     }
     await Promise.all([...this.entries.values()].map((e) => {
-      if (this.damaged) return this.fail(e, 'Tubs could not read which features are on (.tubd/modules.json). Turn on the ones you use.');
+      if (this.damaged) return this.fail(e, 'Tubs couldn’t read which features are on (.tubd/modules.json). Turn on the ones you use.');
       return e.on ? this.turn(e, () => this.start(e)).catch(() => undefined) : undefined;
     }));
   }
@@ -198,8 +201,8 @@ export class ModuleHost {
       case 'on': return undefined;
       case 'starting': return `${title} is starting. Try again in a moment.`;
       case 'stopping': return `${title} is turning off.`;
-      case 'failed': return `${title} isn't running: ${e.reason}`;
-      case 'off': return `${title} is off. Turn it on in Settings, or with module.set.`;
+      case 'failed': return `${title} isn’t running. ${sentence(e.reason)}`;
+      case 'off': return `${title} is off. Turn it on in Settings or with module.set.`;
     }
   }
 
@@ -257,7 +260,7 @@ export class ModuleHost {
       const left = await life.undo();
       if (!left.length) e.life = undefined;
       this.fail(e, message);
-      throw err instanceof TubError ? err : new TubError(500, `${module.title} didn't start: ${message}`);
+      throw err instanceof TubError ? err : new TubError(500, `${module.title} didn’t start. ${sentence(message)}`);
     }
   }
 
@@ -268,7 +271,7 @@ export class ModuleHost {
       const left = await e.life.undo();
       if (left.length) {
         this.fail(e, left.join(' '));
-        throw new TubError(500, `${e.module.title} didn't stop completely: ${left.join(' ')}`);
+        throw new TubError(500, `${e.module.title} didn’t stop completely. ${sentence(left.join(' '))}`);
       }
     }
     e.life = e.self = undefined;
@@ -309,9 +312,9 @@ export class ModuleHost {
           });
         });
         await new Promise<void>((ok, no) => {
-          server.once('error', no);
+          server.once('error', (err: NodeJS.ErrnoException) => no(err.code === 'EADDRINUSE' ? new Error(`Port ${port} is already in use.`) : err));
           server.listen(port, host, () => {
-            server.off('error', no);
+            server.removeAllListeners('error');
             server.on('error', (err) => log(err.message));
             ok();
           });

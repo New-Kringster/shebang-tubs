@@ -484,7 +484,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/modules`
 
-`module.list`: Features that can be turned on and off while the rest runs: [{id, title, on, state, reason?, losing?}]. on is what was chosen; state is off, starting, on, stopping or failed, with the reason; losing is what stops working when it is turned off.
+`module.list`: Lists features you can turn on or off while the rest of Tubs keeps running. Returns [{id, title, on, state, reason?, losing?}]. on is the requested setting. state is off, starting, on, stopping or failed. reason explains a failure. losing describes what stops working if you turn the feature off.
 
 ## Apps (`apps`)
 
@@ -2126,7 +2126,7 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `PUT /v1/modules/:id`
 
-`module.set`: Turns a feature on or off, and answers once it is. Its files are kept while it is off. Asking for the state a failed one should be in tries again.
+`module.set`: Turns a feature on or off and waits for the change to finish. Turning it off keeps its files. If the change failed, request the same setting to retry.
 
 - `id` (string, path): the feature, as module.list names it
 - `on` (boolean, body): whether it runs

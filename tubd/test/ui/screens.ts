@@ -608,6 +608,8 @@ export const SCREENS: Screen[] = [
   } },
   // Tubs: a Media group (a folder of three), tubs core (tubd's containers and homepage), old-blog under Hidden.
   { name: 'cdn-library', hash: '#/cdn', ready: '.cdn-item' },
+  { name: 'cdn-off', mode: 'cdn-off', hash: '#/cdn', ready: '.cdn-off' },
+  { name: 'cdn-failed', mode: 'cdn-failed', hash: '#/cdn', ready: '.cdn-off' },
   { name: 'cdn-empty', mode: 'empty', hash: '#/cdn', ready: '.cdn-empty' },
   { name: 'cdn-upload', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('.cdn-upload'); } },
   { name:'cdn-expiry', hash:'#/cdn', ready:'.cdn-item', screenOnly:true, then:async p => { await p.click('.cdn-upload'); await p.click('.expiry-presets button:last-child'); await p.locator('.expiry-time').scrollIntoViewIfNeeded(); } },
@@ -858,6 +860,11 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'disk');
     await p.waitForSelector('.lim-kinds input:checked');
   } },
+  { name: 'settings-features', hash: '#/settings/features', ready: '.features .switch' },
+  { name: 'settings-features-off', mode: 'cdn-off', hash: '#/settings/features', ready: '.features .switch' },
+  { name: 'settings-features-ask', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch'); await p.waitForSelector('.confirm-dialog'); } },
+  { name: 'settings-features-changing', mode: 'cdn-off-slow', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch'); await p.waitForSelector('.features .pending'); } },
+  { name: 'settings-features-failed', mode: 'cdn-failed', hash: '#/settings/features', ready: '.features .switch' },
   { name: 'settings-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
   { name: 'settings-keys', hash: '#/settings/keys', ready: '.key-row' },
   // Add the waiting key's name filled in, the value next.

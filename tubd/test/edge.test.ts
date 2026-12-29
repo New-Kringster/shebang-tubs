@@ -102,13 +102,13 @@ describe('the CDN address', () => {
       assert.ok(!serves());
       assert.ok([...cf.s.ingress.values()][0]!.some((r: { hostname?: string }) => r.hostname === 'notes.example.com'), 'the others stay');
       assert.ok([...cf.s.records.values()].some((r) => r.name === 'cdn.example.com'), 'its DNS record stays');
-      assert.throws(() => chosen.hostname('cdn'), /kept for the CDN/);
+      assert.throws(() => chosen.hostname('cdn'), /reserved for the CDN/);
       // Routes set while it is off leave it out.
       await chosen.setRoutes([notes]);
       assert.ok(!serves());
       const restarted = make('cdn.example.com');
       await restarted.init();
-      assert.throws(() => restarted.hostname('cdn'), /kept for the CDN/, 'also after a restart');
+      assert.throws(() => restarted.hostname('cdn'), /reserved for the CDN/, 'also after a restart');
       await restarted.publishCdn([notes]);
       assert.ok(serves(), 'the same address again');
       // The name goes back once the CDN is on and empty.

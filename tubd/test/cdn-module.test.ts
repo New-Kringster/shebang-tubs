@@ -21,7 +21,7 @@ import { TubError } from '../src/errors.ts';
 import { InstanceSettings } from '../src/instance.ts';
 import { ModuleHost } from '../src/modules/host.ts';
 import { builtIn } from '../src/modules/index.ts';
-import { loadModule } from '../src/modules/load.ts';
+import { loadModule } from './load-module.ts';
 
 let dir: string, made = 0;
 before(async () => { dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-cdn-module-')); });

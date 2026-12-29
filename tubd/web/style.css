@@ -1088,6 +1088,7 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 .hero[aria-busy="true"] .hero-text { display: grid; gap: 4px; }
 
 /* Something under way: a spinner and words that breathe. */
+.features [data-tone="bad"] { color: var(--tone); }
 .pending { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-2); font-weight: 600; }
 .pending .icon { color: var(--ink); }
 .shimmer { animation: breathe 1.6s ease-in-out infinite; }

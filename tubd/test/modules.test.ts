@@ -10,7 +10,7 @@ import { after, before, describe, it } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { actionsFor, defineModule, s, TubError, type ModuleContext } from '../src/module.ts';
 import { Registry } from '../src/actions/registry.ts';
-import { loadModule } from '../src/modules/load.ts';
+import { loadModule } from './load-module.ts';
 import { ModuleHost, moduleActions, type AnyModule } from '../src/modules/host.ts';
 
 let dir: string;
@@ -57,7 +57,7 @@ describe('starting and stopping', () => {
     ]);
     assert.deepEqual(h.list().map((m) => [m.id, m.on, m.state, m.reason]), [['bad', true, 'failed', 'no disk'], ['good', true, 'on', undefined]]);
     assert.deepEqual(seen, ['undone']);
-    await assert.rejects(h.set('bad', true), (e: TubError) => e.status === 500 && /no disk/.test(e.message));
+    await assert.rejects(h.set('bad', true), (e: TubError) => e.status === 500 && /no disk/i.test(e.message));
     broken = false;
     assert.equal((await h.set('bad', true)).state, 'on', 'asking again tries again');
   });
@@ -69,7 +69,7 @@ describe('starting and stopping', () => {
       ctx.onStop(() => { seen.push('fine'); });
       ctx.onStop(() => { if (stuck) throw new Error('container still there'); seen.push('stuck'); });
     })]);
-    await assert.rejects(h.set('a', false), /container still there/);
+    await assert.rejects(h.set('a', false), /container still there/i);
     assert.equal(h.list()[0]!.state, 'failed');
     assert.equal(h.list()[0]!.on, false);
     assert.deepEqual(seen, ['fine']);
@@ -208,7 +208,7 @@ describe('replacing', () => {
 
   it('puts the old one back when the new one does not start', async () => {
     const { h, registry } = await host([answers('one')]);
-    await assert.rejects(h.replace('echo', answers('two', () => { throw new Error('broken'); })), /broken/);
+    await assert.rejects(h.replace('echo', answers('two', () => { throw new Error('broken'); })), /broken/i);
     assert.equal(await say(registry, h), 'one');
     assert.equal(h.list()[0]!.state, 'on');
   });

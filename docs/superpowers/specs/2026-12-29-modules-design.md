@@ -75,11 +75,11 @@ Sign-in, tubs, addresses and the dashboard are the core. They can't be turned of
 ## Updates
 The updates design rejects a version for every part, because every combination would need testing. Modules keep to that. Built-in modules have no version of their own and are tested and released as one set, and a changed module is still a change to `core`, which restarts Tubs but no tub.
 
-This stage builds and tests replacing a running module from another folder. Where such a copy is kept, which copy wins when Tubs starts, and how it is fetched and signed belong to the updates design, if it takes this up. Node keeps the old code in memory until Tubs restarts.
+This stage builds and tests replacing a running module from another folder. Where such a copy is kept, which copy wins when Tubs starts, and how it is fetched and signed belong to the updates design, if it takes this up. Node keeps the old code in memory until Tubs restarts. The code that loads such a copy sits with the tests (`tubd/test/load-module.ts`) until then: the updates design refuses an import it can't read in advance (`ops/imports.mjs`), and that rule is its own to change.
 
 ## What people see
 - Settings › General gains one card with a row and a switch per module. The CDN is the only row until the next feature moves.
-- Turning one off asks first and says what stops, that apps using those links lose them too, and that files are kept.
+- Turning one off asks first when something stops working, and says what, that apps using those links lose them too, and that files are kept. With nothing to lose it doesn't ask.
 - While it is off, its page leaves the sidebar and search, in the dashboard and in Desktop. Opening its old address offers to turn it on, and still lists earlier site deployments.
 - A failed module shows its reason on its row, with Try again.
 

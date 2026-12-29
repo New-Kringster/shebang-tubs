@@ -535,7 +535,7 @@ export class Edge {
     if (this.reserved.has(label)) throw new TubError(409, `${label}.${cfg.zone.name} is reserved`);
     const asked = (cfg.relay ? label + '-' + cfg.relay.name : label) + '.' + cfg.zone.name;
     if (asked === this.publishedCdn) throw new TubError(409, 'This address serves the CDN.');
-    if (asked === this.heldCdn && asked === this.cdnHost) throw new TubError(409, 'This address is kept for the CDN.');
+    if (asked === this.heldCdn && asked === this.cdnHost) throw new TubError(409, 'This address is reserved for the CDN.');
     if (cfg.relay) {
       // tubs.dev is one level deep: <label>-<instance name>.tubs.dev.
       const full = `${label}-${cfg.relay.name}`;
