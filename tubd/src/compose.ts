@@ -125,9 +125,21 @@ export class TubCompose {
     return spawn('docker', [...this.base(), 'logs', '--no-color', '--follow', '--tail', String(tail), ...(service ? [service] : [])], { cwd: this.tubDir, env: { ...passedOn(), ...this.ownEnv() }, stdio: ['ignore', 'pipe', 'pipe'] });
   }
 
-  async config(profiles: string[] = []): Promise<ComposeConfig> {
+  async config(profiles: string[] = [], flags: string[] = []): Promise<ComposeConfig> {
     const p = profiles.flatMap((x) => ['--profile', x]);
-    return JSON.parse(await this.exec([...p, 'config', '--format', 'json'])) as ComposeConfig;
+    return JSON.parse(await this.exec([...p, 'config', '--format', 'json', ...flags])) as ComposeConfig;
+  }
+
+  /**
+   * config() with the services of an export or a snapshot in it. Also when
+   * they couldn't run as they are, where Compose has the flags for that: an
+   * env file of theirs may be one the app has yet to make.
+   */
+  exportConfig(): Promise<ComposeConfig> {
+    return this.config(['tub-export']).catch((err: unknown) =>
+      this.config(['tub-export'], ['--no-env-resolution', '--no-consistency']).catch(() => {
+        throw err;
+      }));
   }
 
   /** The same values, with the variables in them filled in as Compose does it in the tub's compose files. */

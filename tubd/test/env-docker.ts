@@ -92,6 +92,24 @@ try {
     .then((said) => assert.match(said.join(), /^web: bind mount \S+\/z is outside the tub folder, so it would not travel with the tub$/));
   // Compose can't read the tub for another reason: both are told.
   assert.deepEqual(await refusal({ 'compose.yaml': `services: { web: {}, ${idle} }\n` }), [`off: env_file ../y.env ${outside}`, 'Compose can\'t read this tub either. Correct the above to see why']);
+
+  step('so are those of the services tubd runs for an export, and no others');
+  const exporting = (more: string, rest = '') => ({ 'compose.yaml': `services: { web: { image: "busybox:1.36" }, export: { image: "busybox:1.36", profiles: [tub-export], ${more} } }\n${rest}` });
+  assert.match((await refusal(exporting('volumes: ["../z:/z"], ports: ["1:1"]'))).join(), /^export: bind mount \S+\/z is outside the tub folder, so it would not travel with the tub$/);
+  assert.match((await refusal(exporting('secrets: [s]', 'secrets: { s: { file: ../s } }\n'))).join(), /^secret s from \S+\/s is outside the tub folder/);
+  const beside = path.join(store.stateDir, 'staging', 'x.env');
+  await writeFile(beside, 'A=1\n');
+  assert.deepEqual(await refusal(exporting('env_file: ../x.env')), [`export: env_file ../x.env ${outside}`]);
+  await rm(beside);
+  // Also when they couldn't run as they are.
+  assert.match((await refusal(exporting('volumes: ["../z:/z"], depends_on: [gone]'))).join(), /^export: bind mount \S+\/z is outside the tub folder/);
+  // One that is fine, beside a service of another profile, which tubd never starts.
+  await writeFile(path.join(src, 'compose.yaml'), `${await readFile(path.join(src, 'compose.yaml'), 'utf8')}  export: { image: "busybox:1.36", profiles: [tub-export], volumes: ["./restore:/restore"], command: ["touch", "/restore/made"] }\n  tools: { image: "busybox:1.36", profiles: [tools], volumes: ["/srv:/srv"], env_file: ../x.env }\n`);
+  await rm(zip);
+  await run('7z', ['a', '-tzip', '-bso0', '-bsp0', zip, '.'], { cwd: src });
+  await store.deploy('envy', zip, undefined, 'agent');
+  await store.snapshot('envy', { by: 'agent' });
+  await stat(path.join(root, 'tubs', 'envy', 'restore', 'made'));
   console.log('ok');
 } finally {
   await store.remove('envy').catch(() => undefined);

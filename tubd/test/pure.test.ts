@@ -160,6 +160,29 @@ describe('lintTub', () => {
     }
   });
 
+  it('checks what the services tubd runs for an export may reach, and nothing else of them', () => {
+    const outside = 'is outside the tub folder, so it would not travel with the tub';
+    const socket = 'which would give the tub control of every tub on this machine';
+    const said = (service: ComposeConfig['services'][string], rest: Partial<ComposeConfig> = {}, name = 'export') => lintTub({
+      tubDir: dir, meta, takenPorts: new Map([[5432, 'other']]), keptVolumes: new Set(['kept']),
+      config: { services: { app: {} }, secrets: { both: { file: '/srv/both' } } },
+      exporting: { services: { app: { privileged: true, provider: {} }, [name]: service }, ...rest },
+    }).map((i) => `${i.level} ${i.service ? `${i.service}: ` : ''}${i.message}`).slice(1);
+    assert.deepEqual(said({ volumes: [{ type: 'bind', source: `${dir}/restore`, target: '/restore' }, { type: 'volume', source: 'kept', target: '/k' }, { type: 'bind', source: '/etc/localtime', target: '/etc/localtime' }] }), []);
+    // It publishes no port, and advice is for the services that stay up.
+    assert.deepEqual(said({ ports: [{ published: 5432, target: 5432 }], privileged: true, network_mode: 'host', volumes: [{ type: 'volume', target: '/tmp' }] }), []);
+    for (const name of ['export', 'constructor']) assert.deepEqual(said({ volumes: [{ type: 'bind', source: '/srv/x', target: '/x' }] }, {}, name), [`error ${name}: bind mount /srv/x ${outside}`]);
+    assert.deepEqual(said({ volumes: [{ type: 'bind', source: '/run/docker.sock', target: '/s' }], use_api_socket: true, provider: { type: 'x' }, build: { context: '/srv' } }), [
+      'error export: uses provider, which starts a program on this machine instead of a container',
+      `error export: mounts the Docker socket (use_api_socket), ${socket}`,
+      `error export: build context /srv ${outside}`,
+      `error export: mounts the Docker socket (/run/docker.sock), ${socket}`,
+    ]);
+    assert.match(said({ volumes: [{ type: 'volume', source: 'far', target: '/x' }] }).join(), /^error export: volume far at \/x is external/);
+    // One both have is told once.
+    assert.deepEqual(said({}, { secrets: { both: { file: '/srv/both' }, s: { file: '/srv/s' } }, configs: { c: { file: '/srv/c' } } }), [`error secret s from /srv/s ${outside}`, `error config c from /srv/c ${outside}`]);
+  });
+
   it('blocks a service that starts a program instead of a container', () => {
     const issues = lintTub({ tubDir: dir, meta, takenPorts: new Map(), config: config({ app: {}, db: { provider: { type: 'x' } } }) });
     assert.deepEqual(issues, [{ level: 'error', service: 'db', message: 'uses provider, which starts a program on this machine instead of a container' }]);

@@ -123,13 +123,15 @@ export interface LintInput {
   tubDir: string;
   config: ComposeConfig;
   meta: TubMeta;
+  /** The same with the tub-export profile on: services tubd runs by itself, for an export or a snapshot. */
+  exporting?: ComposeConfig;
   /** Host ports already held, mapped to who holds them. */
   takenPorts: ReadonlyMap<number, string>;
   /** Named volumes tubd keeps in the tub folder (data/volumes/<name>), so they travel. */
   keptVolumes?: ReadonlySet<string>;
 }
 
-export function lintTub({ tubDir, config, meta, takenPorts, keptVolumes = new Set() }: LintInput): LintIssue[] {
+export function lintTub({ tubDir, config, exporting, meta, takenPorts, keptVolumes = new Set() }: LintInput): LintIssue[] {
   const issues: LintIssue[] = [];
   const services = config.services ?? {};
 
@@ -148,25 +150,21 @@ export function lintTub({ tubDir, config, meta, takenPorts, keptVolumes = new Se
     if (message) issues.push({ level: 'error', ...(service ? { service } : {}), message });
   };
   if (meta.icon && isIconFile(meta.icon)) inTub('tub.yaml icon', meta.icon);
-  for (const [what, all] of [['secret', config.secrets], ['config', config.configs]] as const) {
-    for (const [name, { file }] of Object.entries(all ?? {})) if (file) inTub(`${what} ${name} from`, file);
+  for (const [what, all] of [['secret', { ...exporting?.secrets, ...config.secrets }], ['config', { ...exporting?.configs, ...config.configs }]] as const) {
+    for (const [name, { file }] of Object.entries(all)) if (file) inTub(`${what} ${name} from`, file);
   }
   // tubd makes these folders, also for a volume no service uses now.
   for (const name of keptVolumes) inTub(`volume ${name} at`, `data/volumes/${name}`);
 
-  for (const [name, svc] of Object.entries(services)) {
-    // tubd's own mesh sidecar (added by its override, not the tub's): not the tub's to check.
-    if (name === MESH_SERVICE) continue;
+  /** What a service may not be or reach, however it is started. */
+  const reach = (name: string, svc: ComposeService) => {
     if (svc.provider) issues.push({ level: 'error', service: name, message: PROVIDER });
     if (svc.use_api_socket) issues.push({ level: 'error', service: name, message: 'mounts the Docker socket (use_api_socket), which would give the tub control of every tub on this machine' });
     for (const [what, file] of filesOf(svc, tubDir)) inTub(what, file, name);
     for (const v of svc.volumes ?? []) {
       if (v.type === 'volume' && v.source && keptVolumes.has(v.source)) {
         // tubd binds it to data/volumes/<name>: it travels.
-      } else if (v.type === 'volume' && !v.source) {
-        // An anonymous volume (`- /app/node_modules`) is scratch space: fine to run, but it stays behind.
-        issues.push({ level: 'warning', service: name, message: `anonymous volume at ${v.target} is not kept with the tub; name it if its data matters` });
-      } else if (v.type === 'volume') {
+      } else if (v.type === 'volume' && v.source) {
         issues.push({
           level: 'error',
           service: name,
@@ -179,6 +177,17 @@ export function lintTub({ tubDir, config, meta, takenPorts, keptVolumes = new Se
       } else if (v.type === 'bind' && v.source) {
         inTub('bind mount', v.source, name);
       }
+    }
+  };
+  for (const [name, svc] of Object.entries(exporting?.services ?? {})) if (!Object.hasOwn(services, name)) reach(name, svc);
+
+  for (const [name, svc] of Object.entries(services)) {
+    // tubd's own mesh sidecar (added by its override, not the tub's): not the tub's to check.
+    if (name === MESH_SERVICE) continue;
+    reach(name, svc);
+    for (const v of svc.volumes ?? []) {
+      // An anonymous volume (`- /app/node_modules`) is scratch space: fine to run, but it stays behind.
+      if (v.type === 'volume' && !v.source) issues.push({ level: 'warning', service: name, message: `anonymous volume at ${v.target} is not kept with the tub; name it if its data matters` });
     }
 
     // Public services' ports are replaced by tubd's own mapping.

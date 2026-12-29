@@ -2971,14 +2971,14 @@ export class TubStore {
       // Before Compose reads the tub: which files that would be.
       const named = await lintFiles(staging, (values) => staged().fillIn(values));
       if (named.always.length) throw new TubError(422, 'the tub did not pass checks', named.always);
-      const config = await staged().config().catch((err: unknown) => {
+      const [config, exporting] = await Promise.all([staged().config(), staged().exportConfig()]).catch((err: unknown) => {
         // What Compose says may be about such a file, and quote it.
         if (named.whileOn.length) throw new TubError(422, 'the tub did not pass checks', [...named.whileOn, { level: 'error', message: 'Compose can\'t read this tub either. Correct the above to see why' }]);
         throw err;
       });
       const raw = parse(await readFile(path.join(staging, 'compose.yaml'), 'utf8')) as unknown;
-      const issues = lintTub({ tubDir: staging, config, meta, takenPorts: takenPorts(state, name), keptVolumes: new Set(namedVolumes(raw)) });
-      issues.push(...named.whileOn.filter((i) => i.service! in config.services));
+      const issues = lintTub({ tubDir: staging, config, exporting, meta, takenPorts: takenPorts(state, name), keptVolumes: new Set(namedVolumes(raw)) });
+      issues.push(...named.whileOn.filter((i) => Object.hasOwn(config.services, i.service!) || Object.hasOwn(exporting.services, i.service!)));
       if (packed?.pack === 'dockerfile' || packed?.pack === 'railpack') {
         issues.push({
           level: 'warning',

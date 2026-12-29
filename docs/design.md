@@ -101,7 +101,10 @@ It also refuses a service with `provider`, which is a program on the machine
 and no container. Compose files brought in with `include` or `extends` are
 checked too (`compose-files.ts`), and have to be in the tub folder. So do the
 other files Compose reads by itself: `env_file`, `label_file`, the files of
-`secrets` and `configs`, seccomp profiles, and what `build` takes in.
+`secrets` and `configs`, seccomp profiles, and what `build` takes in. The
+services of the `tub-export` profile, which tubd runs itself, are held to all
+of this but the ports, which they don't publish. Other profiles are left alone
+while they are off.
 
 A link counts for what it leads to, here and in mounts, the icon and the files
 tubd itself opens (`tub.yaml`, `.env`, `data/` and the like). One that is
