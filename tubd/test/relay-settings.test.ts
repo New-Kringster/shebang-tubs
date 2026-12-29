@@ -336,13 +336,16 @@ test('the relay names every container that waits, who uses it, and moves them al
   assert.deepEqual(await settings.reach(),{elsewhere:false,apps:false,ports:[20001]});
 });
 
-test('the version of the relay is that of its own files, not of tubd',async t=>{
+test('the version of the relay is that of its own files and of Node, not of tubd',async t=>{
   const dir=await mkdtemp(path.join(tmpdir(),'relay-version-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   for(const file of RELAY_FILES) await cp(path.join(import.meta.dirname,'..',file),path.join(dir,file));
   const own=await relayHash();
   assert.match(own,/^[0-9a-f]{64}$/);
   assert.equal(await relayHash(dir),own);
+  // Its TLS is Node's, so a fix there is one of the relay.
+  assert.equal(await relayHash(dir,process.version),own);
+  assert.notEqual(await relayHash(dir,'v22.0.0'),own,'another Node');
   const lock=path.join(dir,'package-lock.json'), was=await readFile(lock,'utf8');
   const change=(fn:(v:any)=>void)=>{const v=JSON.parse(was);fn(v);return writeFile(lock,JSON.stringify(v));};
   await change(v=>{v.version=v.packages[''].version='99.0.0';});

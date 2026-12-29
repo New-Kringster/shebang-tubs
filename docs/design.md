@@ -1303,9 +1303,9 @@ that affects nobody is replaced at start. When it can't tell, it waits.
   cut short is finished at the next start. If that tubd wants another
   version, or another tub needs a restart by then, the owner is asked again.
 - **The relay's broker** runs on tubd's own image, which every release
-  changes. Its version is a hash of the relay's sources, kept as a label on
-  the container (`src/relay/version.ts`), so it waits only when the relay
-  itself changed.
+  changes. Its version is a hash of the relay's sources and of Node's
+  version, kept as a label on the container (`src/relay/version.ts`). So it
+  waits when the relay itself changed, or the Node that serves its TLS.
 - **Parts**: the usual image has everything inside. A slim core (the
   Dockerfile's `slim` target) has a `build.json` and downloads the site
   runtime and the mesh's images and clients itself (`src/parts/slim.ts`),
