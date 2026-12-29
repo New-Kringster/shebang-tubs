@@ -905,7 +905,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const name = fresh(mode) ? 'sunny-tubs' : mode === 'project-profiles' ? 'tubs' : d.name;
         const profile = mode === 'instance-image' ? { iconUrl: '/favicon.svg' } : mode === 'agents-looks' ? { icon: 'anchor', color: '#22a7e3' } :
           mode === 'project-profiles' ? { iconUrl: '/brands/nightly.svg' } : undefined;
-        return json(200, { version: '0.67.0', uptimeSeconds:900000, ...(mode === 'network-public' ? { privateDashboard: 'https://tub.example.ts.net:7070' } : {}), leaderAvailable: /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode), canManageFleet: mode === 'network-public' ? false : /^(connect-|fleet-|workspace|fresh$)/.test(mode) || undefined, role: fleetRoles.get(mode), connectAvailable: !mode.startsWith('relay-'),
+        return json(200, { version: '0.67.0', uptimeSeconds:900000, leaderAvailable: /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode), canManageFleet: mode === 'connect-older' ? false : /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode) || undefined, role: fleetRoles.get(mode), connectAvailable: !mode.startsWith('relay-'),
           directoryId: (fleetLinks.get(mode)?.connected ?? mode === 'connect-show') ? 'i_aaaaaaaaaaaaaaaaaaaa' : undefined, profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a, ...(oldTerms(mode) ? { outdated: true } : {}) }, mesh: meshStatus(mode) });
       }
       const savedHead = heads.get(mode);
@@ -1062,6 +1062,13 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         for (const m of fleet.machines) if (m.id === gone) fleet.removed.push(m);
         fleet.machines = fleet.machines.filter((m) => m.id !== gone);
         for (const x of fleet.agents) { delete x.access[gone!]; if (x.machine === gone) Object.assign(x, { machine: undefined, off: gone, was: name, state: 'off', access: {} }); }
+        return json(200, {});
+      }
+      const revoked = req.method === 'DELETE' && /^\/v1\/agents\/([a-f0-9]{8})$/.exec(p)?.[1];
+      if (revoked) {
+        const fleet = sshNow.get(mode) ?? sshFleet(mode);
+        sshNow.set(mode, fleet);
+        fleet.agents = fleet.agents.filter((a) => a.id !== revoked);
         return json(200, {});
       }
       // The connect code the Connect an agent text carries (made up), and a new one.

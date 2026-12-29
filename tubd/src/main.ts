@@ -278,7 +278,7 @@ const meshConnect = meshHead && sherlockIssuer === SHERLOCK_ISSUER && (!services
 meshConnect?.start();
 let fleetLeader: FleetLeader | undefined;
 const tailnetHost = process.env.TUBD_CONNECT_SERVE_HOST;
-const tailnetOrigin = tailnetHost && process.env.TUBD_CONNECT_SERVE_PROXY && /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(?::\d+)?$/.test(tailnetHost)
+const tailnetOrigin = tailnetHost && /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(?::\d+)?$/.test(tailnetHost)
   ? 'https://' + tailnetHost : undefined;
 // Where the owner's Tubs Desktop can reach this machine without Connect.
 const desktop = new DesktopLink({ auth, addresses: () => {
@@ -306,8 +306,6 @@ const handler = createHandler({
   fleetLeader,
   remoteDashboard,
   desktop,
-  connectProxy: process.env.TUBD_CONNECT_SERVE_HOST && process.env.TUBD_CONNECT_SERVE_PROXY ?
-    { host: process.env.TUBD_CONNECT_SERVE_HOST, proxy: process.env.TUBD_CONNECT_SERVE_PROXY } : undefined,
   instanceDirectory: directory,
   meshConnect,
   registerInstance: (sub,token) => {

@@ -1,6 +1,5 @@
-// One card for each machine on Fleet's first tab, against the stand-in tubd:
-// what the fleet knows of it, remote control, taking it out, and no two cards
-// touching at any width.
+// Fleet's list of machines, against the stand-in tubd: each machine once, what
+// the fleet knows of it, taking one out, and room for it all at any width.
 //   node test/ui/fleet-machines.ts [folder for a video]
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -17,22 +16,22 @@ const open = async (mode: string, video = false) => {
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(e.message));
   await p.goto(mock.url + '/#/fleet/machines');
-  await p.locator('.am-foot .agent-row').waitFor();
+  await p.locator('.mc-open').first().waitFor();
   return p;
 };
 try {
   const p = await open('fleet-host', true);
-  const card = (name: string) => p.locator('.am-card', { has: p.getByText(name, { exact: true }) });
+  const card = (name: string) => p.locator('.mc-row', { has: p.getByText(name, { exact: true }) });
   const rest = () => p.waitForTimeout(out ? 1300 : 0);
   await card('kitchen').waitFor();
-  assert.deepEqual((await p.locator('.am-card header strong').allTextContents()).sort(), ['braven-agents', 'cabin', 'kitchen', 'macbook', 'office', 'vault', 'workshop']);
+  assert.deepEqual((await p.locator('.mc-row header strong').allTextContents()).sort(), ['braven-agents', 'cabin', 'kitchen', 'macbook', 'office', 'vault', 'workshop']);
   await rest(); await rest();
 
-  // An agent's machine that is also in the fleet has both on its card.
-  await card('workshop').getByText('Tubs · Backup leader').waitFor();
-  assert.equal(await card('workshop').locator('.am-sw').count(), 2);
-  assert.equal(await card('kitchen').locator('.am-sw').count(), 0, 'nothing to switch where no agent was seen');
-  await card('office').getByText('Tubs 0.67.0 · 2 tubs').waitFor();
+  // An agent's machine that is also in the fleet has both on its row.
+  await card('workshop').getByText('Backup leader').waitFor();
+  assert.equal(await card('workshop').locator('.mc-open').count(), 1);
+  assert.equal(await card('kitchen').locator('.mc-open').count(), 0, 'no agent was seen there');
+  await card('office').getByText('2 tubs').waitFor();
   assert.equal(await p.locator('.leader-controls').getByText('kitchen').count(), 0, 'no second list');
 
   // Out of the fleet: the machine only the fleet knew is gone.
@@ -50,18 +49,9 @@ try {
   await card('kitchen').waitFor({ state: 'detached' });
   await rest();
 
-  // Remote control is switched in Connect, where it says what it allows.
-  await card('braven-agents').getByRole('link', { name: 'Remote control off' }).click();
-  await p.waitForFunction(() => location.hash === '#/fleet/connect');
-  await p.waitForFunction(() => { const r = document.querySelector('.connect-rows .switch')!.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
-  await rest(); await rest();
   const video = p.video();
   await p.context().close();
   await video?.saveAs(`${out}/machines.webm`);
-
-  const on = await open('connect-manage');
-  await on.getByRole('link', { name: 'Remote control on' }).waitFor();
-  await on.context().close();
 
   for (const mode of ['fleet-host', 'agents-new', 'agents-many']) {
     const q = await open(mode);
@@ -69,8 +59,7 @@ try {
       await q.setViewportSize({ width, height: 900 });
       await q.waitForTimeout(150);
       assert.equal(await q.evaluate(() => {
-        const at = [...document.querySelectorAll('.am-card')].map((c) => c.getBoundingClientRect());
-        return document.documentElement.scrollWidth > innerWidth || at.some((a, i) => at.slice(i + 1).some((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom));
+        return document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll('.mc *')].some((e) => !e.closest('.mc-ic, .sr-only, .menu') && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline');
       }), false, `${mode} at ${width}px`);
     }
     await q.context().close();

@@ -38,7 +38,7 @@ They grant no remote control, SSH, sudo or automatic public address.
 - **Keep this machine in Fleet** links the signed-in account when account
   machines are visible. **Allow remote control** separately enables listing,
   starting and stopping tubs. If the service is unavailable, finish
-  linking under **Fleet → Connect** in the private dashboard.
+  linking under **Fleet → Connect** in the dashboard.
 - **Use a direct leader invitation** takes a private, single-use link
   created under **Fleet → Connect → Invite a device**. The leader's
   HTTPS address must be reachable from the server. To keep a second copy,

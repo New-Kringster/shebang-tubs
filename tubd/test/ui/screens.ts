@@ -415,14 +415,12 @@ export const SCREENS: Screen[] = [
   { name: 'overview-unavailable', mode: 'no-stats', hash: '#/', ready: '.stress-word' },
   // The network center on this instance's mesh head, including external machines and a paused link.
   // Fleet: machines and their agents, the private network with its map, and what friends share.
-  { name: 'fleet', mode: 'fleet-all', hash: '#/fleet', ready: '.fm-out .fm-site' },
-  { name: 'fleet-overview-all', mode: 'fleet-all', hash: '#/fleet', ready: '.fm-out .fm-more', then: async p => { await p.locator('.fm-more').first().click(); } },
-  { name: 'fleet-overview-picked', mode: 'fleet-all', hash: '#/fleet', ready: '.fm-out .fm-site', screenOnly: true, then: async p => { await p.locator('.fm-card', { hasText: 'workshop' }).first().locator('.fm-name').focus(); } },
-  { name: 'fleet-overview-follows', mode: 'fleet-joined', hash: '#/fleet', ready: '.fm-out .fm-site' },
-  { name: 'fleet-overview-guest', mode: 'sharing-guest', hash: '#/fleet', ready: '.fm-out .fm-site' },
-  { name: 'fleet-overview-many', mode: 'agents-many', hash: '#/fleet', ready: '.fm-out .fm-site' },
-  { name: 'fleet-overview-empty', mode: 'fleet-none', hash: '#/fleet', ready: '.fm-out .fm-none' },
-  { name: 'fleet-machines', mode: 'connect-manage', hash: '#/fleet/machines', ready: '.am-foot .agent-row' },
+  { name: 'fleet', mode: 'fleet-all', hash: '#/fleet', ready: '.fm-outside .fm-card' },
+  { name: 'fleet-overview-follows', mode: 'fleet-joined', hash: '#/fleet', ready: '.fm-outside .fm-card' },
+  { name: 'fleet-overview-guest', mode: 'sharing-guest', hash: '#/fleet', ready: '.fm-outside .fm-card' },
+  { name: 'fleet-overview-many', mode: 'agents-many', hash: '#/fleet', ready: '.fm-outside .fm-card' },
+  { name: 'fleet-overview-empty', mode: 'fleet-none', hash: '#/fleet', ready: '.fm-outside .fm-none' },
+  { name: 'fleet-machines', mode: 'connect-manage', hash: '#/fleet/machines', ready: '.mc-open' },
   { name: 'fleet-network', mode: 'mesh-own', hash: '#/fleet/network', ready: '.mesh-live .svc-reading', screenOnly: true, then: async p => {
     await p.frameLocator('iframe.mesh-editor').locator('.router').first().waitFor();
   } },
@@ -1189,9 +1187,10 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.env-row, .env-list, .sec-stage');
   } },
   // The one confirmation dialog, here before an agent's key stops working.
-  { name: 'confirm-dialog', hash: '#/fleet/agents', ready: '.am-foot .agent-row', screenOnly: true, then: async (p) => {
-    await p.locator('.am-foot').getByText('Revoke').first().click();
-    await p.waitForSelector('dialog[open]');
+  { name: 'confirm-dialog', hash: '#/fleet/agents', ready: '.mc-open', screenOnly: true, then: async (p) => {
+    await p.locator('.mc-open').first().click();
+    await p.locator('.mc-dialog').getByText('Revoke').click();
+    await p.waitForSelector('dialog[open] .agent-meta');
   } },
   // Environment: values hidden, a needed key empty and marked.
   { name: 'tub-env', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
@@ -1594,32 +1593,37 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.rename-error:not(:empty)');
   } },
   { name: 'settings-rules', hash: '#/fleet/rules', ready: '.rules-card .rules-own .rule' },
-  // The map: the picked agent's lines lit, sudo in its own colour, nothing to a root account.
-  { name: 'settings-agents', hash: '#/fleet/agents', ready: '.am-foot .agent-row' },
-  { name: 'settings-agents-other', hash: '#/fleet/agents', ready: '.am-foot .agent-row', then: async (p) => {
-    await p.locator('.am-pick', { hasText: 'hatch' }).click();
-    await p.locator('.am-card.from', { hasText: 'workshop' }).waitFor();
+  // Each machine with the agents on it. An agent's switches are in its popup.
+  { name: 'settings-agents', hash: '#/fleet/agents', ready: '.mc-open' },
+  { name: 'settings-agents-access', hash: '#/fleet/agents', ready: '.mc-open', screenOnly: true, then: async (p) => {
+    await p.locator('.mc-open').first().click();
+    await p.waitForSelector('.mc-dialog tbody tr');
   } },
   // Pictures from Personalize: this instance's, a fleet worker's, and one matched by name.
-  { name: 'settings-agents-looks', mode: 'agents-looks', hash: '#/fleet/agents', ready: '.am-card:nth-child(4) .instance-mark' },
-  { name: 'settings-agents-new', mode: 'agents-new', hash: '#/fleet/agents', ready: '.am-allow' },
-  { name: 'settings-agents-allow', mode: 'agents-new', hash: '#/fleet/agents', ready: '.am-allow', screenOnly: true, then: async (p) => {
-    await p.locator('.am-allow').click();
+  { name: 'settings-agents-looks', mode: 'agents-looks', hash: '#/fleet/agents', ready: '.mc-row:nth-child(4) .instance-mark' },
+  { name: 'settings-agents-new', mode: 'agents-new', hash: '#/fleet/agents', ready: '.mc-agent > .btn' },
+  { name: 'settings-agents-allow', mode: 'agents-new', hash: '#/fleet/agents', ready: '.mc-agent > .btn', screenOnly: true, then: async (p) => {
+    await p.locator('.mc-agent > .btn').first().click();
     await p.waitForSelector('dialog[open]');
   } },
-  { name: 'settings-agents-sudo', hash: '#/fleet/agents', ready: '.am-foot .agent-row', screenOnly: true, then: async (p) => {
-    await p.locator('.am-card', { hasText: 'macbook' }).locator('.am-sw.sudo').click();
-    await p.waitForSelector('dialog[open]');
+  { name: 'settings-agents-sudo', hash: '#/fleet/agents', ready: '.mc-open', screenOnly: true, then: async (p) => {
+    await p.locator('.mc-open').first().click();
+    await p.getByRole('switch', { name: /^Sudo .* on macbook$/ }).click();
+    await p.waitForSelector('.confirm-dialog[open]');
   } },
-  { name: 'settings-agents-many', mode: 'agents-many', hash: '#/fleet/agents', ready: '.am-foot .agent-row' },
+  { name: 'settings-agents-many', mode: 'agents-many', hash: '#/fleet/agents', ready: '.mc-open' },
   { name: 'settings-agents-ask', mode: 'agent-ask', hash: '#/fleet/agents', ready: '.agent-list .agent-row.waiting' },
-  { name: 'settings-agents-full', mode: 'access-full', hash: '#/fleet/agents', ready: '.am-foot .agent-row' },
+  { name: 'settings-agents-full', mode: 'access-full', hash: '#/fleet/agents', ready: '.mc-open', screenOnly: true, then: async (p) => {
+    await p.locator('.mc-open').first().click();
+    await p.waitForSelector('.mc-dialog .mc-grant');
+  } },
   {
     name: 'settings-agents-change',
     hash: '#/fleet/agents',
-    ready: '.am-foot .agent-row',
+    ready: '.mc-open',
     then: async (p) => {
-      await p.locator('.am-foot').getByRole('button', { name: 'Change' }).click();
+      await p.locator('.mc-open').first().click();
+      await p.locator('.mc-dialog').getByRole('button', { name: 'Change' }).click();
       await p.waitForSelector('dialog[open] .grant-picker');
     },
   },
@@ -1761,6 +1765,7 @@ export const SCREENS: Screen[] = [
   { name: 'settings-connect-show', mode: 'connect-show', hash: '#/fleet/connect', ready: '.connect-rows .switch' },
   { name: 'settings-connect-manage', mode: 'connect-manage', hash: '#/fleet/connect', ready: '.connect-rows .switch:checked' },
   { name: 'settings-connect-starting', mode: 'connect-starting', hash: '#/fleet/connect', ready: '.connect-rows .switch:checked' },
+  { name: 'settings-connect-older', mode: 'connect-older', hash: '#/fleet/connect', ready: '[data-section=connect] .identity-card' },
   { name: 'settings-connect-retiring', mode: 'connect-retiring', hash: '#/fleet/connect', ready: '.connect-rows .identity-card' },
   { name: 'settings-connect-hide', mode: 'connect-manage', hash: '#/fleet/connect', ready: '.connect-rows .switch', screenOnly: true, then: async p => {
     await p.locator('.connect-rows .switch').click();

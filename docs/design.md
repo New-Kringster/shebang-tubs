@@ -1419,19 +1419,31 @@ Show the current connection, capacity or schedule first.
 
 **Fleet** (`#/fleet`) is what connects this instance to other machines and
 people, taken out of Settings and Network center so it is in one place. It has
-four tabs. Overview draws every link at once and changes nothing. `fleetGraph`
-in `web/fleet-map.js` works the links out from what the other pages already
-read (agents' SSH, the fleet and its leader, relay shares, the network's map,
-tubs and their addresses), so it needs no API of its own; what asks other
-machines is read every 30 seconds, the rest every 6. Machines holds the map of
-machines and agents, Connect, House rules and the API key. The map joins what several lists know of a machine into one card
-(`oneEach` in `web/agents-map.js`): the machines agents run on, this instance,
+four tabs. Overview draws how the devices connect and changes nothing: friends,
+the owner's devices, then external services. It first went down to tubs, sites
+and agents, which Braven found too messy. `fleetGraph` in `web/fleet-map.js`
+works it out from what the other pages already read (agents' SSH, the fleet and
+its leader, relay shares, the network's map, the ways out that tubs use), so it
+needs no API of its own; what asks other machines is read every 30 seconds, the
+rest every 6. Machines holds the list of machines and their agents, Connect,
+House rules and the API key. The list replaced a map with one agent picked at a
+time, which was hard to follow; an agent's switches are now in its popup. It
+joins what several lists know of a machine into one row
+(`oneEach` in `web/machines.js`): the machines agents run on, this instance,
 its workers, the members of its direct fleet and the account's instances. Network holds the mesh and its map. Sharing holds what friends use. It is
 built from the same sections as Settings (`settingsSections` with `fleet`),
 with tabs in place of the menu (`tabs` in `settingsPages`). The old addresses
 of its sections forward there (`FLEET_NAMES` in `route`). Desktop answers
 Connect's buttons only at `#/fleet/connect`. Web addresses and app services set
 up this instance alone, so they stay in Settings.
+
+The owner changes Connect and the fleet from any address the dashboard is
+served at. Until 0.67 only localhost and the tailnet address could. That rule
+checked where a request came from, never who sent it, and an owner signed in at
+the public address could already open terminals. What still guards it: the
+owner's own session (never an agent's key), the CSRF header and, to turn
+Connect on, the Shebang account's approval, which returns to the same address
+and the same session.
 
 Connect has one switch, "Control this machine remotely". It was
 two, visible in Fleet and remote control, which Braven saw as the same thing.

@@ -232,4 +232,55 @@ describe('an owner whose shebang account gives no email', () => {
       }
     });
   }
+
+  it('turns Connect on from a public address, for the session and the address that asked', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-connect-'));
+    const sherlock = fakeSherlockOidc();
+    const auth = new Auth(dir);
+    await auth.init();
+    const approved: string[] = [];
+    const server = http.createServer(createHandler({
+      store: {} as Store, auth, web: await WebAssets.load(webDir), downloads: new Downloads(),
+      instance: { version: 'test', hostAddress: 'localhost', portRange: [20000, 20999] }, onboarding: { done: false, finish: async () => undefined },
+      shebang: new OwnerShebang(dir, { issuer: 'https://auth.shebang.pro/auth/v1', fetch: sherlock.fetchFn as typeof fetch }),
+      remoteDashboard: { approve: async (choice: { scope: string }, sub: string) => void approved.push(`${choice.scope} ${sub}`) },
+    } as unknown as Parameters<typeof createHandler>[0]));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as AddressInfo;
+    // As a tunnel sends it on: the public name, HTTPS and the visitor's address.
+    const send = (host: string, method: string, at: string, headers: Record<string, string>, body = '') => new Promise<http.IncomingMessage & { text: string }>((done, fail) => {
+      const req = http.request({ port, method, path: at, headers: { host, 'x-forwarded-proto': 'https', 'x-forwarded-for': '192.0.2.7', ...headers } }, (res) => {
+        let text = '';
+        res.on('data', (part) => { text += part; }).on('end', () => done(Object.assign(res, { text })));
+      });
+      req.on('error', fail).end(body);
+    });
+    const HOST = 'tub.example.com';
+    const ask = async (cookie: string) => {
+      const res = await send(HOST, 'POST', '/v1/connect/sign-in', { cookie, 'x-tubd-csrf': '1', origin: `https://${HOST}` }, '{"scope":"manage"}');
+      assert.equal(res.statusCode, 200, res.text);
+      const back = new URL(sherlock.consent(JSON.parse(res.text).url, { sub: 'user-braven' }));
+      assert.equal(back.origin, `https://${HOST}`);
+      return { at: back.pathname + back.search, browser: res.headers['set-cookie']!.map((c) => c.split(';')[0]).find((c) => c!.startsWith('tubd_shebang='))! };
+    };
+    try {
+      const session = await auth.setup('owner', 'fixture-password'), cookie = `tubd_session=${session}`;
+      const first = await ask(cookie);
+      const ok = await send(HOST, 'GET', first.at, { cookie: first.browser });
+      assert.equal(ok.headers.location, '/#/fleet/connect');
+      assert.deepEqual(approved, ['manage user-braven']);
+
+      const elsewhere = await ask(cookie);
+      await send('other.example.com', 'GET', elsewhere.at, { cookie: elsewhere.browser });
+      const stranger = await ask(cookie);
+      await send(HOST, 'GET', stranger.at, {});
+      const late = await ask(cookie);
+      await auth.logout(session);
+      await send(HOST, 'GET', late.at, { cookie: late.browser });
+      assert.equal(approved.length, 1, 'not at another address, in another browser, or once signed out');
+    } finally {
+      server.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
