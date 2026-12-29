@@ -131,6 +131,17 @@ try {
   assert.equal(await shareCard.locator('.fold-status').textContent(), '');
   await shareCard.getByRole('button', { name: 'New share' }).waitFor();
 
+  // Turned on, but what it shows can't be read: the card says so, and tries again.
+  const cutShare = await open('#/fleet/sharing', 'sharing-off-cut');
+  const cutCard = cutShare.locator('.fold[data-title="Sharing"]');
+  await cutCard.getByRole('button', { name: 'Turn on' }).waitFor();
+  await cutShare.route('**/v1/relay/settings', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No space left on the disk."}' }));
+  await cutCard.getByRole('button', { name: 'Turn on' }).click();
+  await cutCard.getByText('No space left on the disk.').waitFor();
+  await cutShare.unroute('**/v1/relay/settings');
+  await cutCard.getByRole('button', { name: 'Retry' }).click();
+  await cutCard.locator('.share-row').first().waitFor();
+
   // The rows take the space that was kept for them.
   const slow = await open('#/settings/features', 'features-late');
   await slow.locator('.features [aria-busy]').waitFor();

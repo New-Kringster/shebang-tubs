@@ -9,7 +9,7 @@
  * @typedef {Partial<Machine> & { id: string, name: string, tubs?: Place, only?: boolean }} Shown a machine on the page; only: Tubs runs there, and no agent has been seen on it
  * @typedef {{ id: string, name: string, machine?: string, was?: string, state: 'on' | 'waiting' | 'off' | 'unknown', access: Record<string, Access> }} Agent
  * @typedef {{ machines: Machine[], agents: Agent[] }} Fleet
- * @typedef {{ words: string, tone: string, start: () => Node, agents: Agent[] }} Stopped SSH for agents isn't running: why, the button that starts it, and the agents there are
+ * @typedef {{ words: string, tone: string, start: () => Node | null, agents: Agent[] }} Stopped SSH for agents isn't running: why, the button that starts it if one can, and the agents there are
  */
 
 /** An agent's name without the machine it is drawn on. @param {string} name @param {{ name: string } | undefined} on */

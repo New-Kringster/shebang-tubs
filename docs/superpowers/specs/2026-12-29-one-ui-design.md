@@ -35,7 +35,7 @@ So a tub has two different pages in Desktop, and dash.tubs.dev looks like a thir
 
 **When the dashboard can't open.** A machine that is off, too old, or shares only its readings shows the compact page: what is known, start and stop where allowed, and what to do about it.
 
-**A newer UI on an older machine.** The UI reads `GET /v1/actions`, and a page whose actions the machine doesn't have leaves the sidebar. A test runs the current UI against the actions of the oldest version it supports.
+**A newer UI on an older machine.** The oldest version that can be opened this way is 0.67.0. tubd answers a path it doesn't have with a bare `not_found`, so the UI learns what is missing from that answer (`OlderTubs` in `app.js`) and doesn't read the whole list of actions first. A part that can't be shown says to update Tubs, or stays away when there is nothing to say. Every page in the sidebar exists in 0.67.0; a new one has to leave the sidebar on a machine without it. `node test/ui/older.ts` opens today's pages against the actions of 0.67.0 (`test/ui/actions-0.67.0.txt`).
 
 **Moving less data.** Files of the UI never come from a machine. Fleet's pages use compact readings only. A machine's Overview gets a compact reading of its own later, once its size through Connect has been measured.
 

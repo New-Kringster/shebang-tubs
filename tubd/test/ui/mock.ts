@@ -25,6 +25,8 @@
 //   restarts-*  as (none), after a newer tubd started: waiting (six tubs, and other machines), one
 //               (only notes), long (a long name), elsewhere (only other machines), unknown, running, failed,
 //               asked (as waiting, in an agent's popup)
+//   older       as (none), on Tubs 0.67.0, which has only the actions in actions-0.67.0.txt (Desktop and dash.tubs.dev
+//               bring a dashboard that can be newer than the machine)
 //   slow        as (none), but the lists take a long time to answer (the loading placeholders)
 //   term-fail   as (none), but a terminal is refused (an image without a shell)
 //   no-limits   as (none), on a host where limits can't be set (Docker's cgroupfs driver)
@@ -51,6 +53,8 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { action, Registry } from '../../src/actions/registry.ts';
+import { registry as today } from '../../src/actions/catalog/index.ts';
 import { TubError } from '../../src/errors.ts';
 import { listDir, readText, writeText } from '../../src/files.ts';
 import { suggestName } from '../../src/names.ts';
@@ -290,6 +294,15 @@ const anTrafficOf = (mode: string) => trafficSet.get(mode) ?? !(mode === 'traffi
 /** Tubs whose pages don't carry the tag (an app you didn't write): their visitors come from the requests. */
 const UNTAGGED = new Set(['jellyfin']);
 const TR_BUSY: Record<string, number> = { 'chiambucket-archive': 2.6, flashdeck: 0.7, jellyfin: 1.4 };
+
+/** The routes a released version of tubd answered, from a list of its actions. */
+async function actionsOf(version: string): Promise<Registry> {
+  const lines = (await readFile(path.join(HERE, `actions-${version}.txt`), 'utf8')).trim().split('\n');
+  return new Registry(lines.map((line) => {
+    const [method, at] = line.split(' ') as ['GET' | 'POST' | 'PUT' | 'DELETE', string];
+    return action({ id: line, method, path: at, group: 'owner', title: line, doc: '', input: {}, run: () => undefined });
+  }));
+}
 
 /** A tub's traffic as src/modules/analytics/traffic.ts reports it. */
 function trafficReport(name: string, hostnames: string[], range: string, mode: string) {
@@ -741,6 +754,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     { id: 'tubd-edge-relay-tub', kind: 'frpc', label: 'tubs.dev relay connector', image: 'fatedier/frpc:v0.72.0', state: 'running', status: 'Up 5 hours' },
   ];
   const sshNow = new Map<string, ReturnType<typeof sshFleet>>();
+  let older: Registry | undefined;
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://mock');
     const mode = opts.mode ?? /(?:^|;\s*)mock=([a-z-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
@@ -758,6 +772,13 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     };
     const p = u.pathname.replace('/v1/mesh/hosted/', '/v1/mesh/head/');
     if (opts.extra && (await opts.extra(req, res, u))) return;
+    if (mode === 'older') {
+      older ??= await actionsOf('0.67.0');
+      const there = older.match(req.method ?? 'GET', p);
+      // What tubd answers for a path it doesn't know (src/api.ts), when today's tubd does.
+      if ((!there || there === 'method') && typeof today.match(req.method ?? 'GET', p) === 'object') return json(there ? 405 : 404, { error: there ? 'method_not_allowed' : 'not_found' });
+      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false } });
+    }
     // A change is checked as tubd checks it, so the dashboard can't send here what tubd would refuse.
     if (registry && req.method !== 'GET' && (!req.headers['content-type'] || req.headers['content-type'].includes('json'))) {
       const hit = registry.match(req.method ?? '', u.pathname);

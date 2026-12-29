@@ -158,7 +158,11 @@ it('apps at a friend’s address go offline with it and come back, and stay save
 });
 
 it('visitors reach a friend’s app through the relay, until either of the two turns sharing off', { timeout: 30_000 }, async (t) => {
-  const ip = '127.0.0.1', cert = path.join(root, 'cert.pem'), key = path.join(root, 'key.pem'), hostname = 'notes.example.com';
+  // The port follows from the name: one of this run's own, below those the system hands out.
+  let n = process.pid;
+  while (webPort(`n${n}.example.com`) >= 32768) n++;
+  const ip = '127.0.0.1', cert = path.join(root, 'cert.pem'), key = path.join(root, 'key.pem'), hostname = `n${n}.example.com`;
+  const visitor = { ...riley, rules: { ...riley.rules, web: { ...riley.rules.web, labels: [`n${n}`] } } };
   await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-addext', `subjectAltName=IP:${ip}`, '-keyout', key, '-out', cert]);
   const mine = await tubs(HEAD);
   // The relay in its container, which reads what Tubs leaves for it (src/relay/server.ts).
@@ -190,7 +194,7 @@ it('visitors reach a friend’s app through the relay, until either of the two t
     }
     assert.fail(`waited in vain: ${what}`);
   };
-  mine.heard.news = { guests: [riley] };
+  mine.heard.news = { guests: [visitor] };
   await known();
   await reached('a visitor to get through');
 

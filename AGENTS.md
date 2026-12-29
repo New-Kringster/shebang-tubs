@@ -24,6 +24,8 @@ From `tubd/`:
   leads from a machine's own page (`web/nearby.js`).
 - `node test/ui/tunnels.ts` after changing the drawing on Settings › Network
   (`web/tunnel-map.js`) or a tunnel's switch.
+- `node test/ui/older.ts` after adding a route the dashboard uses: Tubs Desktop
+  and dash.tubs.dev open machines that still run Tubs 0.67.0.
 - `node test/github-docker.ts` after changing deploys, history, snapshots or
   GitHub (real Docker, fake GitHub).
 - `node test/console-docker.ts` after changing the console, the host tools
