@@ -186,7 +186,7 @@ If a file in `.github/workflows` changed on `main` after a run began, GitHub can
 
 If the current release has no list, the command compares the update with the newest public release that has one. If no release in the channel has a list, nothing is published until you remove those releases or turn them into drafts. If only the `nightly` release lacks a list, publish the newest nightly again to restore it.
 
-**What stays on Braven's machine:** the private stable key. Nobody else has it. Run `node ops/make-key.mjs stable FILE` once to create the key in a file only its owner can read. The command prints the public key for `tubd/src/parts/keys.ts`. Keep a copy of the private key offline. Never put the private file in the repository, on GitHub, on an instance or in a chat. Only `sign-update.mjs` reads it.
+**What stays on Braven's machine:** the private stable key. Nobody else has it. Run `node ops/make-key.mjs stable FILE` once to create the key in a file only its owner can read. The command prints the public key for `tubd/src/parts/keys.ts`. Put it there as one string, with `\n` after each of its three lines. Keep a copy of the private key offline. Never put the private file in the repository, on GitHub, on an instance or in a chat. Only `sign-update.mjs` reads it.
 
 **What stays on GitHub:** the private nightly key, as the secret `NIGHTLY_KEY` of the environment `nightly`. Only the job `nightly` of the `Update` workflow can read it, and only on `main`. Never save it as a secret of the repository, which every workflow on every branch can read.
 
@@ -271,7 +271,7 @@ Instances trust only the public key their core was built with. The current list 
 **Stable, planned.** Instances can update only if you sign the update that brings the new public key with the old key.
 
 1. Make the new key. Commit the new public key and the entry in `old-keys.json` with the hash of the current list and `"leaked": false`. Build this version, here 0.70.0, from that commit with the workflow, without `-f parts`: only a new core brings the new key.
-2. Check the draft from the commit of the run, then sign it with the old key from the commit before it, the last one that accepts the old key. The block does both and stops at the first command that fails. If it does, don't sign. Then publish from the same checkout, as in step 4 of "Stable".
+2. Check the draft from the commit of the run, then sign it with the old key from the commit before it, the last one that accepts the old key. Get the commit and the hash as in step 2 of "Stable". The block does both and stops at the first command that fails. If it does, don't sign. Then publish from the same checkout, as in step 4 of "Stable".
 
    ```bash
    (
