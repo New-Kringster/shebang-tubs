@@ -46,6 +46,7 @@ Setting up Tubs on this computer, pairing a new machine, SSH to a machine itself
 - **It serves the whole UI itself,** the network map included, with its own content policy. The version is fixed when the service is built and checked against the signed list of a release.
 - **From a machine it passes on data only:** the API paths the UI uses, in the types they answer with. Anything else is refused or offered as a download. Whatever a machine sends is marked so that a browser won't run it. Desktop's page handler gets the same rules.
 - **Fleet's actions** keep the check on where a request comes from, gain a header that another site can't send, and are tied to the signed-in account and to what that machine allowed. Every machine's address counts as another site.
+- **Signing in shows what it showed before:** machines, their tubs' names and states, start and stop. Usage, web addresses and recent changes wait for a fresh proof of who you are, for up to an hour. Owners allowed those for Tubs Desktop, and a sign-in alone shouldn't widen that. Logs, a tub's details and files stay on the machine's own page.
 - Controlling a machine still asks for a fresh proof of who you are, for that machine, for up to an hour. The time left and **End** move from a strip over the page into the switcher, and show by themselves in the last five minutes.
 - Signing in to Cloudflare or GitHub from a machine's page, downloads and signing out keep working. Each gets a test before the files change over.
 

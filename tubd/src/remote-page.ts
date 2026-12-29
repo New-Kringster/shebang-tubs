@@ -31,10 +31,10 @@ export function approvalPage(status: Status, name = 'This machine') {
     <div class="device-state"><b>${machine}</b>
       <div class="state" data-tone="${status.online ? 'ok' : status.enabled ? 'warn' : 'off'}">${status.online ? 'Remote control on' : status.enabled ? 'Waiting for Connect' : 'Remote control off'}</div>
     </div>
-    ${status.enabled ? `<p>${status.online ? 'Anyone signed in to Tubs Desktop with the linked account can use this dashboard, files and terminals. Shebang Connect can read traffic it relays.' : 'Waiting for this machine to reach Shebang Connect.'}</p>
+    ${status.enabled ? `<p>${status.online ? 'Anyone signed in to Tubs Desktop or dash.tubs.dev with the linked account can use this dashboard, files and terminals. Shebang Connect can read traffic it relays.' : 'Waiting for this machine to reach Shebang Connect.'}</p>
       <div class="access-controls"><a class="btn" href="/v1/remote-dashboard">Refresh status</a>
         <button type="button" id="disconnect" class="btn btn-quiet" aria-haspopup="dialog">Turn off remote control</button></div>`
-    : `<p>Approve only your own Shebang account. Anyone signed in to Tubs Desktop with that account will be able to use this dashboard, files and terminals. Shebang Connect can read traffic it relays.</p>
+    : `<p>Approve only your own Shebang account. Anyone signed in to Tubs Desktop or dash.tubs.dev with that account will be able to use this dashboard, files and terminals. Shebang Connect can read traffic it relays.</p>
       <label class="admin-field">One-time approval<input id="approval" type="password" autocomplete="off" required maxlength="43" aria-describedby="help error" placeholder="Paste approval"></label>
       <p class="approval-help" id="help">Get an approval at <a href="${portal}/" target="_blank" rel="noopener">${new URL(portal).host}</a>. It’s valid for five minutes.</p>
       <div class="actions"><button class="btn btn-primary">Allow remote control</button></div>`}

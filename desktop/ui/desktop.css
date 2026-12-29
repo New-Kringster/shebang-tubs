@@ -74,17 +74,6 @@ body.direct main { min-height: 0 !important; padding: 0 !important; }
   gap: var(--gap);
   align-items: start;
 }
-.wizard {
-  width: min(100%, 660px);
-  margin: clamp(0px, 4vh, 56px) auto 20px;
-}
-.wizard > .quiet {
-  margin: 0 0 12px -8px;
-}
-.wizard .panel,
-.wizard form {
-  gap: 20px;
-}
 .choices {
   gap: 8px;
 }
@@ -116,7 +105,6 @@ body.direct main { min-height: 0 !important; padding: 0 !important; }
 .segments [aria-pressed='true'] {
   background: var(--ink);
 }
-.inset,
 .command,
 details {
   background: var(--raised);
@@ -187,16 +175,6 @@ form > *:not(button) {
   }
 }
 @media (max-width: 760px) {
-  .wizard {
-    margin: 0 auto;
-  }
-  .wizard form {
-    gap: 14px;
-  }
-  .wizard .panel {
-    padding: 18px;
-    gap: 15px;
-  }
   .segments button {
     font-size: 14px;
   }
@@ -281,10 +259,6 @@ form > *:not(button) {
   border-radius: 50%; background: var(--well);
   color: var(--ink); font-weight: 650; font-size: 14px;
 }
-:is(#leave-setup, #disconnect-fleet) { color: var(--ink); padding: 24px; width: min(430px, calc(100vw - 28px)); }
-:is(#leave-setup, #disconnect-fleet) h2 { font-size: 22px; }
-:is(#leave-setup, #disconnect-fleet) p { margin-block: 12px 20px; }
-:is(#leave-setup, #disconnect-fleet) .actions { justify-content: flex-end; }
 
 .segments button:disabled { opacity: .68; cursor: not-allowed; background: transparent; }
 #service-lock { margin-top: -8px; }
@@ -368,23 +342,10 @@ form > *:not(button) {
 .making { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 14px; }
 @keyframes preparing { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: no-preference) { .making img { animation: preparing 2s linear infinite; } }
-.share-route { display: grid; grid-template-columns: minmax(0,1fr) minmax(70px,1fr) minmax(0,1fr); align-items: start; gap: 4px; padding-block: 8px; }
-.share-route > span { display: grid; justify-items: center; text-align: center; gap: 10px; font-size: 14px; font-weight: 600; }
-.share-route i { display: grid; place-items: center; width: 60px; height: 60px; background: var(--raised); border: 1px solid var(--edge); border-radius: 18px; }
-.share-route i .icon { width: 30px; height: 30px; }
-.share-line { display: flex; align-items: center; gap: 8px; height: 60px; opacity: .7; }
-.share-line::before, .share-line::after { content: ""; flex: 1; border-top: 2px dashed var(--ink-3); }
-.share-line.linked { opacity: 1; }
-.share-line.linked::before, .share-line.linked::after { border-top: 2px solid var(--mint); }
-.share-line .icon { width: 24px; height: 24px; }
 #pair-control:not([hidden]) { display: grid; gap: 8px; }
 
 
 #disconnect-route { margin-top: 14px; }
-.share-route > span { min-width: 0; overflow-wrap: anywhere; }
-.share-line.broken { opacity: 1; gap: 12px; }
-.share-line.broken::before, .share-line.broken::after { border-color: var(--bad); }
-.share-line.broken img { filter: invert(76%) sepia(36%) saturate(952%) hue-rotate(308deg); }
 .terms-link {
   color: inherit; padding: 0; border: none; background: none; font: inherit;
   text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
@@ -687,5 +648,3 @@ body.desktop-setup .role-choice:is(:hover, :focus-visible) { background: #383b3e
 .role-choice:has(:checked) .role-check .icon { visibility: visible; }
 .welcome-actions { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 0 6px; }
 .welcome-actions .primary { min-height: 50px; padding-inline: 30px; font-size: 16px; }
-.share-route .device-look.big { width: 60px; height: 60px; border-radius: 18px; }
-.share-route i:has(.instance-mark, .machine-mark) { background: none; border: 0; }

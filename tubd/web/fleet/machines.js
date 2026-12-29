@@ -66,6 +66,21 @@ export function machineList({ esc, icon, button, faces }) {
 // When it was last heard of, in words a person would use.
 export const lastContact = m => m.status === 'Online' ? 'Now' : m.lastContact ? new Date(m.lastContact).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'No contact yet';
 
+// Asked before a machine can no longer be used from elsewhere. `hide` also
+// takes it out of Fleet. One reached through the account can't be asked back.
+export function ending(m, hide) {
+  const back = m.gateway ? ' You can ' + (hide ? 'link it again' : 'turn remote control back on') + ' only from ' + m.name + ' itself.' : '';
+  return hide
+    ? { title: 'Remove ' + m.name + ' from Fleet?', act: 'Remove from Fleet', text: m.name + ' will leave your Shebang account and lose its shared connections. Its tubs will keep running.' + back }
+    : { title: 'Turn off remote control on ' + m.name + '?', act: 'Turn off', text: 'Remote sessions will close immediately. ' + m.name + ' will stay in Fleet and its tubs will keep running.' + back };
+}
+// The machine, Fleet, and whether something joins them.
+/** @param {{ esc: (s: any) => string, icon: (name: string) => string, face?: any, name: string, linked?: boolean, broken?: string }} o */
+export const shareRoute = ({ esc, icon, face, name, linked, broken }) => `<div class="share-route">
+    <span>${face ? machineMark(face, 'big') : `<i>${icon('server')}</i>`}${esc(name)}</span>
+    <div class="share-line ${broken ? 'broken' : linked ? 'linked' : ''}">${icon(broken || (linked ? 'cloud-check' : 'cloud'))}</div>
+    <span><i>${icon('monitor')}</i>Fleet</span></div>`;
+
 // Before there is anything to list: what to do first, over the dashboard's water.
 export const scene = `<div class="sea" aria-hidden="true"><div class="waves"></div><div class="sailor"></div><div class="water"></div><div class="kelp"></div><div class="bubbles"></div><div class="fan"></div></div>`;
 export const hero = (body, kind = '', live = false) => `<section class="panel hero${kind ? ' ' + kind : ''}"${live ? ' aria-live="polite"' : ''}><div>${body}</div>${scene}</section>`;

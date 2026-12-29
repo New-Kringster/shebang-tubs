@@ -184,7 +184,7 @@ export function onboarding({ icon, esc, button, primary, submit, logo, scene, te
         'The other machine keeps the device list and shared settings.', 'server') :
         !cloud ? check('Your private dashboard', 'You can connect it to your other machines later.', 'server') : ''}
       ${cloud ? `<div class="inset"><label class="tick"><input type="checkbox" name="remote" ${setup.remote === false ? '' : 'checked'}>Allow remote control</label>
-        <small>Anyone signed in to Tubs Desktop as ${esc(state.account)} can access this computer’s dashboard, files and terminals. Shebang Connect can read the traffic it relays, and backs up device details and synced preferences. By continuing, you agree to the ${terms}.</small></div>` : ''}
+        <small>Anyone signed in to Tubs Desktop or dash.tubs.dev as ${esc(state.account)} can access this computer’s dashboard, files and terminals. Shebang Connect can read the traffic it relays, and backs up device details and synced preferences. By continuing, you agree to the ${terms}.</small></div>` : ''}
       ${!state.syncing && (cloud || direct)
         ? '<label class="tick"><input type="checkbox" name="syncDefaults">Sync my dashboard defaults</label>' : ''}
       <div class="actions">${submit(direct ? 'Join and start' : 'Start Tubs')}<small>Dashboard starts private.</small></div>

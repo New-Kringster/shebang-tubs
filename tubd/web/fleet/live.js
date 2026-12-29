@@ -4,9 +4,10 @@ import { looks as facesOf, readable, together } from './readings.js';
 import { overviewScreen } from './overview.js';
 import { ago, bytes, uptime } from './words.js';
 
-// The native screens: an overview and the tubs of the whole fleet or of one
-// machine, and a page per tub. The main process picks the route and sends
-// typed values. Everything shown here is drawn and labelled by Desktop.
+// Fleet's screens: an overview and the tubs of all machines or of one, and a
+// page per tub. Whoever runs them picks the route and passes on typed values.
+// Everything shown is drawn and labelled here. With `machineNote` the app
+// around it has its own line for a machine, such as a way to open it.
 const RANGES = { '1h': 'Hour', '24h': 'Day', '7d': 'Week' };
 const spans = { '1h': 'the last hour', '24h': 'the last day', '7d': 'the last week' };
 const words = { running: 'Running', stopped: 'Stopped', partial: 'Partly running', problem: 'Needs attention', busy: 'Working' };
@@ -20,7 +21,7 @@ export function ceiling(max, floor) {
 }
 const percent = n => (n < 10 ? Math.round(n * 10) / 10 : Math.round(n)) + '%';
 
-export function liveScreens({ api, esc, icon, button, primary, getState, controlNote, connectionNote, drawings, logos, sea }) {
+export function liveScreens({ api, esc, icon, button, primary, getState, controlNote, connectionNote, machineNote, drawings, logos, sea }) {
   // `scope` is what the switcher at the top left says: every machine or one.
   let page, scope = 'fleet', name, range = '1h', service, problem, follow = true, filter = '', sheet;
   let logs = {}, absent = false;
@@ -172,7 +173,8 @@ export function liveScreens({ api, esc, icon, button, primary, getState, control
 
   // One line about the connection, only when it needs saying.
   function connection(m) {
-    const { status } = route(m.id);
+    const { status } = route(m.id), said = machineNote?.(m);
+    if (said !== undefined) return said;
     const state = getState();
     const row = (image, title, text, actions = '') => `<section class="panel live-note" data-part="note" role="status">${icon(image)}
       <div><b>${title}</b><small>${text}</small></div>${actions}</section>`;
