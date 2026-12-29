@@ -475,6 +475,21 @@ function tunnel(mode: string, agreed: boolean, mobile = false) {
     ...(mode==='sharing-guest'?{sharedProxy:{domain:'example.com',avatar:'/mock-avatar.svg',name:'Studio',max:3,labels:['notes']}}:{}), dashboard: 'tub.ocrelo.com', dashboardAddress: { ...dashAddr(mode), ...also }, relay: { ...relay, account: true, connected: true } };
 }
 
+/** The answer with what the switches did: when each tunnel was switched on again, or 0 while it is off. Modes: tunnel-off (one is off), tunnel-here and tunnel-stuck (the page came through one, with and without another way in). */
+function switched<T extends object>(t: T, mode: string, set?: Map<string, number>) {
+  const now = set ?? new Map(mode === 'tunnel-off' ? [['shebang.pro', 0]] : []);
+  const { tunnels } = t as { tunnels?: { domain: string; status?: string; paused?: boolean }[] };
+  for (const [i, x] of (tunnels ?? []).entries()) {
+    const at = now.get(x.domain);
+    if (at === undefined) continue;
+    // Off, it has nothing to say about how it is doing.
+    if (!at) tunnels![i] = Object.fromEntries(Object.entries({ ...x, paused: true }).filter(([k]) => !['status', 'connections', 'edges', 'connector', 'error'].includes(k))) as typeof x;
+    else x.status = Date.now() - at < 1500 ? 'inactive' : 'healthy';
+  }
+  const ways = mode === 'tunnel-here' ? [{ kind: 'connect', url: 'https://dash.tubs.dev/#/m/i_' + 'a'.repeat(20) + '/' }] : [];
+  return { ...t, ...(mode === 'tunnel-here' || mode === 'tunnel-stuck' ? { through: { domain: 'ocrelo.com', ways } } : {}) };
+}
+
 async function fixture(): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-ui-files-'));
   await mkdir(path.join(dir, 'config'));
@@ -677,6 +692,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   const sourceWas = new Map<string, unknown>();
   /** The dashboard at <name>.tubs.dev as a second address, switched on, until the page is opened again. */
   const relayDash = new Map<string, boolean>();
+  const tunnelsNow = new Map<string, Map<string, number>>();
   /** Whether the CDN is on, once a test has changed it. Off in the cdn-off… states, unable to start in cdn-failed. */
   const cdnOn = new Map<string, boolean>();
   const features = (mode: string) => {
@@ -792,7 +808,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         for (const [name, source] of sourceWas) all[name]!.source = source;
         sourceWas.clear();
       }
-      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode), asks.delete(mode), sshNow.delete(mode));
+      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), tunnelsNow.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode), asks.delete(mode), sshNow.delete(mode));
       if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
       res.writeHead(404);
       return res.end();
@@ -1296,11 +1312,19 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const t = tunnel(mode, consent(mode) === true);
         return json(200, { ...t, dashboardAddress: { ...t.dashboardAddress, host: `${t.dashboardAddress.name}.${String(domain)}` } });
       }
+      // A tunnel switched off or on. The mock remembers it until the page is opened again; one that comes back takes a moment.
+      if (p === '/v1/tunnel/pause' && req.method === 'PUT') {
+        const { domain, paused } = await body();
+        const now = tunnelsNow.get(mode) ?? new Map<string, number>();
+        now.set(String(domain), paused ? 0 : Date.now());
+        tunnelsNow.set(mode, now);
+        return json(200, switched(tunnel(mode, consent(mode) === true), mode, now));
+      }
       if (mode === 'fleet-none' && p === '/v1/tunnel') return json(200, { enabled: false, connect: true });
       if (p === '/v1/tunnel') {
         const on = relayNow.get(mode);
         const shown = mode === 'web-relay' && on === false ? 'web-own' : mode === 'web-extra' && on ? 'web-extra-on' : mode;
-        return json(200, tunnel(shown, consent(mode) === true, relayDash.get(mode) ?? false));
+        return json(200, switched(tunnel(shown, consent(mode) === true, relayDash.get(mode) ?? false), mode, tunnelsNow.get(mode)));
       }
       if (p === '/v1/tunnel/relay' && req.method === 'GET') {
         return json(200, mode === 'web-taken' ? { name: 'sunny-tubs', hostname: 'sunny-tubs.tubs.dev', available: false, reason: 'taken', message: 'sunny-tubs.tubs.dev is taken. Choose another name.' } : { name: 'sunny-tubs', hostname: 'sunny-tubs.tubs.dev', available: true });

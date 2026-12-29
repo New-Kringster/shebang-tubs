@@ -287,6 +287,16 @@ export async function checkDashboard(dir, flags, binary) {
     await run("location.hash = '#/settings'");
     await ready('details.fold');
     await shoot('settings');
+    // A machine's tunnels, drawn and switched from here.
+    await run("location.hash = '#/settings/network'");
+    await ready('.tn-row');
+    await shoot('tunnels');
+    await run(`document.querySelector('.tn-box[data-domain="ocrelo.com"] [role=switch]').click()`);
+    await ready('dialog.confirm-dialog[open] .btn-primary');
+    await run("document.querySelector('dialog.confirm-dialog .btn-primary').click()");
+    await ready('.tn-box[data-domain="ocrelo.com"][data-state=off]');
+    await run(`document.querySelector('.tn-box[data-domain="ocrelo.com"] [role=switch]').click()`);
+    await ready('.tn-box[data-domain="ocrelo.com"][data-state=on]');
     await run("location.hash = '#/tub/notes/console'");
     await ready('.boot-log .boot-line');
     await shoot('console');

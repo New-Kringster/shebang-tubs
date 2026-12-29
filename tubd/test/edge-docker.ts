@@ -112,6 +112,22 @@ try {
   assert.deepEqual((await store.get('notes')).publics?.[0]?.addresses, ['my-notes.example.com', 'notes-archive.example.com', 'notes-old.example.com']);
   assert.equal(await fetchOnEdge('http://tub-notes:3000/health'), '200');
 
+  step('a tunnel switched off has no connector, also after a deploy and a restart of tubd; on brings it back');
+  const connectors = async () => (await docker('ps', '-a', '--filter', `name=${edge.network.replace('-edge', '-tunnel')}`, '--format', '{{.Names}}')).split('\n').filter(Boolean).length;
+  const told = () => JSON.stringify([cf.s.records, [...cf.s.tunnels], [...cf.s.ingress]]);
+  assert.equal(await connectors(), 1);
+  const before = told();
+  await store.pauseTunnel('example.com', true);
+  assert.equal(await connectors(), 0);
+  await store.deploy('notes', zip);
+  await edge.init();
+  assert.equal(await connectors(), 0);
+  assert.equal(told(), before, 'Cloudflare still has the tunnel, its routes and its records');
+  assert.equal(await fetchOnEdge('http://tub-notes:3000/health'), '200', 'the tub keeps running');
+  assert.equal((await store.tunnelStatus()).tunnels?.[0]?.paused, true);
+  await store.pauseTunnel('example.com', false);
+  assert.equal(await connectors(), 1);
+
   step('removing the main address makes the next one main; removing one deletes only its record');
   await store.removeAddress('notes', 'my-notes');
   assert.equal((await store.get('notes')).domain, 'notes-archive.example.com');

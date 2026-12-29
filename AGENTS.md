@@ -20,6 +20,8 @@ From `tubd/`:
 - `node test/ui/bar.ts` after changing the switcher or the bar over a machine's
   page (`web/fleet/bar.js`), and `node test/ui/nearby.ts` for where its menu
   leads from a machine's own page (`web/nearby.js`).
+- `node test/ui/tunnels.ts` after changing the drawing on Settings › Network
+  (`web/tunnel-map.js`) or a tunnel's switch.
 - `node test/github-docker.ts` after changing deploys, history, snapshots or
   GitHub (real Docker, fake GitHub).
 - `node test/console-docker.ts` after changing the console, the host tools

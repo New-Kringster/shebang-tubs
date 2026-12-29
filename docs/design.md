@@ -1250,6 +1250,27 @@ to its next remaining one) and then its tunnel; disconnecting the last is
 turning public addresses off. The dashboard trusts CF-Connecting-IP from
 every connector's address.
 
+### Switching a tunnel off
+
+`PUT /v1/tunnel/pause {domain, paused}` removes a tunnel's connector and
+puts `paused: true` beside it in `.tubd/tunnel.json`. The tunnel, its DNS
+records, its routes and every address stay, and routes keep following the
+tubs while it is off, so switching it on again only starts the connector.
+Nothing else starts it: not a restart, an update or a changed address. For
+tubs.dev, coming back on asks the relay whether the name is still this
+machine's, and stays off if it isn't; ports shared through it stop with it.
+A domain behind the owner's own proxy has no connector and answers 409. A
+domain that is off can't be made the main one.
+
+`GET /v1/tunnel` says `through` when the request came in through one of the
+tunnels: the domain, and the ways in that work without it right now (Shebang
+Connect with remote control on, or the address of Mobile connect). Without
+one, switching that tunnel off answers 409: the owner would lock themselves
+out. `src/ways-in.ts` works it out.
+
+Settings › Network draws it all (`web/tunnel-map.js`): the internet, a line to
+each domain, and one from each address to the tub that it opens.
+
 ### Auth0 removed, custom added (0.18.0)
 
 Auth0 is gone as a sign-in provider (Braven, 2026-11-24): its Connect flow,
