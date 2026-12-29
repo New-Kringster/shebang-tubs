@@ -88,7 +88,7 @@ try {
   assert.deepEqual(await refusal({ 'compose.yaml': 'include: ["${UP}/compose.yaml"]\nservices: { web: { image: "busybox:1.36" } }\n' }), [`include ../compose.yaml ${outside}`]);
   // Refused for something else only: the service that is off doesn't count.
   const idle = 'off: { image: a, profiles: [later], env_file: ../y.env }';
-  await refusal({ 'parts/more.yaml': 'services: { more: { image: "busybox:1.36", env_file: more.env } }\n', 'parts/more.env': 'A=1\n', 'compose.yaml': 'include: ["${WHERE}/more.yaml"]\nservices: { web: { extends: { file: "${WHERE}/more.yaml", service: more }, env_file: [.env], volumes: ["../z:/z"] }, ' + idle + ' }\n' })
+  await refusal({ 'parts/more.yaml': 'services: { more: { image: "busybox:1.36", env_file: "${E:-more.env}" } }\n', 'parts/more.env': 'A=1\n', 'compose.yaml': 'include: ["${WHERE}/more.yaml"]\nservices: { web: { extends: { file: "${WHERE}/more.yaml", service: more }, env_file: [.env], volumes: ["../z:/z"] }, ' + idle + ' }\n' })
     .then((said) => assert.match(said.join(), /^web: bind mount \S+\/z is outside the tub folder, so it would not travel with the tub$/));
   // Compose can't read the tub for another reason: both are told.
   assert.deepEqual(await refusal({ 'compose.yaml': `services: { web: {}, ${idle} }\n` }), [`off: env_file ../y.env ${outside}`, 'Compose can\'t read this tub either. Correct the above to see why']);

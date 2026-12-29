@@ -163,8 +163,31 @@ describe('a tub\'s compose files', () => {
     // Compose reads this one too.
     assert.deepEqual(await check({ 'compose.yaml': 'include: [a.yaml]', 'a.yaml': Buffer.from('\ufeffservices: {}', 'utf16le') }), [unreadable]);
     assert.deepEqual(await check({ 'compose.yaml': 'include: [a]', 'a/x': '' }), ['include a can\'t be checked: it is no compose file tubd can read']);
-    // An included file has variables of its own.
-    assert.deepEqual(await check({ 'compose.yaml': 'include: [a.yaml]', 'a.yaml': 'include: ["${X}/b.yaml"]' }), ['include ${X}/b.yaml can\'t be checked: it has a variable in it, in a file that is included itself']);
+  });
+
+  it('have the variables of the tub, also when included, unless an env file of their own adds to them', async () => {
+    const files = (include: string, rest: Files = {}) => ({ 'compose.yaml': `include: [${include}]`, 'parts/a.yaml': 'services: { web: { env_file: "${X}/a.env" } }', ...rest });
+    const outside = [`web: env_file ../../a.env ${OUTSIDE}`];
+    const unknown = ['web: env_file ${X}/a.env can\'t be checked: it has a variable in it, and the include it is in has an env file of its own'];
+    assert.deepEqual(await check(files('parts/a.yaml'), { X: 'conf' }), []);
+    assert.deepEqual(await check(files('parts/a.yaml'), { X: '../..' }), outside);
+    // The tub's own env file, or none, adds nothing.
+    for (const none of ['.env', '/dev/null', '[.env, /dev/null]', './parts/../.env']) {
+      const include = `{ path: parts/a.yaml, env_file: ${none} }`;
+      assert.deepEqual(await check(files(include, { '.env': '' }), { X: 'conf' }), [], none);
+      assert.deepEqual(await check(files(include, { '.env': '' }), { X: '../..' }), outside, none);
+    }
+    assert.deepEqual(await check(files('{ path: parts/a.yaml, env_file: /dev/null }', { 'parts/.env': 'X=b' }), { X: 'conf' }), []);
+    // One of its own: named, or the .env in its folder. It counts for what is included from there, too.
+    assert.deepEqual(await check(files('{ path: parts/a.yaml, env_file: [.env, b.env] }', { 'b.env': 'X=b' }), { X: 'conf' }), unknown);
+    assert.deepEqual(await check(files('parts/a.yaml', { 'parts/.env': 'X=b' }), { X: 'conf' }), unknown);
+    assert.deepEqual(await check(files('{ path: parts/a.yaml, env_file: [] }', { 'parts/.env': 'X=b' }), { X: 'conf' }), unknown);
+    assert.deepEqual(await check(files('{ path: parts/a.yaml, project_directory: other }', { 'other/.env': 'X=b' }), { X: 'conf' }), unknown);
+    assert.deepEqual(await check(files('{ path: b.yaml, env_file: b.env }', { 'b.env': 'X=b', 'b.yaml': 'include: [parts/a.yaml]' }), { X: 'conf' }), unknown);
+    // Included twice, with and without one.
+    assert.deepEqual(await check(files('parts/a.yaml, { path: parts/a.yaml, env_file: b.env }', { 'b.env': 'X=b' }), { X: 'conf' }), unknown);
+    // Without a variable there is nothing to fill in.
+    assert.deepEqual(await check({ 'compose.yaml': 'include: [parts/a.yaml]', 'parts/.env': 'X=b', 'parts/a.yaml': 'services: { web: { env_file: a.env } }' }), []);
   });
 
   it('may include each other in a circle, which Compose refuses', async () => {

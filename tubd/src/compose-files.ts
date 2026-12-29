@@ -3,6 +3,7 @@
 // of `include`, `extends`, `env_file` and `label_file`, but not which files
 // they named, nor a service whose profile is off. So those are looked up here,
 // from file to file as Compose does it, before Compose reads any of them.
+import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseAllDocuments, visit } from 'yaml';
@@ -10,11 +11,11 @@ import { COMPOSE_NAMES } from './compose-import.ts';
 import { leavesTub, OUTSIDE, PROVIDER, type LintIssue } from './lint.ts';
 
 type Values = Record<string, unknown>;
-/** Where a value was found: the file, the folder its paths start from, and whether `include` led there. */
+/** Where a value was found: the file, the folder its paths start from, and whether an include on the way there has an env file of its own. */
 interface Place {
   file: string;
   base: string;
-  included: boolean;
+  ownEnv: boolean;
 }
 
 /** What Compose fetches instead of looking in the folder, also when a file there has that name. */
@@ -75,10 +76,10 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
   const bases = new Set<string>();
   const tell = (key: string, message: string, service?: string) => void issues.set(`${service} ${message}`, { key, issue: { level: 'error', ...(service ? { service } : {}), message } });
 
-  /** A value as text. Compose knows the variables of an included file, and this doesn't. */
+  /** A value as text. One with a variable from an include's own env file is unknown here. */
   const plain = (key: string, value: unknown, from: Place, service?: string): string | undefined => {
-    if (typeof value === 'string' && !(from.included && value.includes('$'))) return value;
-    tell(key, `${key} ${typeof value === 'string' ? value : JSON.stringify(value)} can't be checked: ${typeof value === 'string' ? 'it has a variable in it, in a file that is included itself' : 'it is no path'}`, service);
+    if (typeof value === 'string' && !(from.ownEnv && value.includes('$'))) return value;
+    tell(key, `${key} ${typeof value === 'string' ? value : JSON.stringify(value)} can't be checked: ${typeof value === 'string' ? 'it has a variable in it, and the include it is in has an env file of its own' : 'it is no path'}`, service);
     return undefined;
   };
   /** The full path of what a key names, if that is in the tub's folder. */
@@ -93,7 +94,7 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
   };
 
   /** What a compose file says of other files, a document at a time. */
-  const read = async (key: string, { file, included }: Place, service?: string): Promise<{ include?: unknown; services: Record<string, Values> }[]> => {
+  const read = async (key: string, { file, ownEnv }: Place, service?: string): Promise<{ include?: unknown; services: Record<string, Values> }[]> => {
     const docs = await documentsIn(file);
     if (!docs) tell(key, `${key} ${path.relative(tubDir, file)} can't be checked: it is no compose file tubd can read`.trimStart(), service);
     const named = (docs ?? []).map((doc) => ({
@@ -103,7 +104,7 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
         return [name, { provider: !!provider, extends: from, env_file, label_file, profiles: !!profiles }];
       })),
     }));
-    return !included && JSON.stringify(named).includes('$') ? fill(named) : named;
+    return !ownEnv && JSON.stringify(named).includes('$') ? fill(named) : named;
   };
 
   const checkService = async (svc: Values, from: Place, name: string): Promise<void> => {
@@ -117,10 +118,10 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
     if (file !== undefined && file !== null) {
       const at = within('extends', file, from, name);
       if (!at) return;
-      there = { file: at, base: path.dirname(at), included: from.included };
+      there = { file: at, base: path.dirname(at), ownEnv: from.ownEnv };
     }
     const base = plain('extends', service, from, name);
-    const step = JSON.stringify([name, there.file, there.base, base]);
+    const step = JSON.stringify([name, there, base]);
     if (base === undefined || seen.has(step)) return;
     seen.add(step);
     const found = (await read('extends', there, name)).filter((doc) => Object.hasOwn(doc.services, base));
@@ -129,7 +130,7 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
   };
 
   const checkFile = async (key: string, from: Place): Promise<void> => {
-    const step = JSON.stringify([from.file, from.base]);
+    const step = JSON.stringify(from);
     if (seen.has(step)) return;
     seen.add(step);
     for (const doc of await read(key, from)) {
@@ -137,17 +138,22 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
         const inc = typeof entry === 'string' ? { path: entry } : mapOf(entry);
         const files = listOf(inc.path).map((p) => within('include', p, from));
         // Compose takes /dev/null for none.
-        for (const f of listOf(inc.env_file)) if (f !== '/dev/null') within('include env_file', f, from);
+        const envFiles = listOf(inc.env_file).filter((f) => f !== '/dev/null').map((f) => within('include env_file', f, from));
         const base = inc.project_directory ? within('include project_directory', inc.project_directory, from) : files[0] && path.dirname(files[0]);
-        // Without one, Compose reads the .env there, if any.
-        if (base && !listOf(inc.env_file).length) within('include env_file', path.relative(tubDir, path.join(base, '.env')), { ...from, base: tubDir });
-        if (base) for (const file of files) if (file) await checkFile('include', { file, base, included: true });
+        if (!base) continue;
+        // When it names none at all, Compose reads the .env there, if any.
+        if (!listOf(inc.env_file).length) {
+          const beside = within('include env_file', path.relative(tubDir, path.join(base, '.env')), { ...from, base: tubDir, ownEnv: false });
+          if (!beside || existsSync(beside)) envFiles.push(beside);
+        }
+        const ownEnv = from.ownEnv || envFiles.some((f) => f !== path.join(tubDir, '.env'));
+        for (const file of files) if (file) await checkFile('include', { file, base, ownEnv });
       }
       for (const [name, svc] of Object.entries(doc.services)) await checkService(svc, from, name);
     }
   };
 
-  for (const file of ['compose.yaml', 'compose.override.yaml']) await checkFile('', { file: path.join(tubDir, file), base: tubDir, included: false });
+  for (const file of ['compose.yaml', 'compose.override.yaml']) await checkFile('', { file: path.join(tubDir, file), base: tubDir, ownEnv: false });
   const always: LintIssue[] = [];
   const whileOn: LintIssue[] = [];
   for (const { key, issue } of issues.values()) {
