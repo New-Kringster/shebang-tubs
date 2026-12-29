@@ -27,9 +27,6 @@ let state,
   page = 'fleet',
   source = 'desktop',
   mode = 'local',
-  target,
-  targetFolder,
-  deployment,
   linking,
   terminalId,
   terminalMode = 'host',
@@ -51,7 +48,6 @@ let state,
   accessId, access, accessFrom, accessTimer,
   sshDraft,
   defaultsDraft,
-  projectDraft = '',
   commandCopied = false;
 const machineDetails = new Set();
 // The account's label when it has neither a name nor an email. In a sentence it reads better as "your shebang account".
@@ -80,7 +76,7 @@ function notice(text, error = false, key, id) {
   const form = document.getElementById(key === 'save' ? 'defaults' : key);
   const machineId = page === 'fleet' && id ? id.split('/')[0] : '';
   const machine = machineId && [...document.querySelectorAll('[data-machine]')].find(m => m.dataset.machine === machineId);
-  const source = actionButton(key, id) ?? (key === 'deploy' ? actionButton('review') : undefined);
+  const source = actionButton(key, id);
   const region = machineId ? machine || $('main')
     : form?.matches('form') ? form : source?.closest('section.panel') || $('main .panel') || $('main');
   if (machineId && !machine) region.prepend(box);
@@ -196,7 +192,7 @@ narrow.addEventListener('change', () => {
 function navigation() {
   const id = viewing(), machine = state.machines.find(m => m.id === id);
   const active = page === 'dashboard' ? embedded()?.navigation?.current : page === 'app' ? 'tubs' :
-    page === 'host' ? 'terminal' : ['overview', 'tubs', 'settings', 'terminal', 'dev', 'defaults', 'account'].includes(page) ? page : 'fleet';
+    page === 'host' ? 'terminal' : ['overview', 'tubs', 'settings', 'terminal', 'defaults', 'account'].includes(page) ? page : 'fleet';
   const extra = key => !primaryKeys.includes(key);
   const item = ([key, title, img, label = title]) => {
     const native = ['overview', 'tubs', 'settings'].includes(key), own = ['cdn', 'mesh'].includes(key);
@@ -215,8 +211,8 @@ function navigation() {
       ${selected && !expanded ? icon('chevron-up') : ''}</button>`;
   return `<div class="rail combined${expanded ? ' expanded' : ''}">
       ${available.map(item).join('')}<span class="rail-break"></span>
-      ${tabs.slice(0, 3).map(item).join('')}
-      <span class="nav-spacer"></span>${tabs.slice(3).map(item).join('')}${more}
+      ${tabs.slice(0, 2).map(item).join('')}
+      <span class="nav-spacer"></span>${tabs.slice(2).map(item).join('')}${more}
     </div>`;
 }
 
@@ -377,7 +373,7 @@ function fleet() {
       state.expired ? primary('signIn', 'Sign in with Shebang', 'arrow-up-right') : primary('discover', 'Show machines here', 'connect');
     return heading('Machines', button('add', 'Add machine', 'plus')) + `<section class="panel hero"><div>${logo}
       <div role="status"><h2>${title}</h2>${detail ? `<p>${detail}</p>` : ''}</div>
-      <div class="actions">${action}${state.desktopMode === 'remote' ? button('dev', 'Start developing', 'code-xml', 'quiet') : ''}</div></div>${scene}</section>`;
+      <div class="actions">${action}</div></div>${scene}</section>`;
   }
   const header = heading('Machines', state.machines.length ? add : '') + fleetConnection() + controlNote();
   const machines = state.machines.filter(m => !m.owned || state.computer?.stage === 'running');
@@ -388,8 +384,7 @@ function fleet() {
       `<section class="panel hero">
     <div>${logo}
       <h2>Add a machine</h2><p>Install Tubs on a new server or open an existing dashboard.</p>
-      <div class="actions">${add}${button('existing', 'Add existing', 'server')}</div>
-      ${state.desktopMode === 'remote' ? button('dev', 'Start developing', 'code-xml', 'quiet') : ''}</div>${scene}</section>`
+      <div class="actions">${add}${button('existing', 'Add existing', 'server')}</div></div>${scene}</section>`
     );
   return header + `<div class="machines">${computerCard()}${machines.map(machine).join('')}</div>
     ${state.desktopMode === 'remote' && !state.hasController ? `<button type="button" class="more-link" data-key="run-here">${icon('laptop')}Run apps on this computer too${icon('chevron-right')}</button>` : ''}`;
@@ -552,17 +547,15 @@ function pairScreen() {
       <form id="finish"><div class="columns">
       <label>Machine name<input name="name" required maxlength="63" value="${esc(suggested)}"></label>
       <label>Owner username<input name="username" required maxlength="64" value="owner"></label></div>
-      ${roleField()}
+      <input type="hidden" name="role" value="${suggestedRole()}">
       <details class="optional" id="personal-defaults"><summary>Dashboard defaults</summary>
       <small>${summary(p.preferences).split(' · ').slice(0, 3).join(' · ')}</small>
       <label>Do you have a domain?<select name="domain"><option value="">Decide later</option><option value="own" ${p.preferences.webChoice === 'own' ? 'selected' : ''}>Yes</option><option value="none" ${p.preferences.webChoice === 'none' ? 'selected' : ''}>No</option></select>
       <small>This choice won’t publish anything.</small></label></details>
       ${state.account && state.remote ? `<div class="inset">
-      <label class="tick"><input type="checkbox" name="enroll">Keep this machine in Fleet</label>
-      <small>Share its name with ${accountWords('your shebang account')} and agree to the ${terms}.</small>
-      <div id="pair-control" hidden><label class="tick"><input type="checkbox" name="manage" checked>Allow remote control</label>
-        <small>Anyone signed in to Tubs Desktop with this account can use the dashboard, files and terminals. Shebang Connect can read traffic it relays.</small></div></div>` : ''}
-      <details class="optional" id="direct-pair"><summary>Use a direct leader invitation</summary>
+      <label class="tick"><input type="checkbox" name="manage" checked>Allow remote control</label>
+      <small>This machine will appear in Fleet. Anyone signed in to Tubs Desktop with ${accountWords('your shebang account')} can access its dashboard, files and terminals. Shebang Connect can read the traffic it relays. By finishing setup, you agree to the ${terms}.</small></div>` : ''}
+      <details class="optional" id="direct-pair"><summary>Use an invitation</summary>
         <label>Private invitation<input name="invitation" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste the link from Fleet → Connect"></label>
       </details>
       <div class="inset"><div class="row"><b>New owner password</b>${button('password', p.saved ? 'Copy again' : 'Copy password', 'copy')}</div>
@@ -788,88 +781,6 @@ function hostScreen() {
   );
 }
 
-function development() {
-  const p = state.project,
-    review = state.review;
-  const open = button('open-folder', 'Open folder', 'folder-open');
-  if (!p)
-    return (
-      heading('Develop') +
-      `<div class="columns"><section class="panel"><span class="badge">${icon('folder-open')}</span>
-    <h2>Open a local project</h2><p>${state.desktopMode === 'remote' ? 'Work with your agent here, then review and deploy to another machine.' : 'Preview a Tubs folder, Compose project or static site.'}</p>${primary('open-folder', 'Open folder', 'folder-open')}</section>
-    <section class="panel"><span class="badge">${icon('folder-plus')}</span><h2>Create a site</h2><form id="create">
-    <label>Project name<input required name="name" value="${esc(projectDraft)}" placeholder="my-site" maxlength="32"></label><button class="btn">Choose parent folder</button></form></section></div>`
-    );
-  const online = state.machines.filter((m) => m.direct);
-  if (targetFolder !== p.folder) {
-    targetFolder = p.folder;
-    target = undefined;
-  }
-  // Suggest once per project. A refresh must never replace a selected
-  // machine with a different destination or undo "Choose machine".
-  // The machine being looked at comes first, also when it can't be reached
-  // right now. Another one is only suggested while looking at all of them.
-  const looking = state.machines.find(m => m.id === viewing());
-  if (target === undefined && !review)
-    target = looking ? looking.id : state.desktopMode === 'remote' ? suggestRemote(online) :
-      online.find(m => m.here)?.id ?? (online.length === 1 ? online[0].id : undefined);
-  const available = online.some(m => m.id === target);
-  const previous = state.machines.find(m => m.id === target);
-  const accepted = available && deployment?.id === target && deployment.origin === previous.origin &&
-    deployment.name === previous.name && deployment.remoteId === previous.remoteId;
-  const files = `<details id="project-files" ${review ? 'open' : ''}><summary>${p.files.length} ${p.files.length === 1 ? 'file' : 'files'} · ${Math.ceil(p.bytes / 1024)} KB</summary><pre>${p.files.map(esc).join('\n')}</pre></details>`;
-  if (review)
-    return wizard(
-      'Review deployment',
-      `
-    <div class="inset deploy-to">${machineMark(live.faces().get(review.id))}<b>${esc(p.name)} → ${esc(review.name)}</b>${review.gateway ? '' : `<small>${esc(review.origin)}</small>`}</div>
-    <p>${review.replaces ? 'This updates and restarts <b>' + esc(p.name) + '</b> on ' + esc(review.name) + '. Its data stays in place.' : review.replaces === false ? 'This adds a new tub to ' + esc(review.name) + '.' : 'If ' + esc(review.name) + ' already has a tub named <b>' + esc(p.name) + '</b>, this updates and restarts it. Its data stays in place.'} Check the files for secrets.</p>
-    ${files}${review.taken ? `<p class="deploy-taken" role="alert">${icon('circle-alert')}<span><b>${esc(p.name)}</b> was added to ${esc(review.name)} after you reviewed this. Nothing was changed.</span></p>` : ''}
-    ${primary('deploy', review.replaces ? 'Update and restart ' + p.name : 'Deploy to ' + review.name, 'upload')}`,
-      'discard',
-      'Back to project',
-    );
-  return (
-    heading('Develop', open) +
-    `<div class="columns"><section class="panel">
-    <div class="row">${icon('folder-open')}<h2>${esc(p.name)}</h2></div><code>${esc(p.folder)}</code>
-    <div class="row ok">${icon('check')}${esc(p.kind)} · Structure checked</div>
-    ${files}<div class="actions">${button('folder', 'Show folder', 'folder-open') + button('reload', 'Reload files', 'refresh-cw')}</div>
-    <small>Preview and review check your latest files automatically.</small>
-    ${state.desktopMode === 'remote' ? `<div class="agent-handoff">${button('agentBrief', 'Copy agent instructions', 'copy', 'small')}
-    <small>Paste into your agent’s chat. Includes this folder path and leaves deployment to you.</small></div>` : ''}</section>
-    <div class="stack"><section class="panel"><h2 class="row">${icon('monitor')}Local preview</h2>
-    <p>${p.preview ? 'Open the static files in an isolated window. Functions and containers stay off.' : 'Include index.html at the root or in public/ to preview a Compose project’s static files.'}</p>
-    ${p.preview ? button('preview', 'Open preview', 'play') : ''}</section>
-    <section class="panel"><h2 class="row">${icon('upload')}Deployment</h2>
-    ${
-      online.length || target
-        ? `<label>Machine<select id="target"><option value="">Choose machine</option>${target && !available
-            ? `<option value="${esc(target)}" selected disabled>${previous ? esc(previous.name) : 'Previous machine'} · Unavailable</option>`
-            : ''}${online
-            .map(
-              (m) =>
-                `<option value="${esc(m.id)}" ${m.gateway ? '' : `title="${esc(m.origin)}"`} ${target === m.id ? 'selected' : ''}>${m.owned ? 'This computer · ' + esc(m.name) : esc(m.name) + (m.gateway ? '' : ' · ' + esc(m.origin))}</option>`,
-            )
-            .join('')}</select></label>
-      ${accepted
-        ? `<div class="row ok" role="status">${icon('circle-check')}Deployment accepted</div>
-          <div class="actions" id="deployment-result">${primary('open', 'View tub', 'arrow-right', target + '/' + p.name)}
-          ${button('review', 'Review again', '', 'small')}</div>`
-        : `<small>${target && !available ? 'Reconnect this machine or choose another target.' : 'Review the files and destination before sending anything.'}</small>
-          <button class="btn btn-primary primary" data-key="review" ${available ? '' : 'disabled'}>Review deployment</button>`}
-      ${!online.length ? button('fleet', 'View machines', 'server') : ''}`
-        : `<p>No machine is ready to deploy to yet. Check its status in Machines.</p><div class="actions">${button('fleet', 'View machines', 'server')}
-          ${state.desktopMode === 'remote' ? button('existing', 'Add existing', 'plus') : ''}</div>`
-    }</section></div></div>`
-  );
-}
-
-function suggestRemote(online) {
-  const machines = online.filter(m => !m.here);
-  return machines.find(m => m.id === state.dashboard?.id)?.id ?? (machines.length === 1 ? machines[0].id : undefined);
-}
-
 function preferences() {
   const draft = page === 'defaults' ? defaultsDraft : undefined;
   const p = draft?.choices ?? state.preferences;
@@ -963,14 +874,8 @@ function syncPanel() {
     ${more ? '</details>' : ''}`;
 }
 
+// The role a machine joins with. Tubs picks it, and Connect elects the leader.
 const suggestedRole = current => current || (state.machines.some(m => m.role === 'leader') ? 'node' : 'leader');
-function roleField() {
-  const first = !state.machines.some(m => m.role === 'leader'), value = suggestedRole();
-  return `<label>Fleet role<select name="role">
-    <option value="leader" ${value === 'leader' ? 'selected' : ''}>Tub leader${first ? ' · Recommended' : ''}</option>
-    <option value="node" ${value === 'node' ? 'selected' : ''}>Node${first ? '' : ' · Recommended'}</option>
-  </select><small>Leaders store synced preferences and device details. Nodes run your apps.</small></label>`;
-}
 
 function accessScreen() {
   if (access?.ended) return wizard('Remote control is off', `
@@ -1042,7 +947,6 @@ const pages = {
   'edit-defaults': preferences,
   account,
   access: accessScreen,
-  dev: development,
   authorizing: () =>
     wizard(
       'Sign in with Shebang',
@@ -1059,10 +963,14 @@ function updateForms() {
     code.querySelector('button').disabled = !canFind || !/^\d{4} \d{4}$/.test(code.elements.value.value);
   }
   const finish = $('#finish');
-  if (finish?.elements.enroll) {
-    $('#pair-control').hidden = !finish.elements.enroll.checked;
-    $('#direct-pair').hidden = finish.elements.enroll.checked;
-    if (finish.elements.enroll.checked) finish.elements.invitation.value = '';
+  if (finish?.elements.manage) {
+    $('#direct-pair').hidden = finish.elements.manage.checked;
+    if (finish.elements.manage.checked) finish.elements.invitation.value = '';
+  }
+  // An invitation says whether this machine may take over.
+  if (finish) {
+    const invitation = finish.elements.invitation.value;
+    finish.elements.role.value = !invitation ? suggestedRole() : invitation.endsWith('&standby=1') ? 'leader' : 'node';
   }
   if (finish) finish.querySelector('.primary').disabled = !state.pairing?.saved || !finish.elements.confirmed.checked;
   const forward = $('#forward');
@@ -1096,11 +1004,9 @@ function watchAccess(delay = 1800) {
 function render(next = page) {
   const change = page !== next;
   if (defaultsDraft && defaultsDraft.account !== state.account) defaultsDraft = undefined;
-  if (state.project) projectDraft = '';
   const previous = document.activeElement;
   const before = previous?.closest('button[data-key]');
   const canRestore = !change && before;
-  if (change && page === 'dev') deployment = undefined;
   if (change && page === 'fleet') {
     machineDetails.clear();
   }
@@ -1200,7 +1106,6 @@ async function openOwn(id) {
 }
 async function enterRemote(next) {
   if (!await send('desktopSetup', { action: 'remote' })) return;
-  targetFolder = target = undefined;
   render(next);
 }
 async function loadServices() {
@@ -1259,7 +1164,6 @@ async function leave() {
     if (!await send('sshStop')) return false;
     hostTerminal.dispose();
   }
-  if (state.review) await send('review');
   beforePair = undefined;
   notice('');
   return true;
@@ -1268,7 +1172,6 @@ async function leave() {
 async function settled() {
   const problem = await send('desktopSetup', { action: 'leaders' }).then(() => undefined, error => error);
   if (!await send('desktopSetup', { action: 'remote' })) return;
-  targetFolder = target = undefined;
   await show('overview', 'fleet');
   if (problem && !connectionNote()) notice(problem.message, true);
 }
@@ -1323,7 +1226,6 @@ async function act(key, id, form) {
       return await show(key.slice(3), viewing());
     }
     if (key === 'go-back') {
-      if (openedFrom?.page === 'dev') return render('dev');
       return await show(openedFrom?.page ?? 'tubs', openedFrom?.scope ?? live.scope);
     }
     // From a tub's files, settings or terminal to the page it was opened from.
@@ -1453,15 +1355,10 @@ async function act(key, id, form) {
       return await openOwn(state.computer.id);
     }
     if (key === 'setup-create' || key === 'setup-resume') {
-      if (!await send('desktopSetup', { action: 'full', role: form?.role, source: setup.source, syncDefaults: !!form?.syncDefaults, separate: !!state.computer?.existing })) return;
-      targetFolder = target = undefined;
+      if (!await send('desktopSetup', { action: 'full', role: form?.role, source: setup.source, remote: form?.remote === 'on', syncDefaults: !!form?.syncDefaults, separate: !!state.computer?.existing })) return;
       if (state.computer.stage === 'running') return await openOwn(state.computer.id);
       openHere = true;
       return render('setup-starting');
-    }
-    if (key === 'agentBrief') {
-      await send('agentBrief');
-      return notice('Agent instructions copied');
     }
     if (key === 'terms') return showTerms();
     if (key === 'return-access') {
@@ -1526,7 +1423,7 @@ async function act(key, id, form) {
       return render();
     }
     if (key === 'nearby' || key === 'pair-hint') {
-      if (state.pairing || page === 'host' || state.review) return;
+      if (state.pairing || page === 'host') return;
       notice('');
       if (key === 'nearby') await send('park', true);
       else await send('pairHint', id);
@@ -1548,7 +1445,7 @@ async function act(key, id, form) {
       return;
     }
     if (['waiting', 'found', 'paired'].includes(state.pairing?.state) &&
-        (key.startsWith('machine-') || ['dashboard', 'cancel', 'fleet', 'defaults', 'dev', 'account', 'add', 'terminal'].includes(key)) &&
+        (key.startsWith('machine-') || ['dashboard', 'cancel', 'fleet', 'defaults', 'account', 'add', 'terminal'].includes(key)) &&
         !(await confirmChange($('#leave-setup')))) return;
     notice('');
     document.body.classList.add('busy');
@@ -1560,7 +1457,6 @@ async function act(key, id, form) {
     }
     if (key.startsWith('machine-')) {
       if (state.pairing || start === 'authorizing') await send('cancel');
-      if (state.review) await send('review');
       const nav = state.dashboard?.navigation;
       const section = key.slice(8);
       // Returning through the selected tab must preserve the current tub,
@@ -1631,7 +1527,6 @@ async function act(key, id, form) {
       return restore();
     }
     if (key === 'dashboard' && state.pairing) await send('cancel');
-    if (key === 'dashboard' && state.review) await send('review');
     if ((key === 'return-pair' || key === 'cancel') && beforePair) {
       if (state.pairing) await send('cancel');
       const back = beforePair;
@@ -1649,12 +1544,11 @@ async function act(key, id, form) {
       resumeInputs = undefined;
       return;
     }
-    if (['fleet', 'defaults', 'dev', 'account', 'add', 'terminal'].includes(key)) {
+    if (['fleet', 'defaults', 'account', 'add', 'terminal'].includes(key)) {
       beforePair = undefined;
       if (state.pairing || start === 'authorizing') await send('cancel');
       if (state.dashboard) await send('park', 'workspace');
-      if (state.review) await send('review');
-      if (key === 'dev' || key === 'fleet') await send('refresh');
+      if (key === 'fleet') await send('refresh');
       render(key);
       if (key === 'terminal' && terminalMode === 'tubs') void loadServices();
       return;
@@ -1734,7 +1628,7 @@ async function act(key, id, form) {
     }
     if (key === 'finish') {
       ready = await send('finish', { ...form, confirmed: form.confirmed === 'on',
-        scope: form.enroll === 'on' ? form.manage === 'on' ? 'manage' : 'show' : undefined });
+        scope: form.manage === 'on' ? 'manage' : undefined });
       if (state.dashboard) await send('park', 'workspace');
       beforePair = undefined;
       return render('ready');
@@ -1786,22 +1680,6 @@ async function act(key, id, form) {
       if (state.syncing === 'synced' && before !== summary(state.preferences)) notice(state.leaderSync ? 'Using your fleet defaults' : 'Using your cloud defaults');
       if (editing) restore();
       return;
-    } else if (['open-folder', 'reload', 'create'].includes(key)) {
-      deployment = undefined;
-      await send('project', { action: { create: 'new', 'open-folder': 'open' }[key] ?? key, name: form?.name });
-    } else if (key === 'review' || key === 'discard') {
-      deployment = undefined;
-      await send('review', key === 'review' ? target : null);
-    } else if (key === 'deploy') {
-      const reviewed = state.review, { name } = state.project;
-      if (await send('deploy', reviewed.nonce)) {
-        // Straight to the tub, where its state and logs show how it goes.
-        deployment = reviewed;
-        openedFrom = { page: 'dev' };
-        return await show('app', reviewed.id, name);
-      }
-      // The name was taken in the meantime. Ask again, as an update.
-      render();
     } else if (
       [
         'signOut',
@@ -1811,8 +1689,6 @@ async function act(key, id, form) {
         'dashboard',
         'remove',
         'local',
-        'folder',
-        'preview',
       ].includes(key)
     ) {
       const result = await send(key, id);
@@ -1895,17 +1771,14 @@ document.addEventListener('input', (event) => {
     hint.textContent = hint.hidden ? '' : 'Shown in Fleet as ' + normalized;
   }
   if (el.id === 'filter-services') return filterServices(el.value);
-  // Only the local site name and display choices follow a tab switch.
+  // Only display choices follow a tab switch.
   // Never retain a code, credential or setup permission as a workspace draft.
-  if (el.form?.id === 'create') projectDraft = el.value;
   if (el.form?.id === 'defaults') {
     el.form.dataset.edited = 'true';
     if (page === 'defaults') defaultsDraft = {
       account: state.account, original: el.form.dataset.original, choices: Object.fromEntries(new FormData(el.form)),
     };
   }
-  if (el.form?.id === 'finish' && el.name === 'invitation' && el.value)
-    el.form.elements.role.value = el.value.endsWith('&standby=1') ? 'leader' : 'node';
   if (el.form?.id === 'code')
     el.value = el.value
       .replace(/\D/g, '')
@@ -1917,14 +1790,6 @@ document.addEventListener('input', (event) => {
     notice('');
   }
   updateForms();
-  if (el.id === 'target') {
-    deployment = undefined;
-    target = el.value;
-    if ($('#deployment-result')) {
-      render();
-      $('#target')?.focus({ preventScroll: true });
-    } else $('[data-key="review"]').disabled = !target;
-  }
 });
 api.choose((key, id) => {
   if (!setupPages.has(page)) void act(key, id);
@@ -1981,8 +1846,7 @@ function refreshNative(force) {
   if (page === 'settings') return settings.refresh();
   live.refresh(force);
 }
-// A machine's access details, a review for it and a chosen destination only
-// hold while that machine does.
+// A machine's access details only hold while that machine does.
 function refreshAccess() {
   const m = state.machines.find(m => m.id === accessId), moved = accountMoved || access?.ended;
   if (!m) return render('fleet');
@@ -2031,16 +1895,10 @@ function redraw(forced) {
   if (page === 'terminal') return refreshTerminal();
   // Also when another device turned it back on, or took it out of Fleet.
   if (page === 'access' && (forced || access?.ended)) return refreshAccess();
-  if (page === 'dev' && state.review && forced) {
-    const m = state.machines.find(m => m.id === state.review.id);
-    if (accountMoved || !readable(m)) return void act('discard');
-  }
-  if (['setup-here', 'setup-auto', 'setup-full', 'setup-remote', 'setup-connect', 'setup-starting', 'fleet', 'account'].includes(page) ||
-      (page === 'dev' && state.project && !state.review && (forced || document.activeElement?.id !== 'target'))) {
-    const restore = rememberForm(), choosing = document.activeElement?.id === 'target';
+  if (['setup-here', 'setup-auto', 'setup-full', 'setup-remote', 'setup-connect', 'setup-starting', 'fleet', 'account'].includes(page)) {
+    const restore = rememberForm();
     render();
     restore();
-    if (choosing) $('#target')?.focus({ preventScroll: true });
   }
 }
 api.subscribe((next) => {

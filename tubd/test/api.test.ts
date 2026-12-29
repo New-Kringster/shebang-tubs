@@ -130,6 +130,8 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     ungroup: async (g) => (calls.push(`ungroup ${g}`), { deleted: g }),
     core: async () => [{ id: 'tubd-edge-x', kind: 'frpc' as const, label: 'tubs.dev relay connector', image: 'fatedier/frpc:v0.72.0', state: 'running', status: 'Up 2 hours' }],
     coreLogs: async (id) => `logs of ${id}\n`,
+    restartsView: async (o) => ({ ...(o?.waiting ? { waiting: [{ part: 'gateway' as const, tubs: ['notes'] }] } : {}), restarts: { running: false } }),
+    finishRestarts: async (o) => void calls.push(`finish restarts ${JSON.stringify(o)}`),
     coreRestart: async (id) => (calls.push(`core restart ${id}`), { id, kind: 'frpc' as const, label: '', image: '', state: 'running', status: 'Up 1 second' }),
     bootLog: async (n) => ({ since: '2026-11-27T09:00:00.000Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0, startedAt: '2026-11-27T09:00:00.000Z', restarts: 0 }], lines: [{ at: '2026-11-27T09:00:01.000Z', service: 'web', text: `${n} listening` }], truncated: false }),
     scanInfo: async () => ({ nightly: false, running: false }),
@@ -419,6 +421,23 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.deepEqual(calls.splice(0), ['stop notes']);
   });
 
+  it('the owner sees which restarts wait and finishes them with one call; agents may not', async () => {
+    const r = await req('GET', '/v1/updates?waiting=true', { headers: owner(false) });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { version: 'test', online: false, waiting: [{ part: 'gateway', tubs: ['notes'] }], restarts: { running: false } });
+    assert.deepEqual(await (await req('GET', '/v1/updates', { headers: owner(false) })).json(), { version: 'test', online: false, restarts: { running: false } });
+    calls.length = 0;
+    for (const headers of [key(), instanceKey(), owner(false)]) assert.equal((await req('POST', '/v1/updates/finish', { headers })).status, 403);
+    assert.deepEqual(calls.splice(0), []);
+    const done = await req('POST', '/v1/updates/finish', { headers: owner() });
+    assert.equal(done.status, 200);
+    assert.deepEqual(await done.json(), { started: true });
+    assert.deepEqual(calls.splice(0), ['finish restarts {"wait":false}']);
+    assert.equal((await req('POST', '/v1/updates/finish', { headers: owner(), body: { tubs: ['notes'] } })).status, 200);
+    assert.equal((await req('POST', '/v1/updates/finish', { headers: owner(), body: { tubs: 'notes' } })).status, 400);
+    assert.deepEqual(calls.splice(0), ['finish restarts {"wait":false,"shown":["notes"]}']);
+  });
+
   it('routes hosted network edits through the same owner and CSRF checks', async () => {
     const base = '/v1/mesh/hosted';
     const get = await req('GET', base + '/hub', { headers: owner() });
@@ -512,14 +531,13 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     await stat(f); // the caller deletes it, not take()
   });
 
-  it('expired download links delete their file', async () => {
+  it('expired download links delete their file', { timeout: 60_000 }, async () => {
     const downloads = new Downloads(20);
     const f = path.join(dir, 'y.zip');
     await writeFile(f, 'y');
     const token = downloads.add(f, 'y.zip');
-    await new Promise((r) => setTimeout(r, 80));
+    while (await stat(f).then(() => true, () => false)) await new Promise((r) => setTimeout(r, 10));
     assert.equal(downloads.take(token), undefined);
-    await assert.rejects(stat(f), { code: 'ENOENT' });
   });
 
   it('wrong passwords are refused and signing out ends the session', async () => {

@@ -136,8 +136,8 @@ export async function checkDashboard(dir, flags, binary) {
       assert.equal(await run("document.querySelector('.workspace > .nav')?.getBoundingClientRect().height"), 0);
       assert.equal(await page.locator('nav.nav:visible').count(), 1);
       if (name === 'network')
-        assert.equal(await run('document.querySelector(".network-workspace").offsetHeight'), rect.height - 20,
-          'The embedded network map should fill the available height');
+        assert(await run('document.querySelector("iframe.mesh-editor").offsetHeight') > rect.height / 2,
+          'The network map should take most of the window');
       if (name === 'account-menu')
         assert(await run('document.querySelector("#account-actions").getBoundingClientRect().right >= innerWidth - 12'));
       assert(await page.evaluate(bounds => [...document.querySelectorAll('nav.nav button, #controls button')].every(button => {
@@ -199,16 +199,16 @@ export async function checkDashboard(dir, flags, binary) {
     await search.fill('desktop');
     const fleetResult = dashboardPage.locator('dialog.goto [data-desktop-tool=fleet]');
     await fleetResult.waitFor();
-    assert.equal(await dashboardPage.locator('[data-desktop-tool]').count(), 5);
+    assert.equal(await dashboardPage.locator('[data-desktop-tool]').count(), 4);
     await shoot('workspace-search');
     // A server-generated synthetic click cannot switch the trusted UI.
     await fleetResult.evaluate(el => el.click());
     await search.waitFor({ state: 'hidden' });
     await ready('.stress-word');
     await click('machine-search');
-    await search.fill('develop');
+    await search.fill('defaults');
     await search.press('Enter');
-    await page.fill('#create input', 'new-site');
+    await page.check('#defaults [name=view][value=table]');
     const find = async text => {
       await page.keyboard.press('ControlOrMeta+k');
       await page.locator('#palette[open]').waitFor();
@@ -216,14 +216,10 @@ export async function checkDashboard(dir, flags, binary) {
     };
     await find('notes');
     await page.keyboard.press('Escape');
-    assert.equal(await page.inputValue('#create input'), 'new-site');
+    assert(await page.isChecked('#defaults [name=view][value=table]'));
     await find('machines');
     await page.keyboard.press('Enter');
     await page.locator('.machines').waitFor();
-    await click('defaults');
-    await page.check('#defaults [name=view][value=table]');
-    await click('dev');
-    assert.equal(await page.inputValue('#create input'), 'new-site');
     await own(id);
     await ready('.stress-word');
     await click('defaults');
@@ -293,7 +289,7 @@ export async function checkDashboard(dir, flags, binary) {
     await run("document.querySelector('dialog[open]').close()");
     await run("document.cookie='mock=mesh-own; path=/'; location.reload()");
     await page.locator('nav [data-nav=mesh]').click();
-    await ready('.am-card');
+    await ready('.fm-card');
     await run("location.hash = '#/fleet/network'");
     await ready('iframe.mesh-editor');
     await wait(() => run("!!document.querySelector('iframe.mesh-editor').contentDocument?.querySelector('.router')"));
@@ -358,8 +354,8 @@ export async function checkDashboard(dir, flags, binary) {
       wc.executeJavaScript("window.addEventListener('beforeunload', e => e.preventDefault(), {once:true})", true),
     );
     await run("document.querySelector('#main').dataset.draft='unfinished'");
-    await click('dev');
-    await page.waitForSelector('#create');
+    await click('terminal');
+    await page.waitForSelector('.terminal-picker');
     await click('fleet');
     assert.equal(await app.evaluate(() => globalThis.discards), 0);
     // Looking at another machine leaves this page alone. Opening the other

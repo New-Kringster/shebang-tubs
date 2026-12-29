@@ -8,9 +8,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { TubError } from './errors.ts';
-import { run } from './run.ts';
-import { ensureSitesImage, SITES_IMAGE } from './sites.ts';
+import { run, TubError } from 'tubd/module';
 
 const dispatcher = `
 const check = 'import handler from "./worker.js"; export default { fetch() { return new Response(null, {status: typeof handler?.fetch === "function" ? 204 : 422}); } }';
@@ -49,6 +47,8 @@ const config :Workerd.Config = (
 
 type Input = { url: string; method: string; headers: [string,string][]; body?: string };
 type Reply = { status: number; headers: NodeJS.Dict<string | string[]>; body: Buffer };
+/** The image functions run in. Asked for when one runs, since it may still be on its way. */
+export type RuntimeImage = () => Promise<string>;
 type Runtime = { socket: string; dir: string; child: ChildProcess; container?: string };
 
 export class Functions {
@@ -56,16 +56,31 @@ export class Functions {
   private starting?: Promise<Runtime>;
   private idle?: NodeJS.Timeout;
   private active = 0;
-  constructor(stateDir?: string) { this.stateDir = stateDir; }
+  private ended = false;
+  private giveUp!: (why: Error) => void;
+  private readonly over = new Promise<never>((_, no) => { this.giveUp = no; });
+  private readonly image?: RuntimeImage;
+  /** With a folder for its socket, functions run in a container of `image`; without, in workerd itself (tests, local work). */
+  constructor(stateDir?: string, image?: RuntimeImage) {
+    this.stateDir = stateDir;
+    this.image = image;
+    this.over.catch(() => undefined);
+  }
+
+  get name() {
+    return this.stateDir && 'tubd-workers-' + createHash('sha256').update(this.stateDir).digest('hex').slice(0, 16);
+  }
 
   private async start(): Promise<Runtime> {
-    const docker = this.stateDir;
-    const name = docker && 'tubd-workers-' + createHash('sha256').update(docker).digest('hex').slice(0, 16);
+    const docker = this.stateDir, name = this.name;
+    let image = '';
     if (name) {
-      await ensureSitesImage(process.env.TUBD_SITES_DIR ?? '/opt/sites');
+      if (!this.image) throw new TubError(501, 'This Tubs has no functions runtime.');
+      // Not waited for once functions have ended: it can take minutes.
+      image = await Promise.race([this.image(), this.over]);
       // A previous dashboard process may have been restarted while serving.
-      const prior = await run('docker', ['ps', '-aq', '--filter', 'label=tubd.worker=' + name, '--filter', 'name=^/' + name + '$']);
-      if (prior.trim()) await run('docker', ['rm', '-f', prior.trim()]);
+      const prior = await this.container(name);
+      if (prior) await run('docker', ['rm', '-f', prior]);
     }
     const dir = docker ? path.join(docker, 'cdn-runtime') : await mkdtemp(path.join(tmpdir(), 'tubd-workers-'));
     await mkdir(dir, { recursive: true });
@@ -79,7 +94,7 @@ export class Functions {
     const child = name
       ? spawn('docker', ['run', '--rm', '--name', name, '--label', 'tubd.worker=' + name, '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
           '--user=' + (process.getuid?.() || 65532) + ':65532', '--memory=192m', '--cpus=1', '--pids-limit=128', '--log-driver=none',
-          '-v', dir + ':/runtime', SITES_IMAGE, 'serve', '--experimental', '/runtime/config.capnp'], { stdio: 'ignore' })
+          '-v', dir + ':/runtime', image, 'serve', '--experimental', '/runtime/config.capnp'], { stdio: 'ignore' })
       : spawn(path.resolve('node_modules/.bin/workerd'), ['serve', '--experimental', path.join(dir, 'config.capnp')], { stdio: 'ignore' });
     const runtime = { child, dir, socket, container: name };
     let exited = false;
@@ -93,11 +108,14 @@ export class Functions {
     throw new TubError(503, 'Could not start the Workers runtime.');
   }
 
+  /** The container functions run in, also one an earlier Tubs left running. */
+  private async container(name: string) {
+    return (await run('docker', ['ps', '-aq', '--filter', 'label=tubd.worker=' + name, '--filter', 'name=^/' + name + '$'])).trim();
+  }
   private async stop(runtime: Runtime) {
     if (runtime.container) {
-      const name = runtime.container;
-      const id = await run('docker', ['ps', '-aq', '--filter', 'label=tubd.worker=' + name, '--filter', 'name=^/' + name + '$']).catch(() => '');
-      if (id.trim()) await run('docker', ['rm', '-f', id.trim()]).catch(() => {});
+      const id = await this.container(runtime.container).catch(() => '');
+      if (id) await run('docker', ['rm', '-f', id]).catch(() => {});
     }
     else {
       runtime.child.kill('SIGKILL');
@@ -105,6 +123,7 @@ export class Functions {
     }
   }
   private stopping: Promise<void> = Promise.resolve();
+  /** Stops the runtime. The next call starts it again. */
   close() {
     clearTimeout(this.idle);
     const current = this.starting;
@@ -112,12 +131,24 @@ export class Functions {
     if (current) this.stopping = current.then(r => this.stop(r), () => {});
     return this.stopping;
   }
+  /** Stops it for good, and fails when its container is still there. */
+  async end() {
+    this.ended = true;
+    this.giveUp(new TubError(503, 'Functions are off.'));
+    await this.close();
+    if (!this.name) return;
+    const id = await this.container(this.name);
+    if (id) await run('docker', ['rm', '-f', id]);
+  }
 
   async run(code: string, input?: Input): Promise<Reply> {
+    if (this.ended) throw new TubError(503, 'Functions are off.');
     if (this.active >= 16) throw new TubError(503, 'Workers busy. Try again.');
     this.active++;
     clearTimeout(this.idle);
     const current = this.starting ??= this.stopping.then(() => this.start());
+    // The next call starts it again: what was missing, such as the image, can be there by then.
+    current.catch(() => { if (this.starting === current) this.starting = undefined; });
     try {
       const runtime = await current;
       const result = await new Promise<Reply>((resolve, reject) => {
@@ -143,7 +174,7 @@ export class Functions {
       if (current === this.starting && (!(e instanceof TubError) || e.status === 504)) void this.close();
       throw e instanceof TubError ? e : new TubError(502, 'Workers runtime unavailable.');
     } finally {
-      if (!--this.active) this.idle = setTimeout(() => void this.close(), 60000).unref();
+      if (!--this.active && !this.ended) this.idle = setTimeout(() => void this.close(), 60000).unref();
     }
   }
 }

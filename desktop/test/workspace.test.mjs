@@ -21,7 +21,7 @@ test('documents cannot contribute desktop controls, labels or links', () => {
     assert.equal(workspaceNavigation(value), undefined);
   const nav = workspaceNavigation({
     keys: ['overview', 'tubs', 'fleet', 'sshStart', 'review', 'activity', {}, null, '__proto__'],
-    current: 'dev', unread: '<img>', failed: true, url: 'file:///tmp/other', name: 'This computer',
+    current: 'terminal', unread: '<img>', failed: true, url: 'file:///tmp/other', name: 'This computer',
   });
   assert.deepEqual(nav, { keys: ['overview', 'tubs', 'activity'], current: undefined, unread: '', failed: false });
 });

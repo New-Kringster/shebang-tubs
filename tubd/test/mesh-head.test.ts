@@ -11,8 +11,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { InstanceSettings } from '../src/instance.ts';
+import { Holds } from '../src/parts/hold.ts';
 import { TubStore } from '../src/store.ts';
 import { ShebangServices } from '../src/shebang-services.ts';
+import { partsOnTheirWay } from './parts-kit.ts';
 import { checkJoinCode, enrollSidecar, joinedHead, MESH_ROOT, MeshHead, OWN_HEAD_SERVER } from '../src/mesh-head.ts';
 
 const WG = (n: number) => Buffer.alloc(32, n).toString('base64');
@@ -30,7 +32,7 @@ async function meshRoot(dir: string) {
 /** Docker as the head uses it: networks, tubd's container, the agent's image and container. */
 function fakeDocker() {
   const calls: string[][] = [];
-  const world = { network: false, selfOn: false, image: false, agent: '' as string };
+  const world = { network: false, selfOn: false, image: false, agent: '' as string, unclear: '' };
   const run = async (cmd: string, args: string[]) => {
     assert.equal(cmd, 'docker');
     calls.push(args);
@@ -48,8 +50,13 @@ function fakeDocker() {
     }
     if (args[0] === 'build') return void (world.image = true), 'sha256:x';
     if (a.startsWith('inspect --format {{index .Config.Labels')) {
+      if (world.unclear) throw new Error(world.unclear);
       if (!world.agent) throw new Error('no such container');
       return world.agent;
+    }
+    if (a.startsWith('inspect -f {{.State.Running}} {{.Config.Image}}')) {
+      if (!world.agent) throw new Error('no such container');
+      return `true ${world.agent.split(' ')[0]}`;
     }
     if (a.startsWith('inspect --format {{.State.Status}}')) {
       if (!world.agent) throw new Error('no such container');
@@ -111,6 +118,109 @@ test('own head: the agent with its port and image, tubd on the head\'s network, 
     await head.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('own head: a running agent keeps its image until the owner agrees or moves the port', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-head-'));
+  const docker = fakeDocker();
+  const root = await meshRoot(dir);
+  const holds = new Holds(dir);
+  const heads: MeshHead[] = [];
+  t.after(async () => {
+    for (const h of heads) await h.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const at = (port: number) => ({ endpoint: `mesh.example.com:${port}`, port, publicUrl: 'https://tub.example.com' });
+  const make = () => {
+    const h = new MeshHead({ stateDir: dir, id: () => 'abc123', self: 'tubd-container', ownerName: () => 'braven', meshRoot: root, run: docker.run, agentPort: 0, holds });
+    heads.push(h);
+    return h;
+  };
+  const image = () => docker.world.agent.split(' ')[0]!;
+  const OLD = 'shebang-tubs/mesh-hub:0123456789ab';
+  /** The agent as an older tubd left it, its image pruned since, and what a newer one replaces. */
+  const upgrade = () => {
+    docker.world.agent = `${OLD} 51820 running`;
+    docker.world.image = false;
+    docker.calls.length = 0;
+  };
+  const replaced = () => docker.calls.filter((c) => ['rm', 'run'].includes(c[0]!));
+
+  upgrade();
+  const head = make();
+  await head.start(at(51820));
+  assert.deepEqual(replaced(), []);
+  const [held] = holds.list();
+  assert.deepEqual({ ...held, to: '' }, { part: 'head', container: 'tubd-abc123-hub', from: OLD, to: '' });
+  assert.match(held!.to, /^shebang-tubs\/mesh-hub:[0-9a-f]{12}$/);
+  await holds.approve('head', []);
+  await head.start(at(51820));
+  assert.equal(image(), held!.to);
+  assert.deepEqual(holds.list(), []);
+
+  await holds.done('head');
+  upgrade();
+  await head.start(at(51820));
+  assert.equal(image(), OLD);
+  await head.start(at(51900));
+  assert.equal(image(), held!.to, 'a new port needs a new container anyway');
+  assert.deepEqual(holds.list(), []);
+
+  upgrade();
+  docker.world.unclear = 'Cannot connect to the Docker daemon';
+  await assert.rejects(head.start(at(51820)), /Cannot connect/);
+  assert.deepEqual(replaced(), [], 'not knowing is no reason to replace it');
+  docker.world.unclear = '';
+  await head.start(at(51820));
+  assert.equal(holds.list().length, 1);
+  await head.stop();
+  assert.deepEqual(holds.list(), [], 'off: nothing runs, so nothing waits');
+});
+
+test('own head: on the installed parts, the agent stays while they are on their way, and the clients come without a restart', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-head-'));
+  const docker = fakeDocker();
+  const root = await meshRoot(dir);
+  const parts = partsOnTheirWay(path.join(root, 'dist'));
+  const holds = new Holds(dir);
+  const make = (id: string) => new MeshHead({ stateDir: path.join(dir, id), id: () => id, self: 'tubd-container', ownerName: () => 'braven', meshRoot: path.join(dir, 'none'), run: docker.run, agentPort: 0, holds, parts: parts.wanted });
+  const head = make('abc123'), fresh = make('def456');
+  const server = http.createServer((req, res) => void head.machines(req, res, new URL(req.url!, 'http://tubd'), req.method!)
+    .catch((e: { status?: number; message: string }) => res.writeHead(e.status ?? 500).end(e.message)));
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(async () => {
+    server.close();
+    await head.close();
+    await fresh.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const get = async (route: string) => {
+    const r = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${route}`);
+    return [r.status, await r.text()] as const;
+  };
+  const at = { endpoint: 'mesh.example.com:51820', port: 51820, publicUrl: 'https://tub.example.com' };
+  const setup = { status: 503, message: 'Tubs is still setting up the mesh. Try again shortly.' };
+  const OLD = 'shebang-tubs/mesh-hub:0123456789ab';
+
+  await assert.rejects(fresh.start(at), setup);
+  docker.world.agent = `${OLD} 51820 running`;
+  docker.calls.length = 0;
+  await head.start(at);
+  await head.hub!.agentHello(WG(200));
+  assert.equal(docker.world.agent, `${OLD} 51820 running`);
+  assert.deepEqual(holds.list(), []);
+  for (const route of ['/hub/dl/SHA256SUMS', '/j/ABCD-EFGH-JKLM', '/hub/dl/shebang-mesh-linux-amd64']) assert.deepEqual(await get(route), [503, setup.message], route);
+  await assert.rejects(head.bundledClient(), setup);
+  assert.equal((await get('/hub/v1/node'))[0], 401, 'machines that have joined still reach their head');
+
+  parts.come();
+  const [status, sums] = await get('/hub/dl/SHA256SUMS');
+  assert.equal(status, 200);
+  assert.match(sums, /shebang-mesh-linux-amd64/);
+  assert.match((await head.bundledClient()).url, /^local:shebang-mesh-linux-/);
+  await head.start(at);
+  assert.deepEqual(holds.list(), [{ part: 'head', container: 'tubd-abc123-hub', from: OLD, to: parts.images.head }]);
+  assert.deepEqual(docker.calls.filter((c) => ['rm', 'run', 'build'].includes(c[0]!)), []);
 });
 
 test('own head: its tubs join over the head\'s network with a single-use code, and the machines\' routes answer only while it is on', async () => {

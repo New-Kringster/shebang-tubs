@@ -1,0 +1,284 @@
+# Builds an update in parts and publishes it: a nightly every night, or by hand a nightly or the draft of a stable version
+# (docs/telemetry.md). Instances install what comes out of it with full control of their machine, so review a change here
+# as carefully as one to tubd/src/parts/keys.ts. ops/workflow.test.mjs holds it to these rules:
+#
+# - It starts by the clock or by hand, on main only. No pull request or push can start it.
+# - Only `nightly` and `draft` can write to the repository, and only `nightly` can read the signing key. Neither of them
+#   runs code from npm or builds anything.
+# - What a person typed, and what another job gave, reaches a script through the environment, never as part of its text.
+# - Each job gets files of another by the id of the artifact, which can't be made to mean other files.
+# - Actions are named by commit.
+name: Update
+
+on:
+  schedule:
+    # 02:00 in Singapore.
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: nightly publishes immediately. stable creates a draft for its owner to sign.
+        type: choice
+        options: [nightly, stable]
+        default: nightly
+        required: true
+      version:
+        description: For stable, enter a version such as 0.69.0. Leave blank for nightly.
+        type: string
+      parts:
+        description: List only the parts to build, such as dashboard,core. Leave blank to build every changed part.
+        type: string
+
+permissions: {}
+
+# One at a time for each channel, from choosing what to build until it is published.
+concurrency:
+  group: update-${{ inputs.channel || 'nightly' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    # The clock runs in forks too.
+    if: github.repository == 'New-Kringster/shebang-tubs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      channel: ${{ steps.plan.outputs.channel }}
+      version: ${{ steps.plan.outputs.version }}
+      base: ${{ steps.plan.outputs.base }}
+      stamp: ${{ steps.plan.outputs.stamp }}
+      parts: ${{ steps.plan.outputs.parts }}
+      go: ${{ steps.plan.outputs.go }}
+      has-previous: ${{ steps.plan.outputs.previous }}
+      previous: ${{ steps.previous.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide what to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          VERSION: ${{ inputs.version }}
+          PARTS: ${{ inputs.parts }}
+        run: node ops/plan-update.mjs "$RUNNER_TEMP/previous"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: previous
+        if: steps.plan.outputs.previous == 'true'
+        with:
+          name: previous-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/previous
+          if-no-files-found: error
+          retention-days: 5
+
+  # What building an update doesn't test by itself.
+  checks:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the mesh client, with the Go it is built with
+        env:
+          GO: ${{ needs.plan.outputs.go }}
+        run: docker run --rm --volume "$PWD/mesh/client:/src:ro" --workdir /src "$GO" go test ./...
+      - name: Install what the tests need
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends rclone
+          npm ci --prefix tubd
+      - name: Test the commands that make an update
+        run: node --test ops/*.test.mjs
+      - name: Test the command line tool
+        working-directory: cli
+        run: npm test
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      amd64: ${{ steps.made.outputs.amd64 }}
+      arm64: ${{ steps.made.outputs.arm64 }}
+    steps:
+      # With its history: parts that stay as they are are tested from the commit they were built from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.has-previous == 'true'
+        with:
+          artifact-ids: ${{ needs.plan.outputs.previous }}
+          path: ${{ runner.temp }}/previous
+      - name: Test and build the parts
+        env:
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          BASE: ${{ needs.plan.outputs.base }}
+          STAMP: ${{ needs.plan.outputs.stamp }}
+          PARTS: ${{ needs.plan.outputs.parts }}
+          GO: ${{ needs.plan.outputs.go }}
+          HAS_PREVIOUS: ${{ needs.plan.outputs.has-previous }}
+        run: |
+          args=("$CHANNEL" "$BASE" "$RUNNER_TEMP/build" --go "$GO")
+          if [ -n "$STAMP" ]; then args+=(--stamp "$STAMP"); fi
+          if [ -n "$PARTS" ]; then args+=(--parts "$PARTS"); fi
+          if [ "$HAS_PREVIOUS" = true ]; then args+=(--previous "$RUNNER_TEMP/previous/previous.signed.json"); fi
+          node ops/build-update.mjs "${args[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: build-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+      - name: Name it for the next job
+        id: made
+        env:
+          ARCH: ${{ matrix.arch }}
+          ID: ${{ steps.upload.outputs.artifact-id }}
+        run: echo "$ARCH=$ID" >>"$GITHUB_OUTPUT"
+
+  # Updates of real instances, with requests to every tub throughout.
+  lab:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the lab
+        run: node ops/parts-docker.mjs
+
+  join:
+    needs: [plan, build]
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      update: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.amd64 }}
+          path: ${{ runner.temp }}/amd64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.arm64 }}
+          path: ${{ runner.temp }}/arm64
+      - name: Join the two builds
+        run: node ops/join-update.mjs "$RUNNER_TEMP/update" "$RUNNER_TEMP/amd64" "$RUNNER_TEMP/arm64"
+      - name: Print the hash of the unsigned list
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        # The list has the hash of every other file. Whoever signs a stable version compares this one.
+        run: |
+          hash=$(sha256sum <"$RUNNER_TEMP/update/tubs.json" | cut -d ' ' -f 1)
+          echo "tubs.json of $VERSION, built from $GITHUB_SHA: $hash" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: update-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/update
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+
+  # Signs a nightly and publishes it. The environment gives its key to main only.
+  nightly:
+    needs: [plan, checks, lab, join]
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.channel == 'nightly'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: nightly
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.join.outputs.update }}
+          path: ${{ runner.temp }}/update
+      - name: Check the list against the source
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          PARTS: ${{ needs.plan.outputs.parts }}
+        run: node ops/check-update.mjs "$RUNNER_TEMP/update" "$VERSION" ${PARTS:+--parts "$PARTS"}
+      - name: Sign it
+        env:
+          NIGHTLY_KEY: ${{ secrets.NIGHTLY_KEY }}
+        run: |
+          if [ -z "$NIGHTLY_KEY" ]; then echo 'The nightly environment has no NIGHTLY_KEY.' >&2; exit 1; fi
+          umask 077
+          printf '%s\n' "$NIGHTLY_KEY" >"$RUNNER_TEMP/nightly.key"
+          unset NIGHTLY_KEY
+          node ops/sign-update.mjs "$RUNNER_TEMP/update" "$RUNNER_TEMP/nightly.key"
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nightly.key"
+      - name: Publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node ops/publish-update.mjs "$RUNNER_TEMP/update"
+
+  # Leaves a stable version as a draft. Its key is on its owner's machine, and no key is in reach here.
+  draft:
+    needs: [plan, checks, lab, join]
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.channel == 'stable'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.join.outputs.update }}
+          path: ${{ runner.temp }}/update
+      - name: Check the list against the source
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          PARTS: ${{ needs.plan.outputs.parts }}
+        run: node ops/check-update.mjs "$RUNNER_TEMP/update" "$VERSION" ${PARTS:+--parts "$PARTS"}
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node ops/draft-update.mjs "$RUNNER_TEMP/update"

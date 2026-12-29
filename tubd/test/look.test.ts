@@ -30,6 +30,8 @@ describe('icon and pause on a store', () => {
   let store: TubStore;
   let routes: Route[] = [];
   let failRoutes = false;
+  /** The routes last asked for, whether or not that worked. */
+  let asked: Route[] = [];
   const ownProxy = new Set<string>();
   const tub = () => path.join(dir, 'tubs', 'notes');
   const yaml = () => readFile(path.join(tub(), 'tub.yaml'), 'utf8');
@@ -39,6 +41,7 @@ describe('icon and pause on a store', () => {
     const edge = {
       enabled: true,
       setRoutes: async (r: Route[]) => {
+        asked = r;
         if (failRoutes) throw new Error('tunnel down');
         routes = r;
       },
@@ -142,6 +145,23 @@ describe('icon and pause on a store', () => {
     assert.equal(routes.length, 2);
   });
 
+  it('a pause the edge refuses is not applied later: the edge is given the routes from before again', async () => {
+    const both = ['n2.example.com', 'notes.example.com'], hosts = () => asked.map((r) => r.hostname).sort();
+    failRoutes = true;
+    await assert.rejects(store.pauseAddress('notes', 'n2', true), /tunnel down/);
+    assert.deepEqual(hosts(), both);
+    await assert.rejects(store.pauseTub('notes', true), /tunnel down/);
+    assert.deepEqual(hosts(), both);
+    failRoutes = false;
+    await store.pauseTub('notes', true);
+    failRoutes = true;
+    await assert.rejects(store.pauseTub('notes', false), /tunnel down/);
+    assert.deepEqual(hosts(), [], 'nor is a refused resume');
+    failRoutes = false;
+    await store.pauseTub('notes', false);
+    assert.equal(routes.length, 2);
+  });
+
   it('puts a password in front of every address, keeping only its hash, and makes one when none is given', async () => {
     const made = await store.setGate('notes');
     assert.match(made.password ?? '', /^[A-Za-z0-9_-]{16}$/, 'a made password is returned once');
@@ -165,6 +185,7 @@ describe('icon and pause on a store', () => {
     await assert.rejects(store.setMaintenance('notes', false), /tunnel down/);
     failRoutes = false;
     assert.equal((await store.get('notes')).maintenance?.message, 'Back at 5', 'still in maintenance');
+    assert.deepEqual(asked[0]!.rules, { maintenance: { tub: 'notes', message: 'Back at 5' } }, 'and the edge is told so: it applies what it was last given');
     const off = await store.setMaintenance('notes', false);
     assert.equal(off.maintenance, undefined);
     assert.deepEqual(routes[0]!.rules, { gate: { user: 'ana', hash: 'hashed:correct horse' } }, 'the password is back in front');

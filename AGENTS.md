@@ -13,7 +13,10 @@ From `tubd/`:
   tunnels, addresses or sign-in (real Docker, fake Cloudflare and providers).
 - `node test/ssh-docker.ts` after changing agents' SSH (real Docker: sshd, sudo
   and certificates between throwaway machines).
-- `node test/ui/agents-map-flow.ts` after changing the Agents map.
+- `node test/ui/agent-access.ts` after changing what agents may open.
+- `node test/ui/fleet-overview.ts` after changing Fleet's Overview.
+- `node test/ui/fleet-machines.ts` after changing its list of machines.
+- `node test/ui/remote-setup.ts` after changing first-run setup or Connect.
 - `node test/github-docker.ts` after changing deploys, history, snapshots or
   GitHub (real Docker, fake GitHub).
 - `node test/console-docker.ts` after changing the console, the host tools

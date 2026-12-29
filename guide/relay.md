@@ -61,9 +61,11 @@ Replace the example values. The head runs the broker and HTTPS service in
 a second copy of its own image without the Docker socket. It runs coturn
 and, when needed, FRP as companion containers. The head can deploy apps
 against itself. Arrange a renewal hook to copy both renewed files and run
-`relay apply`. Also apply after upgrading the Tubs image. Apply recreates
-companions and interrupts established connections. Back up the private
-relay folder including the SQLite database and keys together while stopped.
+`relay apply`. Apply recreates companions and interrupts established
+connections. When a Tubs update changes the relay, the relay runs the old
+version until you finish the update under Settings > Updates. Back up
+the private relay folder including the SQLite database and keys together
+while stopped.
 
 ## Connect each node
 

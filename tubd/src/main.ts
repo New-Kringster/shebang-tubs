@@ -29,7 +29,7 @@ import { IconLibrary } from './icons.ts';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
-import { Cdn, cdnHostname } from './cdn.ts';
+import { cdnAddress, cdnHostname } from './cdn-host.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,6 +67,13 @@ import { SharedKeys } from './keys.ts';
 import { Registries } from './registries.ts';
 import { Alerts } from './alerts.ts';
 import { Offsite } from './offsite.ts';
+import { registry } from './actions/catalog/index.ts';
+import { ModuleHost } from './modules/host.ts';
+import { builtIn } from './modules/index.ts';
+import { Holds } from './parts/hold.ts';
+import { PartStore } from './parts/install.ts';
+import { readBuild, SlimParts } from './parts/slim.ts';
+import { ensureSitesImage } from './sites.ts';
 import { TubStore } from './store.ts';
 import { CgroupControl } from './limits.ts';
 import { DiskControl } from './disks.ts';
@@ -120,7 +127,10 @@ const dashboard = dashboardLabel ? { label: dashboardLabel, container: os.hostna
 let trafficOn = (): boolean => true;
 // Small subnets for tub networks (and tubd's own new ones), so Docker's 31-network pools never fill up.
 const subnets = inDocker || process.env.TUBD_SUBNETS ? new Subnets({ stateDir: path.join(dir, '.tubd'), docker: (args) => run('docker', args), range: process.env.TUBD_SUBNETS?.trim() || undefined }) : undefined;
-const edge = new Edge(path.join(dir, '.tubd'), { front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.allows('addresses') && services?.connected ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, cdnHost: cdnHostname(process.env.TUBD_CDN_HOST), shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) });
+// Helper containers keep the image they run until the owner agrees to a newer one.
+const holds = new Holds(path.join(dir, '.tubd'));
+await holds.init();
+const edge = new Edge(path.join(dir, '.tubd'), { holds, front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.allows('addresses') && services?.connected ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, cdnHost: cdnHostname(process.env.TUBD_CDN_HOST), shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) });
 const consent = new ServicesConsent(path.join(dir, '.tubd'));
 const providers = new Providers(path.join(dir, '.tubd'), {
   sherlockIssuer: process.env.TUBD_SHERLOCK_ISSUER || undefined,
@@ -160,11 +170,16 @@ const mobile = new MobileConnect({
 const alerts = new Alerts(path.join(dir, '.tubd'));
 const offsite = new Offsite(path.join(dir, '.tubd'));
 const templates = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(dir, '.tubd'));
+// Without the other parts in this image, sites and the mesh run on those of the signed list.
+const build = await readBuild(root);
+const parts = build && new SlimParts(build, new PartStore(path.join(dir, '.tubd'), { docker: (args) => run('docker', args) }));
 // This instance as its own mesh head, when the owner chooses it (Fleet > Network): only in Docker, beside its agent.
-const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) }) : undefined;
+const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), holds, parts, id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) }) : undefined;
 const store = new TubStore({
   siteLoopback: process.env.TUBD_DESKTOP === '1' && process.env.TUBD_SITE_LOOPBACK === '1',
-  sitesBin: process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), alerts, agents, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
+  sitesBin: parts ?? process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), gatewayImage: parts && (() => parts.image('gateway')), alerts, agents, offsite, templates, holds, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
+// The dashboard doesn't wait for a slow download: that goes on in the background.
+await parts?.start(20_000);
 await store.init();
 await services?.init();
 // The agreement before the tunnels: tubs.dev's connector fetches its configuration only once Shebang services are agreed to.
@@ -174,8 +189,8 @@ await consent.init(onboarding.done);
 await edge.init();
 // After the edge: the shared sites container is named after the instance id.
 await store.startSites().catch((e: Error) => console.error(`shared sites: ${e.message}`));
-// In the background, one at a time: tubs Docker gave a /16 or /20 move to small networks of tubd's.
-void store.moveNetworks().catch((e: Error) => console.error(`moving tub networks: ${e.message}`));
+// How many tub networks are free, for the dashboard.
+void store.networkUsage().catch((e: Error) => console.error(`tub networks: ${e.message}`));
 await providers.init();
 const auth = new Auth(store.stateDir);
 const started = await auth.init();
@@ -230,16 +245,17 @@ await registries.apply().catch((e: Error) => console.error(`registry logins: ${e
 
 const fleet = new Fleet(store.stateDir, instanceSettings.uuid);
 await fleet.init();
-// A distinct listener keeps uploaded HTML off the dashboard origin.
-const cdnOrigin = process.env.TUBD_CDN_ORIGIN?.trim().replace(/\/+$/, '');
+// The features that start and stop on their own, with what they need from here (src/modules/).
 const cdnPort = inDocker ? 7072 : Number(process.env.TUBD_CDN_PORT || 7072);
-const address = () => cdnOrigin || (edge.cdnHost ? 'https://' + edge.cdnHost : inDocker ? '' : 'http://127.0.0.1:' + cdnPort);
-const publish = async () => { if (!cdnOrigin && !edge.cdnReady) await store.publishCdn(); };
-const cdn = new Cdn(path.join(store.stateDir, 'cdn.sqlite'), address, publish, inDocker ? store.stateDir : undefined);
-cdn.sweep();
-setInterval(() => cdn.sweep(), 60000).unref();
-http.createServer({ requestTimeout: 15000 }, (req, res) => void cdn.serve(req, res))
-  .listen(cdnPort, inDocker ? '0.0.0.0' : '127.0.0.1');
+let addressesUp!: () => void;
+const cdnPlace = cdnAddress({ edge, publish: () => store.publishCdn(), ready: new Promise((ok) => { addressesUp = ok; }),
+  local: inDocker ? '' : 'http://127.0.0.1:' + cdnPort, fixed: process.env.TUBD_CDN_ORIGIN?.trim().replace(/\/+$/, '') });
+const modules = new ModuleHost({ stateDir: store.stateDir, registry, services: {
+  'cdn-address': cdnPlace,
+  'cdn-place': { port: cdnPort, host: inDocker ? '0.0.0.0' : '127.0.0.1', runtimeDir: inDocker ? store.stateDir : undefined },
+  'functions-image': () => ensureSitesImage(parts ?? process.env.TUBD_SITES_DIR ?? '/opt/sites'),
+} });
+await modules.init(builtIn);
 // Never forward a sign-in token to a custom services endpoint or from a different issuer.
 const remoteEnabled = process.env.TUBD_REMOTE_DASHBOARD === '1';
 const instanceSubject = () => remoteEnabled ? auth.fleetSubject : auth.shebangSub;
@@ -251,7 +267,8 @@ if (directory) directory.describe=async()=>{
   return {mesh:url?.startsWith('https://') ? new URL(url).origin : undefined, profile:instanceSettings.profile};
 };
 const relaySettings = inDocker ? new RelaySettings(store.stateDir, edge,
-  () => consent.agreed && services?.connected && services.beta ? services : undefined, undefined, directory, id => consent.allows(id)) : undefined;
+  () => consent.agreed && services?.connected && services.beta ? services : undefined, undefined, directory, id => consent.allows(id), { holds }) : undefined;
+store.relay = relaySettings;
 if (directory) {
   const heartbeat = () => {
     if (relaySettings) relaySettings.heartbeat();
@@ -266,7 +283,7 @@ const meshConnect = meshHead && sherlockIssuer === SHERLOCK_ISSUER && (!services
 meshConnect?.start();
 let fleetLeader: FleetLeader | undefined;
 const tailnetHost = process.env.TUBD_CONNECT_SERVE_HOST;
-const tailnetOrigin = tailnetHost && process.env.TUBD_CONNECT_SERVE_PROXY && /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(?::\d+)?$/.test(tailnetHost)
+const tailnetOrigin = tailnetHost && /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(?::\d+)?$/.test(tailnetHost)
   ? 'https://' + tailnetHost : undefined;
 // Where the owner's Tubs Desktop can reach this machine without Connect.
 const desktop = new DesktopLink({ auth, addresses: () => {
@@ -279,6 +296,7 @@ const remoteDashboard = remoteEnabled && directory
       bind: (sub, session) => auth.bindFleet(sub, session), agree: async terms => { await store.setServicesConsent(true, terms); },
       name: () => instanceSettings.name, profile: () => instanceSettings.profile,
       allowFleet: role => fleetLeader?.allowConnect(role), setRole: role => instanceSettings.setRole(role),
+      pickRole: () => fleetLeader?.pickRole(),
       changed: () => void fleetLeader?.changed().catch(() => {}), store, activity, desktop, view: viewSource(store, activity) }) : undefined;
 auth.remoteControl = () => remoteDashboard?.controlled ?? false;
 // Remote access must never prevent local startup.
@@ -294,8 +312,6 @@ const handler = createHandler({
   fleetLeader,
   remoteDashboard,
   desktop,
-  connectProxy: process.env.TUBD_CONNECT_SERVE_HOST && process.env.TUBD_CONNECT_SERVE_PROXY ?
-    { host: process.env.TUBD_CONNECT_SERVE_HOST, proxy: process.env.TUBD_CONNECT_SERVE_PROXY } : undefined,
   instanceDirectory: directory,
   meshConnect,
   registerInstance: (sub,token) => {
@@ -303,7 +319,7 @@ const handler = createHandler({
     else void directory?.register(sub,token).catch(()=>{});
   },
   relaySettings,
-  cdn,
+  modules,
   fleet,
   registries,
   meshHead,
@@ -333,7 +349,9 @@ const handler = createHandler({
   offsite,
 });
 await store.syncDashboard().catch((e: Error) => console.error(`dashboard not published: ${e.message}`));
-if (cdn.hasItems()) await publish().catch((e: Error) => console.error('CDN address unavailable:', e.message));
+// The CDN's address before the routes are set, or they would drop it for a moment.
+addressesUp();
+await cdnPlace.settled();
 await store.syncRoutes().catch((e: Error) => console.error(`routes not updated: ${e.message}`));
 await store.syncHooks().catch((e: Error) => console.error(`webhooks not updated: ${e.message}`));
 // Mobile connect back up, when it is on.
@@ -350,7 +368,16 @@ setInterval(() => void store.settleTrust().then(() => store.settleSetups()).catc
 // Limits live in systemd's runtime state, which a reboot clears: set them again.
 void store.startLimits().catch((e: Error) => console.error(`limits: ${e.message}`));
 // The mesh switch: tubs join or leave in the background (an older instance's tubs keep their place).
-void store.startMesh().catch((e: Error) => console.error(`mesh: ${e.message}`));
+// Last, now that everything runs: what a newer tubd wants restarted waits for the owner, unless nothing uses it.
+const startMesh = () => store.startMesh().catch((e: Error) => console.error(`mesh: ${e.message}`));
+const startRestarts = () => store.startRestarts().catch((e: Error) => console.error(`waiting restarts: ${e.message}`));
+// While parts are on their way nobody can tell what they restart. Once they are here, whatever went without them starts,
+// and what they would restart waits for the owner like the rest. Last, the apps whose owner has answered meanwhile.
+let settling = startMesh().then(() => (parts && !parts.ready ? undefined : startRestarts()));
+parts?.arrived(() => {
+  settling = settling.then(() => store.startSites()).catch((e: Error) => console.error(`shared sites: ${e.message}`)).then(startMesh).then(startRestarts)
+    .then(async () => void await store.settleSetups()).catch((e: Error) => console.error(`setups: ${e.message}`));
+});
 
 // Tubs that follow GitHub: asked every minute (every 15 with a webhook). Scheduled snapshots: checked every 5.
 setInterval(() => void store.pollSources().catch((e: Error) => console.error(`GitHub check: ${e.message}`)), 10_000).unref();

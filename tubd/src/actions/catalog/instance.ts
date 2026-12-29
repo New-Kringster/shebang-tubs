@@ -74,8 +74,20 @@ export const instanceActions: Action[] = [
   }),
   action({
     id:'updates.get', method:'GET', path:'/v1/updates', group:'owner',
-    title:'Read update settings', doc:'Current daemon, signed release availability, worker progress and queued request.',
-    input:{}, run:async (_i,_c,d)=>({version:d.instance.version,...await need(d.settings?.updates,'updates unavailable').get()}),
+    title:'Read update settings', doc:'Current daemon, signed release availability, worker progress and queued request. `waiting`, only when asked for, is what a newer daemon left running as it was, because replacing it affects someone: [{part, tubs, elsewhere?, unknown?}], where tubs are the running tubs here that restart or briefly lose their connection, and elsewhere says that other machines are affected too (or that it can\'t be told). `unknown` means Tubs can\'t tell which tubs a part affects. Any tub here or elsewhere may lose its connection. It is looked at afresh each time, and left out when it can\'t be worked out. `restarts` is how finishing them goes: {running, tub?, failed?: {error, tub?}}. tub is the one being restarted now, failed is why the last attempt stopped, until the next one. While it runs, waiting stays what it was when it began.',
+    input:{waiting:s.opt(s.bool('also work out what waits for a restart; this looks at every tub'))}, run:async ({waiting},_c,d)=>{
+      const [updates,restarts]=await Promise.all([need(d.settings?.updates,'updates unavailable').get(),d.store.restartsView({waiting})]);
+      return {version:d.instance.version,...updates,...restarts};
+    },
+  }),
+  action({
+    // Titled with the words on its button (web/app.js): the title is also its receipt.
+    id:'updates.finish', method:'POST', path:'/v1/updates/finish', group:'owner', destructive:true,
+    title:'Finish update', doc:'Does every restart in `waiting` (GET /v1/updates), one after another. For agents: ask the owner first, and send the tubs they agreed to in tubs, because without it everything that waits restarts. It answers {started: true} once it has begun, because it can cut the caller\'s own connection: follow `restarts` in GET /v1/updates. 409 while a tub is busy, when it runs already, or when a tub here that isn\'t in tubs would restart. It restarts only the tubs found when it was called: one that needs it later is left waiting. The first failure stops it, and another call goes on from there.',
+    input:{tubs:s.opt(s.strs('the tubs the owner agreed to restart; without it, all that need it'))}, run:async ({tubs},_c,d)=>{
+      await d.store.finishRestarts({wait:false,...(tubs?{shown:tubs}:{})});
+      return {started:true};
+    },
   }),
   action({
     id:'updates.save', method:'PUT', path:'/v1/updates', group:'owner',
@@ -117,6 +129,8 @@ export const instanceActions: Action[] = [
         shebangAvatar: photo === undefined ? me.shebangAvatar : photo ?? undefined,
         ...(sub ? { shebangAccount: { sub, clientId } } : {}),
         access: d.settings?.access ?? 'scoped',
+        // How each feature stands, so the dashboard draws only the pages of those that are on.
+        ...(d.modules ? { modules: Object.fromEntries(d.modules.list().map((m) => [m.id, m.on ? m.state : 'off'])) } : {}),
       };
     },
   }),
@@ -201,9 +215,7 @@ export const instanceActions: Action[] = [
         ...d.instance,
         directoryId: await d.remoteDashboard?.directoryId(),
         ...(c.caller.kind === 'owner' && d.settings?.role ? { role: d.settings.role } : {}),
-        ...(c.caller.kind === 'owner' && d.fleetLeader ? { leaderAvailable: true, canManageFleet: !!c.privateConnect,
-          // Connect only changes from there, so the public dashboard can say where it is.
-          ...(!c.privateConnect && d.connectProxy ? { privateDashboard: 'https://' + d.connectProxy.host } : {}) } : {}),
+        ...(c.caller.kind === 'owner' && d.fleetLeader ? { leaderAvailable: true, canManageFleet: true } : {}),
         ...(c.caller.kind === 'owner' && d.remoteDashboard ? { connectAvailable: true } : {}),
         uptimeSeconds: Math.floor(process.uptime()),
         ...(profile ? { profile: 'revision' in profile ? { iconUrl: '/v1/instance/icon?v=' + profile.revision } : profile } : {}),
@@ -858,6 +870,13 @@ export const instanceActions: Action[] = [
     doc: 'The last 24 hours through tubd\'s Caddy: {traffic (on), series: requests and 5xx errors per hour, tubs: [{tub, requests, visitors, bytesOut, s5xx, bots}] busiest first}.',
     input: {},
     run: (_i, _c, d) => need(d.analytics, NO_ANALYTICS).fleetTraffic(),
+  }),
+  action({
+    id: 'analytics.totals', method: 'GET', path: '/v1/analytics/totals', group: 'read',
+    title: 'Show total traffic and visitors',
+    doc: 'Every tub together, deleted ones too, since this instance began counting: {since (first day, or null), bytesOut, visitors (null when nothing counts them), days: [{day, bytesOut, visitors}] for the last 30 days, UTC}. A visitor counts once a day for each tub.',
+    input: {},
+    run: (_i, _c, d) => need(d.analytics, NO_ANALYTICS).totals(),
   }),
   action({
     id: 'stats.get', method: 'GET', path: '/v1/stats', group: 'read',

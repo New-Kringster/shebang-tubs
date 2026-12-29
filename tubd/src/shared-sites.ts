@@ -26,7 +26,10 @@ import { isIP } from 'node:net';
 import path from 'node:path';
 import { TubCompose, type ServiceStatus } from './compose.ts';
 import { TubError } from './errors.ts';
-import { ensureSitesImage, NEVER_SERVED, readSite, siteDocker, SITES_IMAGE, wranglerFile, type NotFound } from './sites.ts';
+import type { Holds } from './parts/hold.ts';
+import { orRunning } from './parts/wanted.ts';
+import { unlessMissing } from './run.ts';
+import { ensureSitesImage, NEVER_SERVED, readSite, siteDocker, wranglerFile, type NotFound, type SitesFrom } from './sites.ts';
 
 /** The first line of the compose file the site pack writes: only those run shared, never a compose file of the tub's own. */
 export const SITE_COMPOSE_MARK = '# Written by shebang tubs from ';
@@ -60,10 +63,12 @@ export interface SharedSitesOptions {
   stateDir: string;
   /** The container's name, tubd-<id>-sites. */
   container: () => string;
-  /** Where workerd's binaries are (tubd's /opt/sites), to build the image the first time. */
-  binDir?: string;
+  /** Where workerd's binaries are (tubd's /opt/sites), to build the image the first time, or the installed parts. */
+  binDir?: SitesFrom;
   /** Publish ports on the computer's loopback when host networking stops at a VM. */
   loopback?: boolean;
+  /** Keeps running containers on their workerd until the owner agrees to a newer one; without it they are replaced at once. */
+  holds?: Holds;
   docker?: Docker;
 }
 
@@ -167,6 +172,19 @@ export class SharedSites {
     if (this.active().length) await this.serial(() => this.ensure()).catch((err: Error) => console.error(`shared sites did not start: ${err.message}`));
   }
 
+  /** The sites that are open now: what a restart of the container affects. */
+  async open(): Promise<string[]> {
+    await this.load();
+    return this.active().map(([name]) => name);
+  }
+
+  /** Moves the containers to the new image, once the owner agreed. Unlike init(), it says when that fails. */
+  async finishHeld(): Promise<void> {
+    await this.load();
+    // The new image or nothing: on the one that runs, nothing would have moved.
+    await this.serial(async () => this.ensure(this.active().length ? await ensureSitesImage(this.opts.binDir, this.docker) : undefined));
+  }
+
   has(name: string): boolean {
     return name in this.reg.sites;
   }
@@ -261,13 +279,13 @@ export class SharedSites {
     await rm(path.join(this.root, 'www', name), { recursive: true, force: true });
   }
 
-  /** 'running', 'exited' (stopped, or the container is down), or undefined: not a shared site. */
+  /** 'running', 'exited' (stopped, or the container is down), or undefined: not a shared site. Throws when Docker gives no clear answer. */
   async state(name: string): Promise<'running' | 'exited' | undefined> {
     await this.load();
     const s = this.reg.sites[name];
     if (!s) return undefined;
     if (s.stopped) return 'exited';
-    const running = (await this.docker(['inspect', '-f', '{{.State.Running}}', this.container]).catch(() => '')).trim();
+    const running = (await this.docker(['inspect', '-f', '{{.State.Running}}', this.container]).catch(unlessMissing)).trim();
     return running === 'true' ? 'running' : 'exited';
   }
 
@@ -276,7 +294,7 @@ export class SharedSites {
     await this.load();
     if (this.reg.network === network) {
       if (!this.active().length) return;
-      const running = (await this.docker(['inspect', '-f', '{{.State.Running}}', this.edgeContainer]).catch(() => '')).trim();
+      const running = (await this.docker(['inspect', '-f', '{{.State.Running}}', this.edgeContainer]).catch(unlessMissing)).trim();
       if (running === 'true') return;
     }
     await this.serial(async () => {
@@ -293,7 +311,7 @@ export class SharedSites {
     await this.serial(async () => {
       delete this.reg.network;
       await this.save();
-      await this.docker(['rm', '-f', this.edgeContainer]).catch(() => undefined);
+      await this.drop(this.edgeContainer);
     });
   }
 
@@ -328,29 +346,35 @@ export class SharedSites {
    * workerd on the host's network and, with an edge network, its twin there,
    * both reading the same configuration. workerd watches it (--watch) and
    * reloads in place when it changes, ports and all, in some tens of
-   * milliseconds. Only a new image or a change to Docker Desktop's
-   * published ports requires replacing a container.
+   * milliseconds. Only a new image (once the owner agrees, with holds) or a
+   * change to Docker Desktop's published ports requires replacing a container.
+   * Without `image`, the containers stay on theirs while the wanted one is missing.
    */
-  private async ensure(): Promise<string[]> {
+  private async ensure(image?: string): Promise<string[]> {
     const sites = this.active();
     const host = this.container, edge = this.edgeContainer;
     if (!sites.length) {
-      await this.docker(['rm', '-f', host, edge]).catch(() => undefined);
+      await this.drop(host, edge);
       return [];
     }
-    await ensureSitesImage(this.opts.binDir, this.docker);
+    const wanted = image ? { image, missing: false } : await orRunning(ensureSitesImage(this.opts.binDir, this.docker), host, this.docker);
     // Written in place, not renamed over: workerd watches the files it read.
     const config = workerdConfig(sites);
     const changed = await writeIfChanged(path.join(this.root, 'worker.js'), WORKER) | await writeIfChanged(path.join(this.root, 'config.capnp'), config);
     const since = new Date(Date.now() - 1000).toISOString();
     const ports = sites.map(([, s]) => s.port);
     const started = this.opts.loopback
-      ? await this.run(host, ports.flatMap(p => ['--publish', `127.0.0.1:${p}:${p}`]), ports)
-      : await this.run(host, ['--network', 'host']);
-    if (this.reg.network) await this.run(edge, ['--network', this.reg.network]);
-    else await this.docker(['rm', '-f', edge]).catch(() => undefined);
+      ? await this.run(host, wanted, ports.flatMap(p => ['--publish', `127.0.0.1:${p}:${p}`]), ports)
+      : await this.run(host, wanted, ['--network', 'host']);
+    if (this.reg.network) await this.run(edge, wanted, ['--network', this.reg.network]);
+    else await this.drop(edge);
     // A running workerd reloads after a short wait: the new site answers once it says so.
     return changed && !started ? this.listening(host, since, ports) : [];
+  }
+
+  private async drop(...names: string[]): Promise<void> {
+    await this.docker(['rm', '-f', ...names]).catch(() => undefined);
+    for (const name of names) this.opts.holds?.pick('sites', name, undefined, '');
   }
 
   /** Docker's published ports can't be edited on a running container. */
@@ -363,17 +387,21 @@ export class SharedSites {
     });
   }
 
-  /** Starts `name` unless it runs this image with the requested ports already. */
-  private async run(name: string, network: string[], ports?: number[]): Promise<boolean> {
-    const found = (await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '')).trim();
-    if (found === `true ${SITES_IMAGE}` && (!ports || await this.published(name, ports))) return false;
+  /** Starts `name` unless it runs this image (or an older one that is held) with the requested ports already. */
+  private async run(name: string, wanted: { image: string; missing: boolean }, network: string[], ports?: number[]): Promise<boolean> {
+    const found = (await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(unlessMissing)).trim();
+    const [running, image] = found.split(' ');
+    // Other ports need a new container anyway, so it takes the new image too.
+    const keep = running === 'true' && (!ports || await this.published(name, ports));
+    const next = wanted.missing ? image : this.opts.holds?.pick('sites', name, keep ? { running: true, image: image! } : undefined, wanted.image) ?? wanted.image;
+    if (keep && image === next) return false;
     if (found) await this.docker(['rm', '-f', name]);
     // tubd's state folder is at the same path on the host, so the Docker daemon finds it. Read-only: workerd only reads.
     await this.docker([
       'run', '-d', '--name', name, '--restart', 'unless-stopped', ...network,
       '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
       '-v', `${this.root}:/sites:ro`,
-      SITES_IMAGE, 'serve', '--watch', '/sites/config.capnp',
+      wanted.image, 'serve', '--watch', '/sites/config.capnp',
     ]);
     return true;
   }

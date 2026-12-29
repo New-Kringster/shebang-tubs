@@ -67,6 +67,8 @@ export interface DeployWriter {
   /** Output from a command, as it arrives. */
   output(chunk: string): void;
   finish(result: { ok: true; version?: string; built?: string[] } | { ok: false; error: string }): Promise<DeployRecord>;
+  /** Forgets it: a deploy that is tried again later, and didn't fail. */
+  drop(): Promise<void>;
 }
 
 /** A deploy's record, among a tub's files. */
@@ -142,6 +144,10 @@ export class DeployLogs {
         await writeFile(path.join(dir, `${id}.json`), JSON.stringify(done) + '\n').catch(() => undefined);
         await this.prune(tub).catch(() => undefined);
         return done;
+      },
+      drop: async () => {
+        await chain;
+        for (const file of [logFile, path.join(dir, `${id}.json`)]) await rm(file, { force: true }).catch(() => undefined);
       },
     };
   }

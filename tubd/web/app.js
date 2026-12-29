@@ -17,7 +17,8 @@ import { pressure, pressureBands } from './pressure.js';
 import { aquarium } from './aquarium.js';
 import { desktopTools } from './desktop-tools.js';
 import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
-import { agentsMap } from './agents-map.js';
+import { machineList } from './machines.js';
+import { fleetMap } from './fleet-map.js';
 import { FULL, LIGHT } from './logos.js';
 import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
 import { dustbin } from './bin.js';
@@ -49,11 +50,11 @@ import { summoner } from './summon.js';
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
  * @typedef {{ icon?: string, iconUrl?: string, color?: string, app?: string }} IconLook
- * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, privateDashboard?: string, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[], terms?: string, outdated?: boolean }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
+ * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[], terms?: string, outdated?: boolean }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'mesh' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
- * @typedef {{ id: number, at: string, actor: 'owner' | 'agent' | 'github' | 'tubd', agent?: string, summary: string, tub?: string, ok: boolean, error?: string, ms: number }} Receipt
+ * @typedef {{ id: number, at: string, actor: 'owner' | 'agent' | 'github' | 'tubd', agent?: string, summary: string, tub?: string, feature?: string, ok: boolean, error?: string, ms: number }} Receipt
  * @typedef {{ password: boolean, sherlock: boolean, desktop?: boolean }} Methods
  * @typedef {{ sha: string, short: string, at: string, message: string, by?: string, files: string[], moreFiles?: number, github?: string }} Version
  * @typedef {{ id: string, at: string, reason: string, by?: string, bytes: number, code?: string, note?: string, offsite?: string }} Snapshot
@@ -96,10 +97,21 @@ let away;
 /** Whether tubd answered, rather than a proxy in front of it that could not reach it. @param {Response} res */
 const fromTubd = (res) => !([502, 503, 504, 521, 522, 523, 524, 530].includes(res.status) && !res.headers.get('content-type')?.includes('json'));
 
+/** Whether the middle of it can be seen now: not scrolled away, or under something else. @param {Element} el */
+const uncovered = (el) => {
+  const { left, top, width, height } = el.getBoundingClientRect();
+  return width > 0 && el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+};
+
 /** Knocks until tubd answers. A moment's gap passes unsaid; a longer one shows. */
 async function comeBack() {
   const bar = h('div', { class: 'away-bar', popover: 'manual' }, pending('Reconnecting'));
-  const say = window.setTimeout(() => {
+  const since = Date.now();
+  const say = window.setInterval(() => {
+    // Restarts the owner started cut the connection, and their row says what goes on: once is enough, while that is in
+    // view. None of them takes this long without an answer: then tubd itself is gone.
+    if (Date.now() - since < 120_000 && [...document.querySelectorAll('.restarts .pending')].some(uncovered)) return bar.remove();
+    if (bar.isConnected) return;
     document.body.append(bar);
     bar.showPopover();
   }, 800);
@@ -111,7 +123,7 @@ async function comeBack() {
     const res = await fetch('/v1/session', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000) }).catch(() => undefined);
     if (res && fromTubd(res)) break;
   }
-  clearTimeout(say);
+  clearInterval(say);
   bar.remove();
   away = undefined;
 }
@@ -1060,6 +1072,7 @@ const SETTINGS_WORDS = {
   key: 'The key scripts use. Agents should sign in instead.',
   about: 'This instance: its name, version and ports.',
   updates: 'When this instance updates itself, and to which release.',
+  features: 'Turn parts of Tubs on or off.',
   account: 'How you sign in to this dashboard.',
   keys: 'Give a key once and every app that needs it gets it.',
   connect: 'Reach this machine from your other computers.',
@@ -1426,6 +1439,7 @@ async function pullReceipts() {
   receipts = [...fresh, ...receipts].slice(0, 500);
   newestId = Math.max(newestId, ...fresh.map((r) => r.id));
   if (!first) {
+    if (fresh.some((r) => r.feature)) void pullFeatures();
     for (const r of [...fresh].reverse()) {
       if (r.actor !== 'agent') continue;
       printSlip(r.summary, { who: 'agent' }).done(r.ok, r.error, r.ms);
@@ -3346,7 +3360,50 @@ function folderDialog(o) {
   });
 }
 
+/** The CDN's page while it isn't running: why, and the button that starts it. @returns {Promise<void>} */
+async function showCdnOff() {
+  const mine = visit;
+  /** @type {Feature | undefined} */
+  const cdn = (await api('GET', '/v1/modules')).find((/** @type {Feature} */ m) => m.id === 'cdn');
+  if (!cdn) throw new Error('This Tubs has no CDN.');
+  noteFeature(cdn);
+  // Another page was opened meanwhile.
+  if (mine !== visit) return;
+  if (cdn.state === 'on') return showCdn();
+  const failed = cdn.state === 'failed' && cdn.on;
+  const error = h('div', { role: 'alert' });
+  const start = btn(failed ? 'refresh' : 'power', failed ? 'Try again' : 'Turn on', { class: 'btn btn-primary', onclick: async () => {
+    start.disabled = true;
+    start.setAttribute('aria-busy', 'true');
+    error.replaceChildren();
+    try {
+      await setFeature(cdn, true);
+      if (root.isConnected) await showCdn();
+    } catch (err) {
+      error.replaceChildren(errorBox(err));
+      start.disabled = false;
+      start.removeAttribute('aria-busy');
+    }
+  } });
+  const legacy = h('div');
+  const root = h('div', { class: 'cdn' }, h('div', { class: 'empty cdn-off' }, picture('cloud', { as: 'page', on: false }).el,
+    h('h1', {}, failed ? 'CDN & Functions isn’t running' : 'CDN & Functions is off'),
+    h('p', { class: 'muted' }, failed ? cdn.reason ?? '' : 'Your files are still here. Turn it on to restore their links.'), start, error), legacy);
+  render(root);
+  await earlierSites(legacy);
+}
+
+/** Sites deployed before the library stay within reach, apart from what is uploaded. @param {HTMLElement} into */
+async function earlierSites(into) {
+  const old = /** @type {Tub[]} */ (await api('GET', '/v1/tubs').catch(() => []));
+  const sites = old.filter(t => t.site && !t.site.kv && placeOf(t) === 'list');
+  if (sites.length) into.append(h('details', { class: 'panel cdn-legacy' }, h('summary', {}, 'Earlier site deployments · ' + sites.length),
+    sites.map(t => h('p', {}, t.publicUrl || t.url ? h('a', { href: t.publicUrl || t.url, target: '_blank', rel: 'noopener noreferrer' }, t.name, icon('external', 14)) : t.name))));
+}
+
+/** @returns {Promise<void>} */
 async function showCdn() {
+  if (signedOwner.modules && signedOwner.modules.cdn !== 'on') return showCdnOff();
   const address = h('p', { class: 'muted small' }, 'Checking address…');
   const results = h('div', { class: 'cdn-results' }, skelRows(3));
   const search = h('input', { type: 'search', placeholder: 'Search paths', 'aria-label': 'Search CDN paths' });
@@ -3616,7 +3673,11 @@ async function showCdn() {
     });
   }
   upload.disabled = create.disabled = true;
-  await refresh();
+  try { await refresh(); } catch (err) {
+    // Turned off somewhere else, or it didn't start.
+    if (err instanceof ApiError && err.status === 409 && root.isConnected) return showCdnOff();
+    throw err;
+  }
   if (!root.isConnected) return;
   // Folders open in place, each with an address of its own.
   sectionPage = { key: 'cdn', title: () => folder ? lastPart(folder) : '', show: () => {
@@ -3629,11 +3690,7 @@ async function showCdn() {
     refresh().catch(() => undefined);
   } };
   poll(async () => { if (items.some(i => i.expires && i.expires <= Date.now())) await refresh(); });
-  // Keep pre-library deployments reachable without mixing their controls with CDN uploads.
-  const old = /** @type {Tub[]} */ (await api('GET', '/v1/tubs').catch(() => []));
-  const sites = old.filter(t => t.site && !t.site.kv && placeOf(t) === 'list');
-  if (sites.length) legacy.append(h('details', { class: 'panel cdn-legacy' }, h('summary', {}, 'Earlier site deployments · ' + sites.length),
-    sites.map(t => h('p', {}, t.publicUrl || t.url ? h('a', { href: t.publicUrl || t.url, target: '_blank', rel: 'noopener noreferrer' }, t.name, icon('external', 14)) : t.name))));
+  await earlierSites(legacy);
 }
 
 async function showTubs() {
@@ -4082,7 +4139,7 @@ const TUB_SECTION_NAMES = /** @type {[string, string, string?][]} */ ([
 ]);
 /** Settings' sections, in words. */
 const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
-  ['updates', 'Updates'],
+  ['updates', 'Updates'], ['features', 'Features'],
   ['public', 'Web addresses'], ['signin', 'Sign-in for your apps'], ['services', 'Shebang services'],
   ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'],
   ['keys', 'Shared keys'], ['relay', 'App services'], ['disks', 'Disks'], ['about', 'About this instance'], ['profile', 'Name and icon'],
@@ -4090,7 +4147,7 @@ const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
 
 /** What Fleet holds, for the search box and for links to where it was before. */
 const FLEET_NAMES = /** @type {[string, string][]} */ ([
-  ['agents', 'Machines and agents'], ['connect', 'Connect'], ['rules', 'House rules'], ['key', 'Instance API key'], ['mesh', 'Mesh'], ['sharing', 'Sharing'],
+  ['overview', 'Overview'], ['agents', 'Machines and agents'], ['connect', 'Connect'], ['rules', 'House rules'], ['key', 'Instance API key'], ['mesh', 'Mesh'], ['sharing', 'Sharing'],
 ]);
 
 /** @typedef {{ label: string, sub?: string, ic: string, words: string, go: () => void, rank: number, tool?: string }} GoItem */
@@ -4142,7 +4199,7 @@ function openGoTo() {
   };
   const base = /** @type {GoItem[]} */ ([
     { label: 'Overview', ic: 'compass', words: 'overview home', go: to('#/'), rank: 0 },
-    { label: 'CDN & Functions', ic: 'cloud', words: 'upload files assets pages functions', go: to('#/cdn'), rank: 0 },
+    ...(signedOwner.modules?.cdn === 'off' ? [] : [{ label: 'CDN & Functions', ic: 'cloud', words: 'upload files assets pages functions', go: to('#/cdn'), rank: 0 }]),
     { label: 'Tubs', ic: 'grid', words: 'tubs apps all', go: to('#/tubs'), rank: 0 },
     { label: 'Metrics', sub: 'This machine\'s CPU, memory, load and disk over the last week', ic: 'chart', words: 'metrics usage monitoring cpu memory load disk graph over time', go: to('#/metrics'), rank: 0 },
     { label: 'Templates', sub: 'Ready-made apps to deploy', ic: 'box', words: 'templates apps ready-made catalogue install new', go: to('#/templates'), rank: 0 },
@@ -9040,7 +9097,8 @@ function bytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 ** 2) return `${Math.round(n / 1024)} KB`;
   if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(n < 10 * 1024 ** 2 ? 1 : 0)} MB`;
-  return `${(n / 1024 ** 3).toFixed(1).replace(/\.0$/, '')} GB`;
+  const [of, unit] = n < 1024 ** 4 ? [1024 ** 3, 'GB'] : [1024 ** 4, 'TB'];
+  return `${(n / of).toFixed(1).replace(/\.0$/, '')} ${unit}`;
 }
 
 /** @param {number} h */
@@ -11236,7 +11294,7 @@ function meshCard(inst, open, views) {
   const pic = banner(f, 'buoys');
   const head = h('div', { class: 'svc-incs mesh-head' }, skelRows(2));
   const status = h('div', { class: 'mesh-sync' });
-  f.body.append(head, status, ...(views ? [views.frame] : []));
+  f.body.append(head, status, ...(views ? [views.frame, ...(inst.leaderAvailable ? [fleetAddresses()] : [])] : []));
   f.el.addEventListener('mesh-lost', (e) => { e.preventDefault(); views?.set(''); void load(); });
   let timer = 0;
   const load = async () => {
@@ -13282,7 +13340,7 @@ function shebangMark(size) {
 }
 
 /** @typedef {{ sub: string, clientId?: string }} ShebangAccount */
-/** @typedef {{ username?: string, methods?: Methods, shebangName?: string, shebangEmail?: string, shebangAvatar?: string, shebangAccount?: ShebangAccount }} DashboardOwner */
+/** @typedef {{ username?: string, methods?: Methods, shebangName?: string, shebangEmail?: string, shebangAvatar?: string, shebangAccount?: ShebangAccount, modules?: Record<string, string> }} DashboardOwner */
 /** @type {DashboardOwner} */
 let signedOwner = {};
 // The account frame can change the photo after the login snapshot was taken.
@@ -13336,6 +13394,98 @@ function updateOwner(me) {
   const rail = document.querySelector('[data-nav=account]');
   rail?.querySelector('.account-portrait')?.remove();
   if (me.methods?.sherlock || me.username) rail?.append(ownerMark(me));
+  drawFeatures();
+}
+
+// ---- Features that turn on and off --------------------------------------------
+
+/** @typedef {{ id: string, title: string, on: boolean, state: 'off' | 'starting' | 'on' | 'stopping' | 'failed', reason?: string, losing?: string }} Feature */
+
+/** What each feature is for. @type {Record<string, string>} */
+const FEATURE_WORDS = { cdn: 'Public links for files, pages and small functions' };
+
+/** The page of a feature that is off leaves the sidebar, and Desktop's with it (desktop/src/seed.cjs). */
+function drawFeatures() {
+  const page = /** @type {HTMLElement | null} */ (document.querySelector('.rail [data-nav=cdn]'));
+  if (page) page.hidden = signedOwner.modules?.cdn === 'off';
+}
+
+/** Notes how a feature stands now. @param {Feature} f */
+function noteFeature(f) {
+  signedOwner.modules = { ...signedOwner.modules, [f.id]: f.on ? f.state : 'off' };
+  drawFeatures();
+}
+
+/** A feature was turned on or off, perhaps by an agent or in another window: the sidebar and the page here follow. */
+async function pullFeatures() {
+  /** @type {Feature[] | undefined} */
+  const list = await api('GET', '/v1/modules').catch(() => undefined);
+  if (!list) return;
+  const was = signedOwner.modules?.cdn;
+  list.forEach(noteFeature);
+  void redrawFeatures?.();
+  // Not under an open question or something half written.
+  if (was !== signedOwner.modules?.cdn && cdnRoute(location.hash) && !document.querySelector('dialog[open]') && !lostWork()) {
+    // The whole page changes, not a part of it.
+    sectionPage = undefined;
+    route();
+  }
+}
+
+/** Draws the rows in Settings again, while they are on screen. @type {(() => Promise<void>) | undefined} */
+let redrawFeatures;
+
+/** Turns a feature on or off, asking first when something stops working with it. Resolves false when the owner keeps it.
+ * @param {Feature} f @param {boolean} on */
+async function setFeature(f, on) {
+  const change = async () => noteFeature(await api('PUT', '/v1/modules/' + f.id, { on }));
+  if (!on && f.losing) return confirmDialog({ title: ['Turn off', f.title], act: 'Turn off', danger: true, run: change,
+    words: [notable(f.losing), ' will stop working, even in apps, but you’ll keep your files.'] });
+  await change();
+  return true;
+}
+
+/** Settings › General: each part of Tubs that can be left out, with its switch. */
+function featuresCard() {
+  const f = fold('layers', 'Features');
+  const body = h('div', { class: 'features' }, skelRows(1));
+  f.body.append(body);
+  /** @param {Feature} m */
+  const row = (m) => {
+    const failed = m.state === 'failed', moving = m.state === 'starting' || m.state === 'stopping';
+    const line = h('span', { dataset: failed ? { tone: 'bad' } : {} }, failed ? m.reason ?? '' : moving ? pending(m.state === 'starting' ? 'Turning on…' : 'Turning off…') : FEATURE_WORDS[m.id] ?? '');
+    const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: m.on, disabled: moving, 'aria-label': m.title }));
+    const change = async (/** @type {boolean} */ on) => {
+      const asks = !on && !!m.losing;
+      // It stays as it is while the question is open.
+      if (asks) sw.checked = true;
+      else line.replaceChildren(pending(on ? 'Turning on…' : 'Turning off…'));
+      sw.disabled = !asks;
+      let why = '';
+      try { await setFeature(m, on); } catch (err) { why = err instanceof Error ? err.message : String(err); }
+      const now = (await draw()).find((x) => x.id === m.id);
+      // A feature that didn't start says why on its row.
+      if (why && now?.state !== 'failed') toast(why, 'bad');
+    };
+    const go = (/** @type {boolean} */ on) => void change(on).catch((err) => swap(body, errorBox(err)));
+    sw.addEventListener('change', () => go(sw.checked));
+    return identityCard(null, m.title, line, ...(failed ? [btn('refresh', 'Try again', { class: 'btn btn-small', onclick: () => go(m.on) })] : []), sw);
+  };
+  const draw = async () => {
+    /** @type {Feature[]} */
+    const list = await api('GET', '/v1/modules');
+    list.forEach(noteFeature);
+    const failed = list.find((m) => m.state === 'failed');
+    f.status(failed ? `${failed.title} isn’t running` : '', failed ? 'bad' : 'off');
+    swap(body, ...list.map(row));
+    // Turned on or off somewhere else just now.
+    if (list.some((m) => m.state === 'starting' || m.state === 'stopping')) setTimeout(() => { if (body.isConnected) draw().catch(() => undefined); }, 1000);
+    return list;
+  };
+  // A row whose own change is under way, or asks first, is drawn when that is through.
+  redrawFeatures = async () => { if (body.isConnected && !body.querySelector('.switch:disabled') && !document.querySelector('dialog[open]')) await draw().catch(() => undefined); };
+  draw().catch((err) => swap(body, errorBox(err)));
+  return f.el;
 }
 
 /** The provider owns the fields, verification and deletion confirmation.
@@ -13452,26 +13602,7 @@ function connectRoute(name, computer, linked, broken = false, peer = 'Fleet') {
     h('span', { class: 'link-end' }, h('span', {}, icon(peer === 'Fleet' ? 'monitor' : 'server', 26)), peer));
 }
 
-/** Group kept together so arrow keys move between the two roles.
- * @param {string} [current] */
-function fleetRoles(current) {
-  const selected = current || 'leader';
-  const field = h('fieldset', { class: 'fleet-roles' }, h('legend', {}, 'Fleet role'));
-  for (const [role, glyph, label, detail] of [
-    ['leader', 'network', 'Tub leader', 'Keep fleet settings here and host shared services.'],
-    ['node', 'server', 'Node', 'Run apps and use your leader’s services.'],
-  ]) {
-    const input = h('input', { type: 'radio', name: 'role', value: role, checked: selected === role });
-    field.append(h('label', {}, icon(glyph, 22), h('span', {}, h('strong', {}, label),
-      !current && role === 'leader' ? h('small', { class: 'fleet-recommended' }, 'Best for a new fleet') : null,
-      h('small', {}, detail)), input));
-  }
-  return { field, value: () => field.querySelector('input:checked')?.getAttribute('value') || selected };
-}
-
 /** @typedef {{role?: string, source: string, active?: string, online: boolean,
- * offered: {mesh: boolean, proxy: boolean}, mesh?: string, proxy?: string,
- * meshReady?: string, hostMesh?: string,
  * web?: { domain?: string, apps: {name:string, enabled:boolean, available:boolean, url?:string}[] },
  * direct: {joined: boolean, pending: boolean, conflict: boolean, address?: string,
  * members: {id:string, name:string, role?:string, profile?:IconLook}[]} }} Leadership */
@@ -13491,41 +13622,18 @@ async function disconnectMember(member, after) {
   after();
 }
 
-/** @param {Leadership} status @param {FleetConnection} st @param {boolean} native
- * @param {() => void} refresh @param {boolean} [mapped] the map shows the other devices */
-function leadershipPanel(status, st, native, refresh, mapped) {
-  const { direct, role } = status;
-  const group = h('div', { class: 'leader-controls' });
-  const err = h('div');
-  const report = (/** @type {unknown} */ e) => err.replaceChildren(errorBox(e));
+/** @param {object} input @returns {Promise<any>} */
+async function changeFleet(input) {
+  const updated = await api('POST', '/v1/leader', input);
+  if (!updated) throw Error('Check your connection and try again.');
+  return updated;
+}
+
+/** Linking machines without a Shebang account: the private invitation, made on one and used on the other.
+ * Tubs picks which of them leads. @param {Leadership} status @param {() => void} refresh */
+function directLinks({ direct, role, source }, refresh) {
   const compact = 'btn btn-small';
   const primary = 'btn btn-primary';
-  /** @param {object} input */
-  const change = async input => {
-    const updated = await api('POST', '/v1/leader', input);
-    if (!updated) throw Error('Check your connection and try again.');
-    return updated;
-  };
-  const choose = () => setupDialog('Choose fleet role', close => {
-    const roles = fleetRoles(role);
-    const error = h('div');
-    const save = btn('check', st.connected ? 'Approve with Shebang' : 'Save', { class: primary, onclick: async () => {
-      save.disabled = true;
-      try {
-        if (st.connected) {
-          const result = await api('POST', '/v1/connect/sign-in',
-            { scope: st.enabled ? 'manage' : 'show', role: roles.value(), agree: false });
-          if (result?.url) location.assign(result.url);
-        } else {
-          await change({ action: 'role', role: roles.value() });
-          close();
-          refresh();
-        }
-      } catch (e) { error.replaceChildren(errorBox(e)); }
-      finally { save.disabled = false; }
-    } });
-    return h('div', { class: 'setup-fields' }, roles.field, error, h('div', { class: 'actions' }, save));
-  });
   const invite = () => setupDialog('Invite a device', close => {
     const error = h('div');
     const input = h('input', { type: 'url', autocomplete: 'off', spellcheck: false, required: true,
@@ -13536,14 +13644,14 @@ function leadershipPanel(status, st, native, refresh, mapped) {
       if (!input.reportValidity() || create.disabled) return;
       create.disabled = true;
       try {
-        const result = await change({ action: 'invite', address: input.value.trim(), standby: standby.checked });
+        const result = await changeFleet({ action: 'invite', address: input.value.trim(), standby: standby.checked });
         const link = h('input', { type: 'password', 'aria-label': 'Private invitation', readOnly: true, autocomplete: 'off' });
         link.value = result.invitation;
         const copy = btn('copy', 'Copy', { class: primary, onclick: async () => {
           try { await navigator.clipboard.writeText(link.value); copy.replaceChildren(icon('check'), 'Copied'); }
           catch { link.type = 'text'; link.select(); toast('Copy the selected link'); }
         } });
-        box.replaceChildren(h('p', {}, 'On the new device, choose Join a leader and paste this link.'),
+        box.replaceChildren(h('p', {}, 'On the new device, choose Join with an invitation and paste this link.'),
           link, h('small', { class: 'muted' }, 'Share privately. One use within 30 minutes.'),
           h('div', { class: 'actions' }, btn('check', 'Done', { onclick: () => { link.value = ''; close(); } }), copy));
         copy.focus();
@@ -13552,28 +13660,24 @@ function leadershipPanel(status, st, native, refresh, mapped) {
       } catch (e) { error.replaceChildren(errorBox(e)); }
       finally { create.disabled = false; }
     } });
-    box.append(h('label', { class: 'field' }, h('span', {}, 'Leader address'), input),
+    box.append(h('label', { class: 'field' }, h('span', {}, 'This machine’s address'), input),
       h('small', { class: 'muted' }, 'Use an HTTPS address the device can reach.'),
-      h('label', { class: 'check' }, standby, h('span', {}, 'Backup leader',
-        h('small', { class: 'hint' }, 'Keeps a fleet copy and can take over.'))),
+      h('label', { class: 'check' }, standby, h('span', {}, 'Allow this device to take over',
+        h('small', { class: 'hint' }, 'It keeps a copy of your fleet settings and takes over if this machine goes offline.'))),
       error, h('div', { class: 'actions' }, create));
     return box;
   });
-  const join = () => setupDialog('Join a fleet', close => {
+  const join = () => setupDialog('Join with an invitation', close => {
     const error = h('div');
     const input = h('input', { type: 'password', required: true, autocomplete: 'off', maxLength: 512,
       placeholder: 'Paste link', spellcheck: false });
-    const standby = h('input', { type: 'checkbox' });
-    const option = h('label', { class: 'check', hidden: true }, standby, 'Backup leader');
-    input.oninput = () => {
-      option.hidden = !input.value.trim().endsWith('&standby=1');
-      standby.checked = !option.hidden;
-    };
     const submit = btn('network', 'Join', { class: primary, onclick: async () => {
       if (!input.reportValidity()) return;
       submit.disabled = true;
       try {
-        await change({ action: 'join', invitation: input.value.trim(), role: standby.checked ? 'leader' : 'node' });
+        // The link says whether this machine may take over.
+        const invitation = input.value.trim();
+        await changeFleet({ action: 'join', invitation, role: invitation.endsWith('&standby=1') ? 'leader' : 'node' });
         input.value = '';
         close();
         refresh();
@@ -13582,111 +13686,117 @@ function leadershipPanel(status, st, native, refresh, mapped) {
     } });
     return h('div', { class: 'setup-fields' }, h('label', { class: 'field' }, h('span', {}, 'Private invitation'), input),
       h('small', { class: 'muted' }, 'Trust the sender before joining. Devices share names, synced preferences and available Mesh services.'),
-      option, error, h('div', { class: 'actions' }, submit));
+      error, h('div', { class: 'actions' }, submit));
   });
+  const rows = [];
+  if (!direct.joined && (role === 'leader' || source === 'local')) rows.push(minorRow('Invite a device', 'Link another machine directly without a Shebang account.',
+    btn('plus', 'Invite', { class: compact, onclick: invite })));
+  if (source === 'local' && !direct.members.length) rows.push(minorRow('Join with an invitation', 'Use the private link from another machine.',
+    btn('network', 'Join', { class: compact, onclick: join })));
+  return rows;
+}
 
-  const local = status.source === 'local';
+/** A machine linked directly to another: whether it is reached, and what only a person can settle.
+ * @param {Leadership} status @param {() => void} refresh */
+function directFleet(status, refresh) {
+  const { direct, role } = status;
+  const group = h('div', { class: 'direct-fleet' });
+  const err = h('div');
+  const report = (/** @type {unknown} */ e) => err.replaceChildren(errorBox(e));
+  const compact = 'btn btn-small';
   const lead = role === 'leader';
-  const title = lead ? 'Tub leader' : role ? 'Node' : 'Fleet role';
-  const detail = !role ? 'Set up this machine as a leader or a node.' :
-    local ? lead ? 'This machine keeps your fleet settings.' : 'Ready to join a fleet.' :
-    !status.online ? 'Looking for your fleet…' :
-    status.active ? 'Current leader · ' + status.active : 'Shebang Connect is the backup.';
-  const controls = [];
-  if (!direct.joined && !direct.members.length) {
-    if (st.connected && native) controls.push(btn('laptop', 'Change role', { class: compact, 'data-open-connect': 'true' }));
-    else controls.push(btn('pencil', role ? 'Change role' : 'Choose role', { class: compact, onclick: choose }));
+  group.append(identityCard(null, status.online && status.active ? 'Linked to ' + status.active : 'Looking for your fleet',
+    status.online ? 'Connected directly without Shebang Connect.' : 'Your apps are still running.', btn('x', 'Leave', { class: compact, onclick: async () => {
+      if (!await confirmDialog({ title: 'Leave this fleet?', preview: connectRoute('This machine', false, false, true, status.active ?? 'Fleet'), words: 'Your apps will keep running.',
+        act: 'Leave', danger: true })) return;
+      try { await changeFleet({ action: 'leave', confirm: true }); refresh(); } catch (e) { report(e); }
+    } })));
+  if (direct.conflict) group.append(identityCard(icon('alert', 20), 'Both leaders changed preferences',
+    'Choose the copy to keep.', ...[true, false].map(keepLocal => btn('check', keepLocal ? 'This copy' : 'Primary copy',
+      { class: compact, onclick: async () => {
+        try { await changeFleet({ action: 'resolve', keepLocal }); refresh(); } catch (e) { report(e); }
+      } }))));
+  if (direct.pending) group.append(h('small', { class: 'muted' }, 'Changes will sync when the primary leader returns.'));
+  if (lead) {
+    const address = h('input', { type: 'url', value: direct.address || '', required: true, placeholder: 'https://backup.example.com' });
+    group.append(h('details', { class: 'connect-manual', open: !direct.address },
+      h('summary', {}, 'Backup address'), h('label', { class: 'field' }, h('span', {}, 'Address other devices use to reach this machine'), address),
+      btn('check', 'Save address', { class: compact, onclick: async () => {
+        if (!address.reportValidity()) return;
+        try { await changeFleet({ action: 'standby', address: address.value }); refresh(); } catch (e) { report(e); }
+      } })));
   }
-  if (lead && !direct.joined) controls.push(btn('plus', 'Invite a device', { class: compact, onclick: invite }));
-  if (local && !direct.members.length) controls.push(btn('network', 'Join a leader', { class: compact, onclick: join }));
-  group.append(identityCard(icon(lead ? 'network' : 'server', 23), title, detail, ...controls));
-  const facts = [];
-  if (status.mesh || status.offered.mesh) facts.push(settingFact('Mesh', status.mesh || 'Hosted here'));
-  if (status.proxy || status.offered.proxy) facts.push(settingFact('Web proxy', status.proxy || status.web?.domain || 'Hosted here'));
-  if (facts.length) group.append(h('div', { class: 'leader-facts' }, facts));
-  if (status.hostMesh) {
-    const address = status.hostMesh;
-    const start = btn('network', 'Host Mesh', { class: compact, onclick: async () => {
-      const server = new URL(address);
-      if (!await confirmDialog({ title: 'Host Mesh here?', act: 'Host',
-        words: ['Mesh devices must reach WireGuard at ', notable(server.hostname), ' over ', notable('UDP port 51820'), '. Only Mesh-enabled tubs connect.'] })) return;
-      start.disabled = true;
-      try {
-        await api('PUT', '/v1/mesh/head', { kind: 'own', host: server.hostname, port: 51820, publicUrl: address, enable: true });
-        refresh();
-      } catch (e) { report(e); }
-      finally { start.disabled = false; }
-    } });
-    group.append(identityCard(icon('route', 20), 'Host your fleet’s Mesh', 'Use this leader for private connections.', start));
-  } else if (status.meshReady) {
-    const enable = btn('network', 'Use Mesh', { class: compact, onclick: async () => {
-      if (!await confirmDialog({ title: 'Turn on Mesh?', act: 'Turn on',
-        words: 'Choose tubs on their pages. Mesh prefers your leaders.' })) return;
-      enable.disabled = true;
-      try { await api('PUT', '/v1/mesh/head', { kind: 'fleet', enable: true }); refresh(); }
-      catch (e) { report(e); }
-      finally { enable.disabled = false; }
-    } });
-    group.append(identityCard(icon('route', 20), 'Mesh is available', 'Ready to use ' + status.meshReady + '.', enable));
-  }
-  if (status.web?.apps.length) {
-    const addresses = h('details', { class: 'connect-manual leader-apps' },
-      h('summary', {}, 'Web addresses on your leaders'));
-    for (const app of status.web.apps) {
+  group.append(err);
+  return group;
+}
+
+/** Fleet > Network: a second public address for an app, through another machine's reverse proxy.
+ * Nothing shows until one of them offers it. */
+function fleetAddresses() {
+  const box = h('div', { class: 'fleet-addresses' });
+  const err = h('div');
+  const compact = 'btn btn-small';
+  const load = async () => {
+    /** @type {Leadership | undefined} */
+    const status = await api('GET', '/v1/leader').catch(() => undefined);
+    const apps = status?.web?.apps ?? [];
+    box.replaceChildren(...(apps.length ? [moreRows('Web addresses through your fleet', 'A second public address', ...apps.map(app => {
       const name = app.name;
       const on = app.enabled;
-      const next = on ? 'Stop sharing' : 'Use leader';
-      const button = btn(on ? 'x' : 'globe', next, { class: compact, 'aria-label': next + ' · ' + name,
+      const button = btn(on ? 'x' : 'globe', on ? 'Stop sharing' : 'Share', { class: compact, 'aria-label': (on ? 'Stop sharing ' : 'Share ') + name,
         disabled: !on && !app.available, onclick: async () => {
           if (!await confirmDialog({
-            title: [on ? 'Remove the leader address of' : 'Share publicly', name],
+            title: [on ? 'Remove the fleet address of' : 'Share publicly', name],
             words: on ? 'Your original web address stays available.' :
-              'The new public leader address skips existing sign-in rules. The original stays.',
-            act: on ? next : 'Share', danger: on,
+              'The new public address skips existing sign-in rules. The original stays.',
+            act: on ? 'Stop sharing' : 'Share', danger: on,
           })) return;
           button.disabled = true;
-          try { await change({ action: 'publish', name, enabled: !on, confirm: true }); refresh(); }
-          catch (e) { report(e); }
+          try { await changeFleet({ action: 'publish', name, enabled: !on, confirm: true }); err.replaceChildren(); await load(); }
+          catch (e) { err.replaceChildren(errorBox(e)); }
           finally { button.disabled = false; }
         } });
       const link = app.url && /^https:\/\//.test(app.url)
         ? out(app.url, { class: compact, 'aria-label': 'Open ' + name }, icon('external', 16), 'Open') : null;
       const line = !on ? 'Original address' : link && app.url ? bare(app.url) :
-        app.available ? 'Using the original address until HTTPS is ready.' : 'Waiting for a leader or public address.';
-      addresses.append(identityCard(icon('box', 18), name, line, ...(link ? [link] : []), button));
-    }
-    group.append(addresses);
-  }
-  if (!mapped && canDisconnect(status)) {
-    group.append(h('details', { class: 'connect-manual' }, h('summary', {}, 'Direct devices · ' + direct.members.length),
-      direct.members.map(member => identityCard(icon('server', 18), member.name,
-        member.role === 'leader' ? 'Backup leader' : 'Node',
-        iconBtn('x', 'Disconnect ' + member.name, { onclick: () => disconnectMember(member, refresh).catch(report) })))));
-  }
-  if (direct.joined) {
-    if (lead) {
-      const address = h('input', { type: 'url', value: direct.address || '', required: true, placeholder: 'https://backup.example.com' });
-      group.append(h('details', { class: 'connect-manual', open: !direct.address },
-        h('summary', {}, 'Backup address'), h('label', { class: 'field' }, h('span', {}, 'How other devices reach this leader'), address),
-        btn('check', 'Save address', { class: compact, onclick: async () => {
-          if (!address.reportValidity()) return;
-          try { await change({ action: 'standby', address: address.value }); refresh(); } catch (e) { report(e); }
-        } })));
-    }
-    if (direct.conflict) group.append(identityCard(icon('alert', 20), 'Both leaders changed preferences',
-      'Choose the copy to keep.', ...[true, false].map(keepLocal => btn('check', keepLocal ? 'This copy' : 'Primary copy',
-        { class: compact, onclick: async () => {
-          try { await change({ action: 'resolve', keepLocal }); refresh(); } catch (e) { report(e); }
-        } }))));
-    if (direct.pending) group.append(h('small', { class: 'muted' }, 'Changes will sync when the primary leader returns.'));
-    group.append(btn('x', 'Leave direct fleet', { class: compact, onclick: async () => {
-      if (!await confirmDialog({ title: 'Leave this fleet?', preview: connectRoute(title, false, false, true, status.active ?? 'Tub leader'), words: 'Your apps will keep running.',
-        act: 'Leave', danger: true })) return;
-      try { await change({ action: 'leave', confirm: true }); refresh(); } catch (e) { report(e); }
-    } }));
-  }
-  group.append(err);
-  return group;
+        app.available ? 'Using the original address until HTTPS is ready.' : 'Waiting for another machine or a public address.';
+      return minorRow(name, line, ...(link ? [link] : []), button);
+    })), err] : []));
+  };
+  void load();
+  return box;
+}
+
+/** @param {FleetConnection} st */
+const remoteAllows = (st) => st.fullAvailable
+  ? 'Anyone signed in to Tubs Desktop with your Shebang account can access this machine’s dashboard, files and terminals. Shebang Connect can read the traffic it relays.'
+  : 'See this machine in Fleet, and start or stop its tubs.';
+
+/** Agreeing is pressing the button these words sit beside. @param {string} before */
+const termsLine = (before) => h('p', { class: 'muted small' }, before + ' you agree to the ',
+  h('button', { type: 'button', class: 'linkish', onclick: () => termsDialog(() => {}, true) }, 'Shebang services terms'), '.');
+
+/** First-run setup: remote control starts on, and leaving the step asks Shebang for the one approval it needs.
+ * Off, or where Shebang can't sign in, setup goes on without it.
+ * @param {FleetConnection} st @param {() => void} changed */
+function remoteChoice(st, changed) {
+  const here = shebangHere();
+  const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: here,
+    'aria-label': 'Allow remote control', onchange: () => { note.hidden = !sw.checked; changed(); } }));
+  const next = 'Next, approve remote control in Shebang.';
+  const note = st.agreed ? h('p', { class: 'muted small' }, next) : termsLine(next + ' By continuing,');
+  const el = h('div', { class: 'setup-remote' }, here
+    ? identityCard(null, 'Allow remote control', remoteAllows(st), sw)
+    : identityCard(null, 'Allow remote control', 'Approving here requires HTTPS or localhost. You can turn it on later in Fleet → Connect.'), ...(here ? [note] : []));
+  return { el, on: () => sw.checked,
+    off() { sw.checked = false; note.hidden = true; changed(); },
+    /** Where Shebang asks, and where it comes back to. @param {'#/' | '#/welcome/2'} back @returns {Promise<string>} */
+    async approval(back) {
+      const reply = await api('POST', '/v1/connect/sign-in', { scope: 'manage', back, agree: !st.agreed,
+        ...(st.agreed ? {} : { terms: termsVersion }), ...(st.viewAvailable ? { view: true } : {}) });
+      if (!reply?.url) throw Error('Check your connection and try again.');
+      return reply.url;
+    } };
 }
 
 /** The owner's fleet choices: one switch, for being in Fleet and usable from it.
@@ -13697,22 +13807,16 @@ function connectCard(inst, computer, link) {
   const s = fold('cloud', inst.leaderAvailable ? 'Connect' : 'Shebang Connect');
   const name = inst.name || (computer ? 'This computer' : 'This machine');
   s.body.classList.add('connect-body');
-  // This only decides when to ask. The server verifies the exact Serve
-  // address, proxy and owner session. A refusal shows the private-only card.
-  const canCheckConnect = document.documentElement.hasAttribute('data-wording') ||
-    ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ||
-    (location.protocol === 'https:' && location.hostname.endsWith('.ts.net'));
   const useDesktop = document.documentElement.dataset.tubsDesktop === 'true';
   const pic = banner(s, 'ship');
-  const privateOnly = () => {
+  // An older Tubs, drawn by a newer Desktop, takes this only from the machine itself.
+  const older = () => {
     pic.set(false);
     s.status('');
-    const at = inst.privateDashboard;
-    s.body.replaceChildren(identityCard(null, 'Remote access', at ? 'Open the private address to change this setting.' : 'Change this in Tubs Desktop or at localhost.',
-      ...(at ? [out(at + '/#/fleet/connect', { class: 'btn btn-small' }, 'Open private address')] : [])));
+    s.body.replaceChildren(identityCard(null, 'Remote access', 'Update Tubs or open the dashboard at localhost on this machine.'));
   };
-  if (!(inst.canManageFleet ?? canCheckConnect)) {
-    privateOnly();
+  if (inst.canManageFleet === false) {
+    older();
     return s.el;
   }
   let reading = false;
@@ -13728,16 +13832,19 @@ function connectCard(inst, computer, link) {
     s.status(st.retiring ? 'Disconnecting' : !st.connected ? '' : !st.enabled
       ? 'Visible only' : st.online ? '' : 'Connecting', st.connected ? 'ok' : 'off');
     const rows = h('div', { class: 'connect-rows' });
-    const direct = leader?.direct.joined;
-    const controls = leader && leadershipPanel(leader, st, useDesktop, () => { previous = ''; void refresh(); }, !!link?.show);
-    if (direct || !inst.connectAvailable && controls) {
-      s.body.replaceChildren(controls || '', error);
-      s.status(leader?.online ? 'Direct' : 'Looking for leader', leader?.online ? 'ok' : 'off');
+    const again = () => { previous = ''; void refresh(); };
+    if (leader?.direct.joined) {
+      s.body.replaceChildren(directFleet(leader, again), error);
+      s.status(leader.online ? '' : 'Reconnecting', leader.online ? 'ok' : 'off');
       return;
     }
-    s.body.replaceChildren(rows, ...(controls ? [controls] : []), error);
+    const direct = leader ? directLinks(leader, again) : [];
+    s.body.replaceChildren(rows, error);
+    if (!inst.connectAvailable) {
+      rows.append(...direct);
+      return;
+    }
     if (st.retiring) {
-      controls?.remove();
       rows.append(identityCard(null, 'Leaving Fleet',
         'Remote access has stopped. This machine leaves Fleet when it reconnects.'));
       return;
@@ -13745,10 +13852,11 @@ function connectCard(inst, computer, link) {
     // The guest never receives a Desktop bearer. A trusted user gesture
     // opens the same native sheet used by the Fleet and Connect tabs.
     if (useDesktop) {
-      rows.append(identityCard(null, 'Control this machine remotely',
+      rows.append(identityCard(null, 'Allow remote control',
         !st.connected ? 'Off. It is not in Fleet.' : st.enabled ? 'On.' : 'Visible in Fleet. Remote control is off.',
         btn('laptop', st.connected ? 'Manage access' : 'Set up Connect',
           { class: 'btn btn-small', 'data-open-connect': 'true' })));
+      if (direct.length) rows.append(moreRows('Other ways to connect', '', ...direct));
       return;
     }
     const change = async (/** @type {'manage'|'hide'} */ scope) => {
@@ -13758,15 +13866,14 @@ function connectCard(inst, computer, link) {
       try {
         if (scope === 'manage') {
           const reply = await api('POST', '/v1/connect/sign-in', { scope, agree: !st.agreed, ...(st.agreed ? {} : { terms: termsVersion }),
-            ...(st.viewAvailable ? { view: true } : {}),
-            ...(!st.connected && leader?.role ? { role: leader.role } : {}) });
+            ...(st.viewAvailable ? { view: true } : {}) });
           if (reply?.url) location.assign(reply.url);
           return;
         }
         if (!await confirmDialog({
           title: ['Turn off', 'Connect'],
           preview: connectRoute(name, computer, false, true),
-          words: ['Remote sessions and shared connections end now, and this machine leaves Fleet. If it is your last connected machine, tunnels close too. Tubs keep running. You can turn it back on ', notable('only from here'), '.'],
+          words: 'Remote sessions and shared connections end now, and this machine leaves Fleet. If it is your last connected machine, tunnels close too. Tubs keep running. To turn it back on, open this dashboard without Connect.',
           act: 'Turn off', danger: true,
         })) return;
         const next = await api('POST', '/v1/connect', { scope });
@@ -13781,23 +13888,19 @@ function connectCard(inst, computer, link) {
     };
     const on = st.connected && st.enabled;
     const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: on,
-      'aria-label': 'Control this machine remotely', onclick: (/** @type {MouseEvent} */ event) => {
+      'aria-label': 'Allow remote control', onclick: (/** @type {MouseEvent} */ event) => {
         event.preventDefault();
         void change(on ? 'hide' : 'manage');
       } });
     // What turning it on allows is said before it is on, and stays there while it is.
-    const allows = st.fullAvailable
-      ? 'Anyone using your Shebang account in Tubs Desktop can use this dashboard, files and terminals. Shebang Connect can read traffic it relays.'
-      : 'See this machine in Fleet, and start or stop its tubs.';
-    rows.append(identityCard(null, 'Control this machine remotely',
+    const allows = remoteAllows(st);
+    rows.append(identityCard(null, 'Allow remote control',
       on && !st.online ? 'Connecting…' : !st.connected || on ? allows
         : `Visible in Fleet. Remote control is off.${st.fullAvailable ? ' Once on: ' + allows : ''}`, sw));
     if (st.connected && !on) rows.append(minorRow('Leave Fleet', '', btn('x', 'Leave', { class: 'btn btn-small', onclick: () => change('hide') })));
-    if (!st.connected && leader?.role) rows.append(h('p', { class: 'muted small' }, leader.role === 'leader'
-      ? 'This leader keeps a copy of your device list and synced preferences.' : 'This machine tries your leaders first, then Shebang.'));
-    if (!st.agreed) rows.append(h('p', { class: 'muted small' }, 'By turning this on you agree to the ',
-      h('button', { type: 'button', class: 'linkish', onclick: () => termsDialog(() => {}, true) }, 'Shebang services terms'), '.'));
-    rows.append(moreRows('Another way to connect', '', h('a', { href: '/v1/remote-dashboard' }, 'Open manual approval')));
+    if (!st.agreed) rows.append(termsLine('By turning this on,'));
+    rows.append(moreRows('Other ways to connect', '', minorRow('Manual approval', 'Approve with a one-time code from dash.tubs.dev.',
+      h('a', { class: 'btn btn-small', href: '/v1/remote-dashboard' }, 'Open')), ...direct));
   };
   let timer = 0;
   const schedule = (/** @type {FleetConnection} */ st) => {
@@ -13830,7 +13933,7 @@ function connectCard(inst, computer, link) {
       previous = next;
       schedule(st);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) return privateOnly();
+      if (err instanceof ApiError && err.status === 403) return older();
       s.status('Unavailable');
       previous = '';
       s.body.replaceChildren(identityCard(null, 'Connect is unavailable', 'Check that Connect is enabled on this machine.',
@@ -14089,10 +14192,11 @@ async function settingsSections(redraw, o = {}) {
   const sec = (id, make, half) => (want(id) ? [{ id, el: make(), ...(half ? { half } : {}) }] : []);
   // What is used least sits last on its page.
   const pages = [
-    { id: 'general', title: 'General', icon: 'gear', about: 'Name, icon and updates', secs: [
+    { id: 'general', title: 'General', icon: 'gear', about: 'Name, icon, updates and features', secs: [
       ...sec('about', () => about.el),
       ...sec('profile', () => profile.el),
       ...sec('updates', () => asFold(updatesCard(facts, scene?.night ?? (() => {})))),
+      ...sec('features', () => asFold(featuresCard())),
       ...sec('source', () => source.el),
     ] },
     { id: 'account', title: 'Account', icon: 'user', about: 'Your sign-in, GitHub and Shebang services', secs: [
@@ -14114,6 +14218,7 @@ async function settingsSections(redraw, o = {}) {
       ...sec('disks', () => asFold(disksCard(false))),
     ] },
     // Fleet's: whatever reaches another machine or person.
+    { id: 'overview', title: 'Overview', icon: 'compass', about: '', secs: sec('overview', () => asFold(fleetOverview())) },
     { id: 'machines', title: 'Machines', icon: 'server', about: '', secs: [
       ...sec('agents', () => agents.el),
       ...(inst.leaderAvailable || inst.connectAvailable || o.open === 'connect' || o.only === 'connect' ? sec('connect', () => asFold(connectCard(inst, desktopOwner, link))) : []),
@@ -14268,6 +14373,8 @@ function instanceScene(inst) {
   let tubs = null;
   /** @type {Record<string, number> | null} */
   let days = null;
+  /** @type {{ since: string | null, bytesOut: number | null, visitors: number | null, days: { day: string, bytesOut: number, visitors: number }[] } | null} */
+  let totals = null;
   let nightly = false, weekAt = 0, daysTo = -1;
   const load = async () => {
     const old = performance.now() - weekAt > 600_000 || !weekAt;
@@ -14275,24 +14382,28 @@ function instanceScene(inst) {
     // Counted again when something changed.
     const recount = old || daysTo !== newestId;
     daysTo = newestId;
-    /** @type {[MachineStatsAnswer | null, Usage | null, Tub[] | null, { days: Record<string, number> } | null]} */
-    const [stats, usage, list, changes] = await Promise.all([
+    /** @type {[MachineStatsAnswer | null, Usage | null, Tub[] | null, { days: Record<string, number> } | null, typeof totals]} */
+    const [stats, usage, list, changes, sums] = await Promise.all([
       api('GET', '/v1/stats?machine=1').catch(() => null),
       old ? api('GET', '/v1/metrics?range=7d').catch(() => null) : null,
       old ? api('GET', '/v1/tubs').catch(() => null) : null,
       recount ? api('GET', '/v1/activity/days?zone=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)).catch(() => null) : null,
+      old ? api('GET', '/v1/analytics/totals').catch(() => null) : null,
     ]);
     if (changes) days = changes.days;
+    if (sums) totals = sums;
     if (usage) week = { at: usage.at, cpu: usage.cpuPercent, step: usage.step };
     if (list) tubs = list.filter((t) => fullTub(t) && placeOf(t) === 'list');
-    const m = stats?.machine, used = m?.memory ? m.memory.totalBytes - m.memory.availableBytes : 0, kept = m?.disk ? m.disk.totalBytes - m.disk.freeBytes : 0;
+    const m = stats?.machine;
+    /** @param {'bytesOut' | 'visitors'} key @param {(n: number) => string} text @param {(n: number) => string} tip */
+    const total = (key, text, tip) => (totals && totals[key] !== null ? { text: text(totals[key]), since: totals.since, days: totals.days.map((d) => ({ day: d.day, n: d[key] })), tip } : null);
     const running = tubs?.filter((t) => t.services.some((x) => x.state === 'running')) ?? [];
     scene.set({
       name: inst.name || 'tubs', version: inst.version, nightly, week,
       uptime: m?.uptimeSeconds != null ? 'Up ' + upFor(m.uptimeSeconds) : '',
       cpu: m?.cpuPercent == null ? null : m.cpuPercent / 100, days,
-      memory: m?.memory ? { share: used / m.memory.totalBytes, of: 'of ' + mem(m.memory.totalBytes) } : null,
-      disk: m?.disk ? { share: kept / m.disk.totalBytes, of: 'of ' + diskSize(m.disk.totalBytes) } : null,
+      served: total('bytesOut', bytes, (n) => bytes(n) + ' served'),
+      visitors: total('visitors', anInt, (n) => `${anInt(n)} ${n === 1 ? 'visitor' : 'visitors'}`),
       tubs: tubs?.length ?? null, marks: running.map((t) => tubMark(t)),
     });
   };
@@ -14389,9 +14500,169 @@ function updateHours(now, save) {
   patches.classList.toggle('gone', !was.automatic);
 }
 
+/**
+ * What a newer tubd still has to restart, from GET /v1/updates. `waiting` is there only when asked for: tubd looks at every tub for it.
+ * @typedef {{ waiting?: { tubs: string[], elsewhere?: boolean, unknown?: boolean }[], restarts?: { running: boolean, tub?: string, failed?: { error: string, tub?: string } } }} Restarts
+ */
+
+/**
+ * Asks before restarting these tubs, each once whatever parts it is in.
+ * @param {{ names: string[], elsewhere: boolean, unknown: boolean }} affected unknown: it can't be told which others it affects
+ * @param {Tub[]} tubs for their icons @param {() => Promise<void>} run
+ */
+function askRestart({ names, elsewhere, unknown }, tubs, run) {
+  const [only = ''] = names;
+  const mark = (/** @type {string} */ name, size = '') => tubMark(tubs.find((t) => t.name === name) ?? { name }, undefined, size);
+  return confirmDialog({
+    title: !names.length ? (unknown ? 'Finish updating now?' : 'Finish updating connections to other machines now?') : names.length === 1 ? `Restart ${only} now?` : `Restart these ${names.length} tubs now?`,
+    // One tub is named in the title already.
+    preview: !names.length ? undefined : names.length === 1 ? h('div', { class: 'ask-tubs' }, mark(only, 'big')) :
+      h('ul', { class: 'ask-tubs' }, names.map((name) => h('li', {}, mark(name), h('span', {}, name)))),
+    words: unknown ? 'Any tub on this or another machine may briefly lose connection.' : elsewhere ? 'Tubs on other machines may briefly lose connection.' : undefined,
+    act: names.length ? 'Restart' : 'Finish update',
+    run,
+  });
+}
+
+/**
+ * The row for those restarts: what needs one, the tub it is at, or what failed. Hidden when there is nothing to say.
+ * They can cut this page's own connection, so while they run the row keeps looking, and no answer only means not yet.
+ * @param {() => HTMLElement | null} next what gets the focus if the row goes away with it
+ * @param {() => void} changed called when `status` may say something else
+ */
+function restartsRow(next, changed) {
+  // The same title and button throughout: words are only read aloud when they change in place, and a new button would lose the focus.
+  const title = h('span', { 'aria-live': 'polite' });
+  const review = btn('refresh', 'Review', { class: 'btn btn-small', onclick: () => ask() });
+  const el = h('div', { class: 'restarts', hidden: true, tabindex: '-1' }, minorRow(title, '', review));
+  /** @type {Restarts} */
+  let now = {};
+  let drawn = '';
+  let following = false, asking = false;
+  /** The timer that takes "Update complete" away, while that shows. @type {ReturnType<typeof setTimeout> | undefined} */
+  let done;
+  const affected = () => ({ names: [...new Set(now.waiting?.flatMap((w) => w.tubs))].sort(), elsewhere: !!now.waiting?.some((w) => w.elsewhere), unknown: !!now.waiting?.some((w) => w.unknown) });
+  /** What the card says of them while it is closed. */
+  let status = '';
+  const running = () => !!now.restarts?.running;
+  /** @param {Restarts} data */
+  const show = (data) => {
+    const ran = running();
+    // What waited before a run says nothing about after it.
+    now = { waiting: data.restarts?.running ? undefined : data.waiting ?? now.waiting, restarts: data.restarts };
+    if (running() || now.restarts?.failed || now.waiting?.length) {
+      clearTimeout(done);
+      done = undefined;
+    } else if (ran && now.waiting) {
+      done = setTimeout(() => {
+        done = undefined;
+        if (el.isConnected) draw();
+      }, 5000);
+    }
+    draw();
+    if (running()) void follow();
+  };
+  const draw = () => {
+    const { names, elsewhere, unknown } = affected();
+    const { tub, failed } = now.restarts ?? {};
+    const hidden = !done && !running() && !failed && !now.waiting?.length;
+    const key = JSON.stringify([hidden, !!done, running(), tub, failed, names, elsewhere, unknown]);
+    if (key !== drawn) {
+      drawn = key;
+      const known = names.length > 0 || elsewhere;
+      const words = done ? 'Update complete' : failed?.tub ? `Couldn’t restart ${failed.tub}` : failed || !known ? 'Couldn’t finish updating' :
+        names.length > 1 ? `${names.length} tubs need a restart to finish updating` : names.length ? `${names[0]} needs a restart to finish updating` : unknown ? 'Finish updating' : 'Finish updating connections to other machines';
+      const held = el.contains(document.activeElement) && (running() || hidden || document.activeElement !== review);
+      const busy = pending(tub ? `Restarting ${tub}…` : 'Finishing update…');
+      busy.removeAttribute('role'); // the title is read aloud already
+      el.hidden = hidden;
+      renew(title, hidden ? null : running() ? busy : failed ? hint(h('span', {}, words), failed.error) : words);
+      setText(/** @type {Element} */ (review.lastElementChild), failed || !known ? 'Try again' : 'Review');
+      review.hidden = running() || !!done;
+      if (held) (hidden ? next() : el)?.focus();
+      status = hidden || done ? '' : running() ? 'Finishing update…' : names.length ? 'Some tubs need restarting' : words;
+      changed();
+    }
+  };
+  const wait = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
+  /** How they go or, with `waiting`, also what waits. A read on a cut connection can hang for minutes. */
+  const read = (waiting = false) => Promise.race([api('GET', waiting ? '/v1/updates?waiting=true' : '/v1/updates').catch(() => null), wait(waiting ? 30_000 : 8000)]);
+  const follow = async () => {
+    if (following) return;
+    following = true;
+    do {
+      await wait(1500);
+      const data = el.isConnected && await read();
+      // At the end, what still waits is looked at once.
+      if (data) show(data.restarts?.running ? data : await read(true) ?? data);
+    } while (running() && el.isConnected);
+    following = false;
+  };
+  /** Restarts what was shown. Says whether tubd refused because more tubs need it now: then that is to be asked. @param {string[]} shown */
+  const start = async (shown) => {
+    try {
+      await api('POST', '/v1/updates/finish', { tubs: shown });
+    } catch (err) {
+      // Its answer can be lost with the connection it cuts.
+      const lost = err instanceof Unreached;
+      const fresh = lost || (err instanceof ApiError && err.status === 409) ? await read(true) : null;
+      if (fresh) show(fresh);
+      if (running() || (lost && fresh?.waiting && !fresh.waiting.length)) return false;
+      if (!fresh || affected().names.every((name) => shown.includes(name))) throw err;
+      return true;
+    }
+    show({ restarts: { running: true } });
+    return false;
+  };
+  const ask = async () => {
+    if (asking) return;
+    asking = true;
+    // Busy until both reads are in: api() would only show it for the first to end.
+    pressed.el = null;
+    review.disabled = true;
+    review.setAttribute('aria-busy', 'true');
+    // The page can be older than what waits.
+    const [fresh, tubs] = await Promise.all([read(true), Promise.race([api('GET', '/v1/tubs').catch(() => null), wait(30_000)])]);
+    review.disabled = false;
+    review.removeAttribute('aria-busy');
+    // A disabled button loses the focus, and the question gives it back to what had it.
+    if (document.activeElement === document.body) review.focus();
+    if (fresh) show(fresh);
+    // Not over another page, when this one was left meanwhile.
+    for (let again = true; again && !running() && el.offsetParent;) {
+      again = false;
+      const { names, ...others } = affected();
+      if (names.length || others.elsewhere) await askRestart({ names, ...others }, tubs ?? [], async () => { again = await start(names); });
+      else again = await start(names).catch((err) => { toast(err instanceof Error ? err.message : String(err), 'bad'); return false; });
+    }
+    asking = false;
+    // The button that had the focus is gone.
+    if (running()) el.focus();
+  };
+  /** @type {Promise<void> | undefined} */
+  let looking;
+  /** What waits now: Settings or its section is opened. */
+  const look = () => (looking ??= read(true).then((data) => {
+    looking = undefined;
+    if (data && !running()) show(data);
+  }));
+  // While they run only the row's own reads count: one the card began before then would say they wait.
+  return { el, running, look, status: () => status, show: (/** @type {Restarts} */ data) => running() || show(data) };
+}
+
 /** @param {() => HTMLElement} facts this instance's own readings @param {(on: boolean) => void} night the channel picked, so the scene above can follow it */
 function updatesCard(facts, night) {
   const s = fold('refresh', 'Updates', false);
+  // Beside what each read draws again, so that it stays in place.
+  const drawn = h('div');
+  const restarts = restartsRow(() => drawn.querySelector(':is(input:checked, button):not(:disabled)'), () => tell());
+  /** What the updater says. An update that is ready, requested or failed comes before restarts that wait. */
+  let own = { text: '', tone: 'off', first: true };
+  const tell = () => {
+    const waits = own.first ? '' : restarts.status();
+    if (own.text) s.status(waits || own.text, waits ? 'warn' : own.tone);
+  };
+  s.body.append(restarts.el, drawn);
   let generation = 0;
   const load = async () => {
     const n = ++generation;
@@ -14405,7 +14676,8 @@ function updatesCard(facts, night) {
       const status = data.pending ? { check: 'Check requested', rollback: 'Rollback requested' }[/** @type {string} */ (data.pending.command)] ?? 'Update requested' :
         r.configured===false ? 'No updater installed' : !data.online ? 'Waiting for the updater' : available ? available + ' is ready' :
         r.message ? 'No update ready' : r.channel === p.channel ? 'Up to date' : 'Not checked yet';
-      s.status(status, data.online ? 'ok' : 'off');
+      own = { text: status, tone: data.online ? 'ok' : 'off', first: !!(data.pending || available || (r.configured !== false && data.online && r.message)) };
+      tell();
       const channels = [['stable', 'Stable Beta'], ['nightly', 'Nightly Beta']];
       /** @param {string} label @param {string[][]} choices @param {string} value */
       const pick = (label, choices, value) => h('select', { 'aria-label': label, disabled: !!data.pending },
@@ -14495,18 +14767,25 @@ function updatesCard(facts, night) {
       sync();
       const picker = choices();
       picker.addEventListener('change', sync);
-      renew(s.body, h('div',{class:'update-panel'},
+      restarts.show(data);
+      renew(drawn, h('div',{class:'update-panel'},
         picker,
         !data.pending && r.configured!==false && data.online && !r.message ? null : h('p',{class:'muted'}, message),
         form,
         save));
       if (data.pending) setTimeout(()=>{ if (s.el.isConnected && generation === n) void load(); },5000);
     } catch {
-      s.status('Unavailable');
-      renew(s.body,btn('refresh','Retry',{class:'btn',onclick:load}));
+      // The restarts can cut the connection for a moment: what is on the card stays.
+      if (restarts.running()) return void setTimeout(() => { if (s.el.isConnected && generation === n) void load(); }, 5000);
+      own = { text: 'Unavailable', tone: 'off', first: true };
+      tell();
+      renew(drawn,btn('refresh','Retry',{class:'btn',onclick:()=>{void restarts.look();return load();}}));
     }
   };
+  s.el.addEventListener('toggle', () => { if (s.el.open) void restarts.look(); });
   void load();
+  // tubd looks at every tub for this, so the closed card asks once and not each time it reads.
+  void restarts.look();
   return s.el;
 }
 
@@ -16840,16 +17119,36 @@ async function showWelcome(step) {
   };
   /** What a step does before moving on (the name step saves the name); false stays. @type {(() => Promise<boolean>) | undefined} */
   let leaving;
+  const open = h('button', { class: 'btn btn-primary', type: 'button', onclick: () => finish() });
+  const openLabel = () => { open.textContent = remote?.on() ? 'Approve with Shebang' : 'Open dashboard'; };
+  /** On the first step of a new setup: remote control, on until switched off. @type {ReturnType<typeof remoteChoice> | undefined} */
+  let remote;
+  /** Asks for the approval remote control needs, after `then`. False when there is nothing to ask.
+   * @param {'#/' | '#/welcome/2'} back @param {() => Promise<unknown>} [then] */
+  const approved = async (back, then) => {
+    if (!remote?.on()) return false;
+    const url = await remote.approval(back);
+    await then?.();
+    location.assign(url);
+    return true;
+  };
   const go = async (/** @type {number} */ n) => {
     if (n > step && leaving && !(await leaving())) return;
+    if (step === 1 && n > 1) {
+      try { if (await approved('#/welcome/2')) return; }
+      catch (err) { remote?.off(); return void toast(err instanceof Error ? err.message : String(err), 'bad'); }
+    }
     if (n < step || !(await unsaved())) location.hash = `#/welcome/${n}`;
   };
   const finish = async () => {
     if ((step === 1 && leaving && !await leaving()) || await unsaved()) return;
+    const done = () => api('POST', '/v1/onboarding');
     try {
-      await api('POST', '/v1/onboarding');
+      if (await approved('#/', done)) return;
+      await done();
       location.hash = '#/';
     } catch (err) {
+      remote?.off();
       toast(err instanceof Error ? err.message : String(err), 'bad');
     }
   };
@@ -16878,7 +17177,10 @@ async function showWelcome(step) {
     const domain = t?.tunnels?.[0]?.domain;
     const identity = welcomeIcon(inst);
     const field = nameInput(inst?.name ?? 'tub', domain, t?.relay, identity);
-    const roles = inst?.canManageFleet && !inst.role ? fleetRoles() : undefined;
+    // Only a new setup starts with remote control on. An existing machine is never switched on without a press.
+    /** @type {FleetConnection | undefined} */
+    const link = inst?.connectAvailable && !inst.onboarded ? await api('GET', '/v1/connect').catch(() => undefined) : undefined;
+    if (link && !link.connected && !link.retiring) remote = remoteChoice(link, () => openLabel());
     const error = h('div');
     // Sent back here because the name is taken (or not allowed) on tubs.dev.
     const problem = sessionStorage.getItem(NAME_PROBLEM);
@@ -16896,7 +17198,6 @@ async function showWelcome(step) {
           await api('PUT', '/v1/instance', { name });
         }
         await identity.save(name);
-        if (roles) await api('POST', '/v1/leader', { action: 'role', role: roles.value() });
         return true;
       } catch (err) {
         error.replaceChildren(errorBox(err));
@@ -16909,7 +17210,7 @@ async function showWelcome(step) {
       { class: 'wizard' },
       h('h1', {}, 'Personalize'),
       h('p', { class: 'lead' }, 'Give your instance a name and an icon you’ll recognize.'),
-      h('form', { class: 'name-card', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), finish()) }, error, field.el, identity.el, roles?.field),
+      h('form', { class: 'name-card', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), finish()) }, error, field.el, identity.el, remote?.el),
     );
   } else if (step === 2) {
     body = h('div', { class: 'wizard' }, h('h1', {}, 'Shebang services'), h('p', { class: 'lead' }, 'Add shared sign-in and private networking to your apps. You can also run Tubs without these services.'), await servicesAgreement());
@@ -16946,10 +17247,11 @@ async function showWelcome(step) {
   const heading = h('div', { class: 'setup-heading' },
     h('span', {}, `Step ${step} of ${WELCOME_STEPS.length}`),
     step === 1 || last ? null : h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: finish }, 'Open dashboard'));
+  openLabel();
   const actions = h('div', { class: 'wizard-nav' },
     step > 1 ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => go(step - 1) }, icon('back', 17), 'Back') : null,
     step === 1 ? h('button', { class:'btn btn-quiet', type:'button', onclick: () => go(2) }, 'Optional setup') : null,
-    step === 1 ? h('button', { class:'btn btn-primary', type:'button', onclick: finish }, 'Open dashboard') :
+    step === 1 ? open :
     last ? h('button', { class: 'btn btn-primary', type: 'button', onclick: finish }, 'Done', icon('check', 17))
       : h('button', { class: 'btn wizard-next btn-primary', type: 'button', onclick: () => go(step + 1) }, 'Next', icon('back', 17)));
   render(h('section', { class: 'setup-shell', 'aria-label': 'Set up Tubs' },
@@ -17378,8 +17680,80 @@ function assistantMarks(tools, name) {
   return marks.length ? marks.map((m) => h('img', { class: `am-mark ${m?.[0]}`, src: `/brands/${m?.[0]}.svg`, alt: m?.[1] ?? '', width: 17, height: 17 })) : [icon('bot', 17)];
 }
 
-/** Agents waiting for approval, then the map of the ones signed in: where they run, what they may open. Refreshes while shown.
- * @param {FleetLink} [link] in Fleet: every machine Tubs is known to run on is on the map too */
+/** Where Tubs is known to run: here, on fleet workers and members, and on the account's other instances.
+ * @param {Instance | undefined} inst @param {ProjectFleet} fleet @param {Leadership | null} [leader] @returns {import('./machines.js').Place[]} */
+const tubsPlaces = (inst, fleet, leader) => [
+  ...inst ? [{ kind: /** @type {const} */ ('here'), name: inst.name || 'tub', profile: inst.profile }] : [],
+  ...(fleet.workers ?? []).map((w) => ({ kind: /** @type {const} */ ('worker'), id: w.id, name: w.name || bare(w.url ?? '').split(/[:/]/)[0] || 'tub',
+    online: w.online, version: w.version, count: w.tubs?.length, profile: w.profile })),
+  ...(leader?.direct.members ?? []).map((m) => ({ kind: /** @type {const} */ ('member'), member: m.id, name: m.name, role: m.role, profile: m.profile })),
+  ...(fleet.instances ?? []).map((x) => ({ kind: /** @type {const} */ ('other'), name: x.name, profile: x.profile })),
+];
+
+/** The picture chosen in Personalize where Tubs runs on this machine. @param {import('./machines.js').Shown} m */
+function machineLook(m) {
+  const look = m.tubs?.kind === 'here' ? m.tubs.profile : safeLook(m.tubs?.profile);
+  return look?.icon || look?.iconUrl ? dashboardMark(look) : null;
+}
+
+/** Fleet's first tab: how the owner's devices connect, in one drawing. It loads and refreshes while shown. */
+function fleetOverview() {
+  const f = fold('compass', 'Overview');
+  const map = fleetMap({ h, icon, look: machineLook, person: (url) => accountPortrait(url), wait: () => skelRows(2) });
+  const err = h('div');
+  f.body.append(err, map.el);
+  /** What was last read. Undefined is still loading, null could not be read. @type {Record<string, any>} */
+  const got = {};
+  /** @param {string} key @param {Promise<any>} asked */
+  const read = async (key, asked) => {
+    try { got[key] = await asked; } catch { got[key] ??= null; }
+    draw();
+  };
+  const draw = () => {
+    if (!got.inst || got.ssh === undefined) return;
+    err.replaceChildren(...(got.ssh ? [] : [errorBox(Error('Tubs couldn’t load your fleet.'))]));
+    /** @type {MeshHeadView | null | undefined} */
+    const head = got.head;
+    const c = head?.choice;
+    map.show({
+      here: /** @type {import('./machines.js').Place} */ (tubsPlaces(got.inst, {})[0]), places: tubsPlaces(got.inst, got.fleet ?? {}, got.leader),
+      machines: got.ssh?.machines ?? [], agents: got.ssh?.agents ?? [], leader: got.leader,
+      tubs: got.tubs, tunnel: got.tunnel, relay: got.relay,
+      net: !head || !c ? head && null : got.net && { on: !!got.inst.mesh?.on || (c.kind === 'own' && head.own.on && !c.paused), kind: c.kind,
+        nodes: got.net.nodes ?? [], tunnels: got.net.tunnels ?? [] },
+    });
+  };
+  /** @returns {Promise<{ nodes?: any[], tunnels?: any[] }>} */
+  const network = async () => {
+    /** @type {[MeshHeadView, Instance]} */
+    const [head, inst] = await Promise.all([api('GET', '/v1/mesh/head'), api('GET', '/v1/instance')]);
+    got.head = head;
+    if (!inst.mesh?.on && !head.own.on) return {};
+    return api('GET', meshAdminHub(head) || '/v1/mesh');
+  };
+  let timer = 0, slow = 0;
+  const load = async () => {
+    clearTimeout(timer);
+    if (!f.el.open || !f.el.isConnected) return;
+    if (!document.hidden) {
+      // These ask other machines, which can take a while to answer.
+      const late = Date.now() - slow > 30_000;
+      if (late) slow = Date.now();
+      await Promise.all([
+        read('inst', api('GET', '/v1/instance')), read('ssh', api('GET', '/v1/ssh')), read('tubs', api('GET', '/v1/tubs')),
+        ...(late ? [read('tunnel', api('GET', '/v1/tunnel')), read('net', network()), read('fleet', api('GET', '/v1/fleet?profiles=true')),
+          read('leader', api('GET', '/v1/leader')), read('relay', api('GET', '/v1/relay/settings'))] : []),
+      ]);
+    }
+    clearTimeout(timer);
+    timer = window.setTimeout(load, 6000);
+  };
+  f.el.addEventListener('toggle', () => { if (f.el.open) void load(); else clearTimeout(timer); });
+  return f.el;
+}
+
+/** Agents waiting for approval, then the machines with the agents on each. Refreshes while shown.
+ * @param {FleetLink} [link] in Fleet: every machine Tubs is known to run on is listed too */
 function agentList(link) {
   /** @type {AgentKey[]} */
   let agents = [];
@@ -17387,8 +17761,6 @@ function agentList(link) {
   let inst;
   /** @type {ProjectFleet} */
   let fleet = {};
-  /** @type {FleetConnection | undefined} */
-  let connect;
   /** @type {Leadership | undefined} */
   let leader;
   let reread = () => {};
@@ -17400,50 +17772,32 @@ function agentList(link) {
     return api('GET', '/v1/fleet?profiles=true').then((f) => { fleet = f; return draw(); }).catch(() => undefined);
   };
   void look();
-  if (link) link.show = (st, lead, again) => { connect = st; leader = lead; reread = again; void draw().catch(() => undefined); };
-  /** @returns {import('./agents-map.js').Place[]} */
-  const places = () => [
-    ...inst ? [{ kind: /** @type {const} */ ('here'), name: inst.name || 'tub', profile: inst.profile }] : [],
-    ...(fleet.workers ?? []).map((w) => ({ kind: /** @type {const} */ ('worker'), id: w.id, name: w.name || bare(w.url ?? '').split(/[:/]/)[0] || 'tub',
-      online: w.online, version: w.version, count: w.tubs?.length, profile: w.profile })),
-    ...(leader?.direct.members ?? []).map((m) => ({ kind: /** @type {const} */ ('member'), member: m.id, name: m.name, role: m.role, profile: m.profile })),
-    ...(fleet.instances ?? []).map((x) => ({ kind: /** @type {const} */ ('other'), name: x.name, profile: x.profile })),
-  ];
-  /** What a machine's card says of the Tubs there. @param {import('./agents-map.js').Place} p */
+  if (link) link.show = (_st, lead, again) => { leader = lead; reread = again; void draw().catch(() => undefined); };
+  const places = () => tubsPlaces(inst, fleet, leader);
+  /** What is said of the Tubs on a machine. @param {import('./machines.js').Place} p */
   const tubsLine = (p) => {
-    const line = (/** @type {string} */ tone, /** @type {string} */ words, /** @type {Node | null} */ go = null) =>
-      h('div', { class: 'am-tubs' }, h('i', { class: tone }), h('span', {}, words), go);
-    if (p.kind === 'here') return { items: [], line: line('ok', 'Dashboard host', connect && !leader?.direct.joined
-      ? h('a', { class: 'am-remote', href: '#/fleet/connect', onclick: () => document.querySelector('[data-section=connect]')?.scrollIntoView({ block: 'nearest' }) },
-        !connect.connected || connect.retiring ? 'Remote control off' : !connect.enabled ? 'Visible only' : connect.online ? 'Remote control on' : 'Connecting…', icon('chevron', 13)) : null) };
     const { member } = p;
     return {
       items: member && leader && canDisconnect(leader) ? [{ icon: 'x', label: 'Disconnect', danger: true, onclick: () =>
         disconnectMember({ id: member, name: p.name }, reread).catch((err) => toast(err instanceof Error ? err.message : String(err), 'bad')) }] : [],
-      line: p.kind === 'worker' && !p.online ? line('warn', 'Tubs isn’t responding')
-        : p.role ? line('ok', p.role === 'leader' ? 'Tubs · Backup leader' : 'Tubs · Fleet node')
-        : p.kind === 'worker' ? line('ok', `Tubs${p.version ? ' ' + p.version : ''} · ${p.count ?? 0} ${p.count === 1 ? 'tub' : 'tubs'}`)
-        : line('off', 'Tubs installed'),
+      ...(p.kind === 'here' ? { words: 'Hosts this dashboard' } : p.kind === 'worker' && !p.online ? { words: 'Offline', tone: 'warn' }
+        : { words: p.role ? p.role === 'leader' ? 'Backup leader' : 'Fleet node' : p.kind === 'worker' ? `${p.count ?? 0} ${p.count === 1 ? 'tub' : 'tubs'}` : 'Tubs installed' }),
     };
   };
-  /** The picture chosen in Personalize where Tubs runs on this machine. @param {import('./agents-map.js').Shown} m */
-  const lookOf = (m) => m.tubs?.kind === 'here' ? m.tubs.profile : safeLook(m.tubs?.profile);
   const asks = h('div', { class: 'agent-list', role: 'group', 'aria-label': 'Waiting for you', 'aria-live': 'polite' });
-  const map = agentsMap({
-    h, api, icon, menu, confirm: confirmDialog,
+  const list = machineList({
+    h, api, icon, menu, dialog, headline, confirm: confirmDialog,
     tip: (el, title, words) => { hint(el, noteBody(title, words)); return el; },
-    look: (m) => { const look = lookOf(m); return look?.icon || look?.iconUrl ? dashboardMark(look) : null; },
+    look: machineLook,
     places, every: !!link, tubs: tubsLine,
     marks: (id, name) => assistantMarks(agents.find((x) => x.id === id)?.tools, name),
     detail: (id) => {
       const k = agents.find((x) => x.id === id);
-      return k ? h('div', { class: 'agent-row' },
-        h('div', { class: 'agent-main' },
-          h('strong', {}, k.name),
-          h('span', { class: 'agent-access muted small' }, icon('shield', 15), grantWords(k.grant))),
-        h('span', { class: 'agent-used muted small' }, k.lastUsedAt ? `Used ${ago(k.lastUsedAt)}` : 'Never used'),
-        accessNow?.mode === 'full' ? null : h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => grantDialog(k, draw) }, 'Change'),
-        h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke')) : null;
+      return k ? [h('div', { class: 'mc-grant' },
+        h('div', {}, h('strong', {}, 'Tubs permissions'), h('small', {}, accessNow?.mode === 'full' ? 'Full access' : grantWords(k.grant))),
+        accessNow?.mode === 'full' ? null : h('button', { class: 'btn btn-small', type: 'button', onclick: () => grantDialog(k, draw) }, 'Change')),
+      h('div', { class: 'mc-end' }, h('small', {}, k.lastUsedAt ? `Used ${ago(k.lastUsedAt)}` : 'Never used'),
+        h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke'))] : [];
     },
     copyFix: (m) => {
       const ask = m.os === 'macos' ? 'Turn on Remote Login on this Mac, or show me where to switch it on.' : 'Turn on the SSH server on this machine. If you have to install it, allow keys only, not passwords.';
@@ -17452,7 +17806,7 @@ function agentList(link) {
     },
   });
   const none = h('p', { class: 'muted small agent-none', hidden: true }, 'No agents connected.');
-  const box = h('div', { class: 'agents-box' }, asks, map.el, none);
+  const box = h('div', { class: 'agents-box' }, asks, list.el, none);
   let asked = '';
   const draw = async () => {
     /** @type {[PendingLogin[], AgentKey[], Access]} */
@@ -17475,8 +17829,8 @@ function agentList(link) {
           h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => answerRequest(k, false, draw) }, 'Refuse'),
           h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => answerRequest(k, true, draw) }, 'Give it'))));
     }
-    // The minute matters, not the second: the row under the map says when each was last used.
-    await map.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools]), connect, leader?.direct]));
+    // The minute matters, not the second: the popup says when each was last used.
+    await list.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools]), leader?.direct]));
   };
   draw().catch((err) => box.replaceChildren(errorBox(err)));
   const timer = setInterval(() => {

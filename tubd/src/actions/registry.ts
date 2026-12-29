@@ -35,8 +35,6 @@ export interface CallCtx {
   onPrivateDash: boolean;
   /** It came through the owner's Tubs Desktop, so its address is only meaningful on their computer. */
   linked?: boolean;
-  /** This request arrived over a route that accepts private owner fleet changes. */
-  privateConnect?: boolean;
   header(name: string): string | undefined;
   cookie(name: string): string | undefined;
   /** A raw body, for actions that take one (`body: 'raw'`). */
@@ -77,6 +75,8 @@ export interface Action<S extends Shape = Shape> {
   body?: 'raw';
   /** The most a JSON body can be, in bytes (default 64 KiB). */
   maxBody?: number;
+  /** The module it belongs to (src/modules/): it answers only while that one is on. */
+  module?: string;
   run(input: Infer<S>, ctx: CallCtx, deps: HandlerDeps): Promise<unknown> | unknown;
 }
 
@@ -93,29 +93,61 @@ interface Compiled {
   params: string[];
 }
 
+function compile(a: Action): Compiled {
+  const params: string[] = [];
+  const re = new RegExp(
+    '^' +
+      a.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:([a-zA-Z]+)(\\\*)?/g, (_m, p: string, rest?: string) => {
+        params.push(p);
+        // :name is one path segment; :name* is the rest of the path, slashes and all.
+        return rest ? '(.+)' : '([^/]+)';
+      }) +
+      '$',
+  );
+  return { action: a, re, params };
+}
+
 export class Registry {
-  readonly actions: readonly Action[];
-  private readonly compiled: Compiled[];
-  private readonly byId = new Map<string, Action>();
+  private compiled: Compiled[] = [];
+  private byId = new Map<string, Action>();
 
   constructor(actions: readonly Action[]) {
-    this.actions = actions;
-    this.compiled = actions.map((a) => {
-      const params: string[] = [];
-      const re = new RegExp(
-        '^' +
-          a.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:([a-zA-Z]+)(\\\*)?/g, (_m, p: string, rest?: string) => {
-            params.push(p);
-            // :name is one path segment; :name* is the rest of the path, slashes and all.
-            return rest ? '(.+)' : '([^/]+)';
-          }) +
-          '$',
-      );
-      return { action: a, re, params };
-    });
+    this.use(actions);
+  }
+
+  get actions(): readonly Action[] {
+    return this.compiled.map((c) => c.action);
+  }
+
+  /** The actions with a module's changed for these, in the place its old ones had. */
+  private changed(module: string, actions: readonly Action[]): Action[] {
+    const all = [...this.actions], mine = actions.map((a) => ({ ...a, module }));
+    const at = all.findIndex((a) => a.module === module);
+    const rest = all.filter((a) => a.module !== module);
+    return at < 0 ? [...rest, ...mine] : [...rest.slice(0, at), ...mine, ...rest.slice(at)];
+  }
+
+  /** Throws when a module's actions wouldn't fit beside the others. */
+  check(module: string, actions: readonly Action[]): void {
+    this.fit(this.changed(module, actions));
+  }
+
+  /** Puts a module's actions in place of the ones it had. */
+  replace(module: string, actions: readonly Action[]): void {
+    this.use(this.changed(module, actions));
+  }
+
+  private use(actions: readonly Action[]): void {
+    this.byId = this.fit(actions);
+    this.compiled = actions.map(compile);
+    this.sorted = undefined;
+  }
+
+  private fit(actions: readonly Action[]): Map<string, Action> {
+    const byId = new Map<string, Action>();
     for (const a of actions) {
-      if (this.byId.has(a.id)) throw new Error(`two actions are called ${a.id}`);
-      this.byId.set(a.id, a);
+      if (byId.has(a.id)) throw new Error(`two actions are called ${a.id}`);
+      byId.set(a.id, a);
     }
     const routes = new Set<string>();
     for (const a of actions) {
@@ -123,6 +155,7 @@ export class Registry {
       if (routes.has(key)) throw new Error(`two actions answer ${a.method} ${a.path}`);
       routes.add(key);
     }
+    return byId;
   }
 
   get(id: string): Action | undefined {
@@ -155,8 +188,9 @@ export class Registry {
     return this.sorted;
   }
 
+  /** From its own path: a request may still be coming in for an action that was replaced meanwhile. */
   paramsOf(a: Action): string[] {
-    return this.compiled.find((c) => c.action === a)!.params;
+    return compile(a).params;
   }
 
   /** Reads and checks an action's input from its path, query and body. */
@@ -166,6 +200,7 @@ export class Registry {
 
   /** The catalogue as GET /v1/actions publishes it. */
   describe(a: Action): ActionInfo {
+    const params = this.paramsOf(a);
     return {
       id: a.id,
       method: a.method,
@@ -175,7 +210,7 @@ export class Registry {
       ...(a.done ? { done: a.done } : {}),
       doc: a.doc,
       input: jsonSchema(a.input),
-      where: Object.fromEntries(Object.entries(a.input).map(([k, f]) => [k, f.in ?? (this.paramsOf(a).includes(k) ? 'path' : a.method === 'GET' || a.method === 'DELETE' ? 'query' : 'body')])),
+      where: Object.fromEntries(Object.entries(a.input).map(([k, f]) => [k, f.in ?? (params.includes(k) ? 'path' : a.method === 'GET' || a.method === 'DELETE' ? 'query' : 'body')])),
       ...(a.sensitive ? { sensitive: a.sensitive === true ? true : 'depends' } : {}),
       ...(a.destructive ? { destructive: true } : {}),
       ...(a.body ? { body: a.body } : {}),

@@ -22,6 +22,9 @@
 //   mesh-own    as (none), with this instance as its own mesh head: codes, networks, rules
 //   network-public as mesh-own, with Shebang running MQTT and TURN, opened from the public address
 //   mesh-join   as (none), with the tubs on a head another instance runs
+//   restarts-*  as (none), after a newer tubd started: waiting (six tubs, and other machines), one
+//               (only notes), long (a long name), elsewhere (only other machines), unknown, running, failed,
+//               asked (as waiting, in an agent's popup)
 //   slow        as (none), but the lists take a long time to answer (the loading placeholders)
 //   term-fail   as (none), but a terminal is refused (an image without a shell)
 //   no-limits   as (none), on a host where limits can't be set (Docker's cgroupfs driver)
@@ -88,6 +91,19 @@ function envOf(name: string, reveal: boolean) {
     : [{ key: 'PORT', value: '3000', plain: true }];
   const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal || 'plain' in v ? { value: v.value } : {}), ...('plain' in v ? { plain: true } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}), ...('shared' in v && v.shared ? { shared: true } : {}) }));
   return { vars: out, missing: out.filter((v) => v.needed && !v.set).map((v) => v.key) };
+}
+
+/** What a newer tubd left to restart: six tubs in two parts, one of them in both, or one tub, or none here, or it can't be told. What waits is said only when asked. */
+function restartsOf(mode: string, asked: boolean) {
+  const waiting = !mode.startsWith('restarts-') ? [] :
+    mode === 'restarts-one' ? [{ part: 'gateway', tubs: ['notes'] }] :
+    mode === 'restarts-long' ? [{ part: 'networks', tubs: ['photographs-of-the-whole-family1', 'notes'] }] :
+    mode === 'restarts-elsewhere' ? [{ part: 'head', tubs: [], elsewhere: true }] :
+    mode === 'restarts-unknown' ? [{ part: 'gateway', tubs: ['notes'] }, { part: 'relay', tubs: [], elsewhere: true, unknown: true }] :
+    [{ part: 'addresses', tubs: ['beadreader', 'notes', 'sonarr'], elsewhere: true }, { part: 'gateway', tubs: ['flashdeck', 'jellyfin', 'notes', 'radarr'] }];
+  const restarts = mode === 'restarts-running' ? { running: true, tub: 'jellyfin' } :
+    { running: false, ...(mode === 'restarts-failed' ? { failed: { tub: 'jellyfin', error: 'gateway: jellyfin: mesh sidecar not refreshed: no space left on device' } } : {}) };
+  return { ...(asked ? { waiting } : {}), restarts };
 }
 
 function tasksOf(name: string) {
@@ -526,6 +542,7 @@ export interface MockOptions {
 
 /** What an agent brought to the owner, in each ask-… state. */
 const ASKS: Record<string, { title: string; why: string; quiet?: boolean; steps: Record<string, unknown>[] }> = {
+  'restarts-asked': { title: 'Updates', why: 'Two of your tubs lost their mesh connection.', steps: [{ type: 'card', card: 'updates', title: 'Updates' }] },
   'ask-github': { title: 'GitHub', why: 'GitHub signed out, so notes can’t deploy.', steps: [{ type: 'card', card: 'github', title: 'GitHub' }] },
   // Closed a moment ago, so it waits to be opened.
   'ask-quiet': { title: 'GitHub', why: 'GitHub signed out, so notes can’t deploy.', quiet: true, steps: [{ type: 'card', card: 'github', title: 'GitHub' }] },
@@ -545,7 +562,7 @@ function sshFleet(mode: string) {
   type M = { id: string; name: string; user: string; os: string; kind: string; root: boolean; docker: boolean; sshd: boolean; seenAt: string; waiting: boolean; instance?: string };
   type A = { id: string; name: string; machine?: string; off?: string; was?: string; state: string; access: Record<string, { ssh: boolean; sudo: boolean }> };
   const machine = (n: number, name: string, more: Partial<M> = {}): M => ({ id: mid(n), name, user: 'braven', os: 'linux', kind: 'server', root: false, docker: false, sshd: true, seenAt: new Date().toISOString(), waiting: false, ...more });
-  if (mode === 'fresh') return { machines: [] as M[], agents: [] as A[], removed: [] as M[] };
+  if (mode === 'fresh' || mode === 'fleet-none') return { machines: [] as M[], agents: [] as A[], removed: [] as M[] };
   const machines = [
     machine(1, 'braven-agents', { docker: true, instance: 'here' }), machine(2, 'macbook', { os: 'macos', kind: 'laptop' }),
     machine(3, 'vault', { user: 'root', root: true }), machine(4, 'workshop', mode === 'agents-looks' ? { instance: 'w' } : {}),
@@ -628,7 +645,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     ],
     usedBy: { clerk: ['flashdeck'], custom: ['notes'] },
   };
-  const activity = [
+  const activity: { id: number; at: string; actor: string; agent?: string; summary: string; tub?: string; feature?: string; ok: boolean; error?: string; ms: number }[] = [
     { id: 4, at: ago(60_000), actor: 'agent', agent: 'claude@braven-agents', summary: 'Exported notes', tub: 'notes', ok: true, ms: 2_210 },
     { id: 3, at: ago(120_000), actor: 'agent', summary: 'Deployed flashdeck', tub: 'flashdeck', ok: true, ms: 48_211 },
     { id: 2, at: ago(3_600_000), actor: 'owner', summary: 'Gave chiambucket-archive another address', tub: 'chiambucket-archive', ok: false, error: 'that address is taken', ms: 310 },
@@ -660,6 +677,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   const sourceWas = new Map<string, unknown>();
   /** The dashboard at <name>.tubs.dev as a second address, switched on, until the page is opened again. */
   const relayDash = new Map<string, boolean>();
+  /** Whether the CDN is on, once a test has changed it. Off in the cdn-off… states, unable to start in cdn-failed. */
+  const cdnOn = new Map<string, boolean>();
+  const features = (mode: string) => {
+    const on = cdnOn.get(mode) ?? !mode.startsWith('cdn-off'), failed = on && mode === 'cdn-failed';
+    return [{ id: 'cdn', title: 'CDN & Functions', on, state: failed ? 'failed' : on ? 'on' : 'off', ...(failed ? { reason: 'Port 7072 is already in use.' } : {}), ...(on && !failed && mode !== 'empty' ? { losing: '6 links' } : {}) }];
+  };
   /** What an agent asked the owner for, per ask-… state, until the page is opened again. */
   const asks = new Map<string, Record<string, unknown> & { results: unknown[] }>();
   const askOf = (mode: string) => {
@@ -669,7 +692,6 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   };
   /** The mesh switch for every tub, per state, until the page is opened again. */
   const leftFleet = new Set<string>();
-  const fleetRoles = new Map<string, string>();
   const fleetLinks = new Map<string, { connected: boolean, enabled: boolean, agreed: boolean }>();
   const meshAll = new Map<string, boolean>();
   const heads = new Map<string, Record<string, unknown>>();
@@ -797,20 +819,18 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/leader') {
         if (req.method === 'POST') {
           const input = await body();
-          if (input.action === 'role') fleetRoles.set(mode, String(input.role));
           if (input.action === 'remove') leftFleet.add(mode + input.id);
           if (input.action === 'invite') return json(200, { invitation: 'https://studio.example.com/#tub-leader=example' });
         }
-        const host = mode === 'fleet-host' || mode === 'fleet-capable';
+        const host = mode === 'fleet-host' || mode === 'fleet-all';
         const standby = mode === 'fleet-backup' || mode === 'fleet-conflict';
-        const joined = standby || mode === 'fleet-joined' || mode === 'fleet-proxy' || mode === 'fleet-use';
+        const joined = standby || mode === 'fleet-joined' || mode === 'fleet-proxy';
         const connected = ['connect-show', 'connect-manage', 'connect-starting', 'workspace-linked'].includes(mode);
         const source = joined ? 'direct' : connected ? 'connect' : 'local';
-        const role = fleetRoles.get(mode) ?? (host || standby ? 'leader' : joined || connected ? 'node' : undefined);
+        const role = host || standby || connected ? 'leader' : joined ? 'node' : undefined;
         return json(200, { role, source, online: true, active: source === 'local' ? undefined : 'studio',
-          offered: { mesh: mode === 'fleet-host', proxy: mode === 'fleet-host' },
-          mesh: joined && mode !== 'fleet-use' ? 'studio' : undefined,
-          meshReady: mode === 'fleet-use' ? 'studio' : undefined, hostMesh: mode === 'fleet-capable' ? 'https://studio.example.com' : undefined,
+          offered: { mesh: mode === 'fleet-host' || mode === 'fleet-all', proxy: mode === 'fleet-host' || mode === 'fleet-all' },
+          mesh: joined ? 'studio' : undefined,
           proxy: mode === 'fleet-proxy' ? 'studio' : undefined,
           web: host ? { domain: 'studio.example.com', apps: [] } : mode === 'fleet-proxy' ? { apps: [
             { name: 'notes', enabled: true, available: true, url: 'https://fleet-notes-0123456789abcdef.example.com' },
@@ -823,7 +843,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       if (p === '/v1/connect' || p === '/v1/connect/sign-in') {
         const link = fleetLinks.get(mode) ?? { connected: ['connect-show', 'connect-manage', 'connect-starting', 'workspace-linked'].includes(mode),
-          enabled: mode === 'connect-manage' || mode === 'connect-starting', agreed: mode !== 'connect-off' };
+          enabled: mode === 'connect-manage' || mode === 'connect-starting', agreed: mode !== 'connect-off' && !fresh(mode) };
         if (req.method === 'POST') {
           const input = await body();
           if (input.scope === 'hide' || input.scope === 'revoke') {
@@ -834,7 +854,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
             link.enabled = input.scope === 'manage';
           }
           fleetLinks.set(mode, link);
-          if (p === '/v1/connect/sign-in') return json(200, { url: '/?mock-connected=1#/fleet/connect' });
+          if (p === '/v1/connect/sign-in') return json(200, { url: '/?mock-connected=1' + (input.back ?? '#/fleet/connect') });
         }
         return json(200, { ...link, fullAvailable: true, online: link.enabled && mode !== 'connect-starting', retiring: mode === 'connect-retiring' });
       }
@@ -844,7 +864,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         kind: 'owner', username: 'sam@example.com', shebangEmail: 'sam@example.com', methods: { password: false, sherlock: true },
       });
       if (p === '/v1/session' && ownerState(mode)) return json(200, ownerState(mode)!.session);
-      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false } });
+      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, modules: { cdn: features(mode)[0]!.state } });
       if (p === '/v1/instance' && req.method === 'PUT') {
         const b = await body();
         if (b.name === 'www') return json(409, { error: 'www is reserved; choose another name' });
@@ -858,6 +878,21 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         }
         return json(200, { ...dashAddr(mode), ...(typeof b.name === 'string' ? { name: b.name } : {}), ...(typeof b.dashboardPublic === 'boolean' ? { public: b.dashboardPublic } : {}) });
       }
+      if (p === '/v1/modules') {
+        if (mode === 'cdn-off-late') await new Promise((r) => setTimeout(r, 1200));
+        return json(200, features(mode));
+      }
+      if (p === '/v1/modules/cdn') {
+        // Long enough to see it happen.
+        if (mode === 'cdn-off-slow') await new Promise((r) => setTimeout(r, 20_000));
+        const { on } = await body();
+        if (mode.endsWith('-unsaved')) return json(500, { error: 'No space left on the disk.' });
+        if (on && mode === 'cdn-failed') return json(500, { error: 'CDN & Functions didn’t start. Port 7072 is already in use.' });
+        cdnOn.set(mode, !!on);
+        if (mode === 'cdn-shared') activity.unshift({ id: activity[0]!.id + 1, at: new Date().toISOString(), actor: 'owner', summary: `Turned ${on ? 'on' : 'off'} cdn`, feature: 'cdn', ok: true, ms: 12 });
+        return json(200, features(mode)[0]);
+      }
+      if (p === '/v1/cdn' && features(mode)[0]!.state !== 'on') return json(409, { error: 'CDN & Functions is off. Turn it on in Settings or with module.set.' });
       if (p === '/v1/cdn') return json(200, mode === 'empty' ? { origin: 'https://cdn-demo.example.com', folders: [], colors: {}, items: [] } : { origin: 'https://cdn-demo.example.com', folders: ['guide', 'guide/images', 'press', 'press/2026', 'press/2026/logos', 'press/drafts'], colors: { press: '#4d9de0', 'press/2026': '#ff6fae', 'press/drafts': '#3ddc97' }, items: [
         { id:'1', kind:'page', path:'guide/index.html', folder:'guide', bytes:14230, refs:['guide/images/cover.webp','guide/layout.css','api/greeting'] },
         { id:'2', kind:'function', path:'api/greeting', folder:'guide', bytes:116, refs:[] },
@@ -878,8 +913,9 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/updates') return json(200, {
         version:'0.67.0', online:mode!=='updates-offline', policy:{channel:mode==='nightly'?'nightly':'stable',automatic:true,start:18,end:20},
         pending:mode==='updates-queued'?{command:'update'}:undefined,
-        report:mode==='updates-offline'?undefined:{channel:'stable',configured:true,available:mode==='healthy'?undefined:'0.68.0',previous:'0.66.0',
-          projects:{notes:'Stable Beta'},history:[{at:Date.now()-3600000,text:'Controller updated to 0.67.0'}]}
+        report:mode==='updates-offline'?undefined:{channel:'stable',configured:true,available:mode==='healthy'||mode.startsWith('restarts-')?undefined:'0.68.0',previous:'0.66.0',
+          projects:{notes:'Stable Beta'},history:[{at:Date.now()-3600000,text:'Controller updated to 0.67.0'}]},
+        ...restartsOf(mode, u.searchParams.get('waiting') === 'true'),
       });
       if (p === '/v1/instance') {
         const a = consent(mode);
@@ -887,11 +923,11 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const name = fresh(mode) ? 'sunny-tubs' : mode === 'project-profiles' ? 'tubs' : d.name;
         const profile = mode === 'instance-image' ? { iconUrl: '/favicon.svg' } : mode === 'agents-looks' ? { icon: 'anchor', color: '#22a7e3' } :
           mode === 'project-profiles' ? { iconUrl: '/brands/nightly.svg' } : undefined;
-        return json(200, { version: '0.67.0', uptimeSeconds:900000, ...(mode === 'network-public' ? { privateDashboard: 'https://tub.example.ts.net:7070' } : {}), leaderAvailable: /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode), canManageFleet: mode === 'network-public' ? false : /^(connect-|fleet-|workspace|fresh$)/.test(mode) || undefined, role: fleetRoles.get(mode), connectAvailable: !mode.startsWith('relay-'),
+        return json(200, { version: '0.67.0', uptimeSeconds:900000, leaderAvailable: /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode), canManageFleet: mode === 'connect-older' ? false : /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode) || undefined, connectAvailable: !mode.startsWith('relay-'),
           directoryId: (fleetLinks.get(mode)?.connected ?? mode === 'connect-show') ? 'i_aaaaaaaaaaaaaaaaaaaa' : undefined, profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a, ...(oldTerms(mode) ? { outdated: true } : {}) }, mesh: meshStatus(mode) });
       }
       const savedHead = heads.get(mode);
-      const ownHead = meshStatus(mode).on && (savedHead ? savedHead.kind === 'own' : ['network-public', 'mesh-enforced', 'mesh-private', 'mesh-own', 'mesh-placed', 'mesh-routed', 'mesh-matching'].includes(mode));
+      const ownHead = meshStatus(mode).on && (savedHead ? savedHead.kind === 'own' : ['network-public', 'fleet-all', 'mesh-enforced', 'mesh-private', 'mesh-own', 'mesh-placed', 'mesh-routed', 'mesh-matching'].includes(mode));
       if (p === '/v1/core') return json(200, fresh(mode) || mode === 'empty' ? [] : ownHead ? [...core,
         { id: 'tubd-abc123-hub', kind: 'mesh', label: 'WireGuard agent for this mesh head', image: 'shebang-tubs/mesh-hub:local', state: 'running', status: 'Up 3 days' },
       ] : core);
@@ -1046,6 +1082,13 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         for (const x of fleet.agents) { delete x.access[gone!]; if (x.machine === gone) Object.assign(x, { machine: undefined, off: gone, was: name, state: 'off', access: {} }); }
         return json(200, {});
       }
+      const revoked = req.method === 'DELETE' && /^\/v1\/agents\/([a-f0-9]{8})$/.exec(p)?.[1];
+      if (revoked) {
+        const fleet = sshNow.get(mode) ?? sshFleet(mode);
+        sshNow.set(mode, fleet);
+        fleet.agents = fleet.agents.filter((a) => a.id !== revoked);
+        return json(200, {});
+      }
       // The connect code the Connect an agent text carries (made up), and a new one.
       if (p === '/v1/agents/connect') return json(200, { code: req.method === 'POST' ? 'tubc_N3wC0deN3wC0deN3wC0deN3wC0deN3wC' : 'tubc_xK9pQ2mVb7sLr4TyWn8eHj3uZa6cFd1G', createdAt: ago(86_400_000) });
       // Shared keys: one kept and used, one kept and unused, one a tub waits for.
@@ -1095,7 +1138,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       // Where the mesh lives: shebang's hub, this instance's own head, or another instance's.
       if (p === '/v1/relay/apps') return json(200,[{name:'jellyfin',hosted:false,provider:'SMTP',services:['email']},{name:'beadreader',hosted:false,provider:'Resend',services:['email']},{name:'notes',hosted:false,grant:'abc',services:['mqtt','turn'],usage:{clients:3,published:1284,issued:8}},{name:'flashdeck',hosted:true,grant:'def',services:['mqtt','turn','email'],usage:{logins:2,sessions:3,kbps:500,emails24h:16,inboxes:2}}]);
-      if (p === '/v1/relay/sharing' || (p==='/v1/relay/settings' && mode.startsWith('sharing-'))) {
+      if (p === '/v1/relay/sharing' || (p==='/v1/relay/settings' && (mode.startsWith('sharing-') || mode === 'fleet-all'))) {
         const b=req.method==='POST'?await body():{};
         const host='relay.example.com';
         const guest=mode==='sharing-guest'||b.kind==='claim';
@@ -1170,7 +1213,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           address: '100.96.0.5', network: 'home', online: true, createdAt: ago(86400000), rxBytes: 0, txBytes: 0 }],
       });
       if (p === '/v1/mesh/head/hub') return json(200, {
-        ...(['mesh-private','mesh-hosted'].includes(mode)?{connect:true,tunnels:[{id:'t-studio',instructions:'# Notes\nUse HTTPS on port 443.',peerInstructions:'# Studio workstation\nSSH is available on port 22.',name:'Studio link',photo:'/brands/shebang.svg',online:true,
+        ...(['mesh-private','mesh-hosted','fleet-all'].includes(mode)?{connect:true,tunnels:[{id:'t-studio',instructions:'# Notes\nUse HTTPS on port 443.',peerInstructions:'# Studio workstation\nSSH is available on port 22.',name:'Studio link',photo:'/brands/shebang.svg',online:true,
           links:[{key:'node:n3',name:'notes-tub'}],inbound:['443/tcp'],outbound:['22/tcp'],remote:[{type:'Device',name:'workstation',devices:[{name:'workstation',address:'100.96.32.9'}]}]}]}:{}),
         limits: { machines: 10, ...(mode === 'mesh-hosted' ? { rateKbps: 10000 } : {}) },
         ...(mode === 'mesh-placed' ? { layout: { 'net:tubs': { x: 0, y: 0 }, 'net:default': { x: 456, y: 0 },
@@ -1185,11 +1228,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         rules: [{ id: 'r3', viaHub: mode === 'mesh-routed', from: 'node:notes-tub', to: 'node:laptop', ports: ['80/tcp', '443/tcp'] },
           { id: 'r4', viaHub: mode === 'mesh-routed', from: 'node:laptop', to: 'node:notes-tub', ports: mode === 'mesh-matching' ? ['443/tcp', '80/tcp'] : ['22/tcp'] },
           { id: 'r1', from: 'default', to: 'tubs', ports: ['any'] }, { id: 'r2', from: 'node:laptop', to: 'cameras', ports: ['554/tcp', '80/tcp'] }],
-        nodes: ['laptop', 'nas', 'notes-tub', 'jellyfin-tub', 'photos-friend', 'homepage-tub'].map((name, i) => ({
+        // fleet-all: the MacBook an agent runs on is on the network too.
+        nodes: ['laptop', 'nas', 'notes-tub', 'jellyfin-tub', 'photos-friend', 'homepage-tub', ...(mode === 'fleet-all' ? ['macbook'] : [])].map((name, i) => ({
           id: 'n' + (i + 1), name, localTub: i === 2 ? 'notes' : undefined, tubInstance: i === 4 ? 'studio' : undefined, kind: 'device', network: i < 2 ? 'default' : 'tubs',
           address: i < 2 ? '100.96.16.' + (i + 1) : '100.96.17.' + (i - 1),
           look: i === 2 ? { icon: 'notebook-pen', color: '#f5d547' } : i === 3 ? { iconUrl: '/favicon.svg' } : i === 5 ? { icon: 'house', color: '#60e6b2' } : undefined,
-          disabled: mode === 'mesh-placed' && i === 1, deviceType: i < 2 ? 'external' : 'tub', os: i ? 'linux' : 'darwin', online: i !== 1,
+          disabled: mode === 'mesh-placed' && i === 1, deviceType: i < 2 || i === 6 ? 'external' : 'tub', os: i % 6 ? 'linux' : 'darwin', online: i !== 1,
           createdAt: ago(86400000), rxBytes: 0, txBytes: 0,
         })),
       });
@@ -1252,6 +1296,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const t = tunnel(mode, consent(mode) === true);
         return json(200, { ...t, dashboardAddress: { ...t.dashboardAddress, host: `${t.dashboardAddress.name}.${String(domain)}` } });
       }
+      if (mode === 'fleet-none' && p === '/v1/tunnel') return json(200, { enabled: false, connect: true });
       if (p === '/v1/tunnel') {
         const on = relayNow.get(mode);
         const shown = mode === 'web-relay' && on === false ? 'web-own' : mode === 'web-extra' && on ? 'web-extra-on' : mode;
@@ -1377,9 +1422,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         }));
       }
       if (p === '/v1/tubs' && mode === 'healthy') return json(200, [all.jellyfin, all.sonarr]);
+      // A new instance, set up and linked to nothing.
+      if (mode === 'fleet-none' && p === '/v1/fleet') return json(200, { workers: [], instances: [] });
+      if (mode === 'fleet-none' && p === '/v1/tubs') return json(200, []);
       if (p === '/v1/fleet') return json(200, {
         workers: [{ name: 'office', online: true, id: 'w', version: '0.67.0', profile: { icon: 'building-2', color: '#62b2ff' },
-          tubs: [{ name: 'notes-db', mesh: 'notes-db-office' }, { name: 'notes-print', mesh: 'notes-print-office' }] }],
+          tubs: [{ name: 'notes-db', mesh: 'notes-db-office' }, { name: 'notes-print', mesh: 'notes-print-office', ...(mode === 'fleet-all' ? { publicUrl: 'https://print.office.example', services: [{ service: 'web', state: 'running', health: '', exitCode: 0 }] } : {}) }] }],
         instances: [{ name: mode === 'agents-looks' ? 'vault' : 'cabin', profile: { icon: 'trees', color: '#c5a0ff' } }],
       });
       if (p === '/v1/projects') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [notesProject]);
@@ -1405,6 +1453,15 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
             return { name: t.name, hostnames, off: r.off, ...(r.source && r.totals ? { visitors24h: r.totals.visitors, pageviews24h: r.totals.pageviews, live: r.live?.visitors ?? 0 } : {}), ...tr };
           }),
         });
+      }
+      if (p === '/v1/analytics/totals') {
+        if (mode === 'no-stats') return json(200, { since: null, bytesOut: null, visitors: null, days: [] });
+        if (fresh(mode)) return json(200, { since: null, bytesOut: 0, visitors: 0, days: [] });
+        const days = Array.from({ length: 30 }, (_, i) => {
+          const at = Date.now() - (29 - i) * 86_400_000, wave = (1.2 + Math.sin(i / 4.5)) * ([0, 6].includes(new Date(at).getUTCDay()) ? 0.6 : 1) * (0.75 + ((i * 7919) % 97) / 194);
+          return { day: new Date(at).toISOString().slice(0, 10), bytesOut: Math.round(wave * 6.1e9), visitors: Math.round(wave * 210 + ((i * 31) % 17) * 9) };
+        });
+        return json(200, { since: '2026-08-14', bytesOut: 1.32e12, visitors: 48_213, days });
       }
       if (p === '/v1/analytics/traffic') {
         if (!anTrafficOf(mode) || mode === 'fresh' || mode === 'empty') return json(200, { traffic: anTrafficOf(mode), series: [], tubs: [] });

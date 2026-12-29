@@ -29,7 +29,9 @@ import { JsonHubHost } from '../../mesh/src/host.ts';
 import { HttpError } from '../../mesh/src/http.ts';
 import { Hub, HUB_DEFAULTS } from '../../mesh/src/hub.ts';
 import { ClientBuilds, createHubAgentHandler, hubOwnerRoutes, hubPublicRoutes } from '../../mesh/src/hub-routes.ts';
-import { run as defaultRun } from './run.ts';
+import type { Holds } from './parts/hold.ts';
+import { NotHere, orRunning, type Wanted } from './parts/wanted.ts';
+import { run as defaultRun, unlessMissing } from './run.ts';
 import { meshTopology, type HubJoin, type HubMeshApi, type MeshList } from './shebang-services.ts';
 import { connectNetwork } from './docker-net.ts';
 
@@ -77,7 +79,11 @@ export interface HeadDeps {
   ownerName: () => string;
   /** A small subnet for the head's network when tubd makes it (src/subnets.ts); absent, Docker picks one. */
   subnet?: () => Promise<string>;
+  /** Keeps a running agent on its image until the owner agrees to a newer one; without it the agent is replaced at once. */
+  holds?: Holds;
   meshRoot?: string;
+  /** The installed parts, for a tubd that carries neither the agent's image nor the clients (src/parts/slim.ts). */
+  parts?: Wanted;
   run?: typeof defaultRun;
   /** The agent's listener inside tubd (default 7174; 0 picks one, for tests). */
   agentPort?: number;
@@ -87,7 +93,7 @@ export class MeshHead {
   private readonly deps: HeadDeps;
   private readonly run: typeof defaultRun;
   private readonly root: string;
-  readonly builds: ClientBuilds;
+  private clientBuilds?: { dir: string; builds: ClientBuilds };
   private host?: JsonHubHost;
   private db?: DatabaseSync;
   private hubObj?: Hub;
@@ -100,7 +106,6 @@ export class MeshHead {
     this.deps = deps;
     this.run = deps.run ?? defaultRun;
     this.root = deps.meshRoot ?? MESH_ROOT;
-    this.builds = new ClientBuilds(path.join(this.root, 'dist'));
   }
 
   private get dir(): string {
@@ -115,9 +120,22 @@ export class MeshHead {
     return `tubd-${this.deps.id()}-head`;
   }
 
-  /** The client builds in tubd's image, which the head hands out and its own tubs' sidecars are built from. */
+  /** The client builds, which the head hands out and its own tubs' sidecars are built from. Throws while they are still on their way. */
   get clientDir(): string {
-    return path.join(this.root, 'dist');
+    return this.deps.parts ? this.deps.parts.clients() : path.join(this.root, 'dist');
+  }
+
+  /** What is in clientDir; nothing while that is still on its way. */
+  get builds(): ClientBuilds {
+    let dir;
+    try {
+      dir = this.clientDir;
+    } catch (err) {
+      if (err instanceof NotHere) return new ClientBuilds();
+      throw err;
+    }
+    if (this.clientBuilds?.dir !== dir) this.clientBuilds = { dir, builds: new ClientBuilds(dir) };
+    return this.clientBuilds!.builds;
   }
 
   /** The hub, while the head is on. */
@@ -134,10 +152,12 @@ export class MeshHead {
   /**
    * Turns the head on with these settings, or brings it in line with new ones:
    * the hub's state is read once and kept, the agent is (re)made when its port
-   * or image changed. Safe to call again at every start.
+   * or image changed (a new image waits for the owner, with holds). Safe to call again at every start.
+   * A running agent stays on its image while the wanted one is missing, unless this is to `finish` its restart.
    */
-  async start(s: HeadSettings, dashboardUrl?: () => string): Promise<void> {
+  async start(s: HeadSettings, dashboardUrl?: () => string, finish = false): Promise<void> {
     if (!this.deps.self) throw new HttpError(501, 'a mesh head needs tubd to run in Docker');
+    const image = finish ? await this.agentImage() : undefined;
     const cfg = { ...HUB_DEFAULTS, prefix: HEAD_PREFIX, get publicUrl() { return dashboardUrl ? dashboardUrl() : s.publicUrl.replace(/\/$/, ''); }, endpoint: s.endpoint, rateKbps: 0, maxNodes: s.maxDevices ?? DEFAULT_HEAD_DEVICES };
     if (!Number.isInteger(cfg.maxNodes) || cfg.maxNodes < 1 || cfg.maxNodes > MAX_HEAD_DEVICES)
       throw new HttpError(400, 'Maximum devices must be between 1 and ' + MAX_HEAD_DEVICES);
@@ -177,7 +197,7 @@ export class MeshHead {
     }
     this.settings = { ...s, maxDevices: cfg.maxNodes, publicUrl: cfg.publicUrl };
     try {
-      await this.ensureAgent(s.port, secret);
+      await this.ensureAgent(s.port, secret, image);
       this.lastError = undefined;
     } catch (err) {
       this.lastError = (err as Error).message;
@@ -189,6 +209,7 @@ export class MeshHead {
   async stop(): Promise<void> {
     this.settings = undefined;
     await this.run('docker', ['rm', '-f', this.container]).catch(() => undefined);
+    this.deps.holds?.pick('head', this.container, undefined, '');
     if (this.listener) await new Promise<void>((r) => this.listener!.close(() => r()));
     this.listener = undefined;
     if (this.sweeper) clearInterval(this.sweeper);
@@ -228,8 +249,9 @@ export class MeshHead {
     return made;
   }
 
-  /** The agent's image: built from mesh/agent.Dockerfile, one tag per recipe. */
+  /** The agent's image: the installed part's, or built from mesh/agent.Dockerfile, one tag per recipe. */
   private async agentImage(): Promise<string> {
+    if (this.deps.parts) return this.deps.parts.image('head');
     const { createHash } = await import('node:crypto');
     const h = createHash('sha256');
     for (const f of ['agent.Dockerfile', 'package.json', 'src/hub-agent.ts', 'src/hub-render.ts']) h.update(await readFile(path.join(this.root, f)));
@@ -240,7 +262,7 @@ export class MeshHead {
   }
 
   /** The head's network (made if missing), with tubd on it, and the agent on it with the right port and image. */
-  private async ensureAgent(port: number, secret: string): Promise<void> {
+  private async ensureAgent(port: number, secret: string, given?: string): Promise<void> {
     const net = this.network;
     const exists = await this.run('docker', ['network', 'inspect', '--format', '{{.Id}}', net]).then(() => true, () => false);
     if (!exists) {
@@ -249,10 +271,14 @@ export class MeshHead {
     }
     const on = await this.run('docker', ['inspect', '--format', `{{if index .NetworkSettings.Networks "${net}"}}yes{{end}}`, this.deps.self!]).then((o) => o.trim() === 'yes', () => false);
     if (!on) await connectNetwork((args) => this.run('docker', args), net, this.deps.self!, { alias: CONTROL_ALIAS });
-    const image = await this.agentImage();
+    const { image, missing } = given ? { image: given, missing: false } : await orRunning(this.agentImage(), this.container, (args) => this.run('docker', args));
     const want = `${image} ${port}`;
-    const have = await this.run('docker', ['inspect', '--format', '{{index .Config.Labels "tubd.mesh-head.want"}} {{.State.Status}}', this.container]).then((o) => o.trim(), () => '');
-    if (have === `${want} running`) return;
+    const have = await this.run('docker', ['inspect', '--format', '{{index .Config.Labels "tubd.mesh-head.want"}} {{.State.Status}}', this.container]).then((o) => o.trim(), unlessMissing);
+    const [runs = '', onPort, state] = have.split(' ');
+    const running = state === 'running' && onPort === String(port);
+    // Another port needs a new container anyway, so it takes the new image too.
+    const keep = missing ? image : this.deps.holds?.pick('head', this.container, running ? { running, image: runs } : undefined, image) ?? image;
+    if (running && runs === keep) return;
     await this.run('docker', ['rm', '-f', this.container]).catch(() => undefined);
     await this.run('docker', [
       'run', '-d', '--name', this.container, '--restart', 'unless-stopped',
@@ -282,6 +308,8 @@ export class MeshHead {
       if (url.pathname.startsWith('/hub/v1/')) throw new HttpError(503, 'Mesh head is unavailable. Retry shortly.');
       return false;
     }
+    // A download or an install script without the clients would be a broken one.
+    if (/^\/(hub\/dl|[ja])\//.test(url.pathname)) void this.clientDir;
     if (url.pathname === '/hub/dl/SHA256SUMS') res.setHeader('X-Tubs-Head', this.deps.ownerName());
     if (url.pathname.startsWith('/j/') && !this.hub.cfg.publicUrl) throw new HttpError(409, 'Publish the dashboard or set a custom mesh address first');
     return hubPublicRoutes(this.hub, this.builds, req, res, url, method);
@@ -305,6 +333,7 @@ export class MeshHead {
   async bundledClient() {
     const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
     const file = 'shebang-mesh-linux-' + arch;
+    void this.clientDir;
     const sha256 = (await this.builds.get())[file];
     if (!sha256) throw new HttpError(501, 'This Tubs build does not include the Mesh client.');
     return { url: 'local:' + file, sha256 };

@@ -12,7 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { allowed, type Caller } from './access.ts';
-import { errorReply, type HandlerDeps } from './api.ts';
+import { errorReply, subject, type HandlerDeps } from './api.ts';
 import { tempDir } from './archive.ts';
 import { registry } from './actions/catalog/index.ts';
 import { fill, isReply, sensitiveFor, type Action, type CallCtx, type Reply } from './actions/registry.ts';
@@ -28,7 +28,6 @@ Changes leave receipts the owner sees. If a tool is missing or refused, your acc
 Do things yourself. Ask questions in your own chat. Only when the owner has to do something in Tubs (sign in to GitHub, enter a key), call ui_show to open that card in front of them, then ui_request_get with wait. Don't tell them where to click.`;
 
 export const toolName = (id: string): string => id.replace(/[.-]/g, '_');
-const byTool = new Map(registry.actions.map((a) => [toolName(a.id), a]));
 
 interface McpContext {
   deps: HandlerDeps;
@@ -121,10 +120,11 @@ function mode(ctx: McpContext) {
   return ctx.deps.settings?.access ?? 'scoped';
 }
 
-/** The tools this caller may use: the actions its access allows. */
+/** The tools this caller may use: the actions its access allows, without those of a feature that is off. */
 export function tools(ctx: McpContext): object[] {
   return registry.actions
-    .filter((a) => a.id !== 'actions.list' && allowed(mode(ctx), ctx.caller, { group: a.group, sensitive: a.sensitive === true }, ctx.caller.agent?.grant).ok)
+    .filter((a) => a.id !== 'actions.list' && allowed(mode(ctx), ctx.caller, { group: a.group, sensitive: a.sensitive === true }, ctx.caller.agent?.grant).ok
+      && !(a.module && ctx.deps.modules?.off(a.module)))
     .map((a) => ({
       name: toolName(a.id),
       title: fill(a.title, {}).replace(/\s+/g, ' ').trim() || a.id,
@@ -143,15 +143,15 @@ const RAW_FIELDS = {
 type ToolResult = { content: object[]; isError?: boolean; structuredContent?: unknown };
 
 async function call(tool: string, args: Record<string, unknown>, ctx: McpContext): Promise<ToolResult> {
-  const a = byTool.get(tool);
+  const a = registry.actions.find((x) => toolName(x.id) === tool);
   if (!a) return fail(`no tool named ${tool}`);
   const began = Date.now();
   let input: Record<string, unknown> = {};
-  let receipt: { summary: string; tub?: string } | undefined;
+  let receipt: { summary: string; tub?: string; feature?: string } | undefined;
   let result: ToolResult;
   try {
     const gate = allowed(mode(ctx), ctx.caller, { group: a.group, sensitive: false }, ctx.caller.agent?.grant);
-    if (a.method !== 'GET') receipt = { summary: fill(a.done ?? a.title, args), ...(a.path.startsWith('/v1/tubs/:name') && typeof args.name === 'string' ? { tub: args.name } : {}) };
+    if (a.method !== 'GET') receipt = { summary: fill(a.done ?? a.title, args), ...subject(a, args) };
     if (!gate.ok) throw new TubError(403, gate.reason);
     input = readArgs(a.input, args);
     if (sensitiveFor(a, input)) {

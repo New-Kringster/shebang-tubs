@@ -19,7 +19,7 @@ add sign-in to any tub without asking you for keys.
 ## Desktop and headless setup
 
 The [Desktop development build](desktop/README.md) can run private apps here
-or deploy them to another machine. **Full Tubs → Set up Docker** installs a
+and manage your other machines. **Full Tubs → Set up Docker** installs a
 background Docker Engine. You can also keep using an existing local engine.
 **Remote control** skips Docker setup. Both modes include Fleet for managing
 other Desktops and headless installations. For a new Linux server, use the
@@ -44,6 +44,9 @@ LAN only), choose sign-in providers, connect GitHub, and copy the
 instructions for your agents. All but the name can be skipped, and all are
 in Settings later. The dashboard deploys, exports, starts, stops and
 deletes tubs, shows their logs, and lists the agents you let in.
+
+To update, run `git pull`, then repeat the same command with `--build`. Don't install
+the files under Releases. tubd downloads those parts itself.
 
 tubd listens on `127.0.0.1:7070`; tubs get host ports from 20000-20999. To use
 the dashboard from other machines on your network, start it with

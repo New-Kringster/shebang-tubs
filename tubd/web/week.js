@@ -7,7 +7,7 @@ export const WEEK = 7 * 24 * 3600_000;
 /** Where everything stands on a card this size, in CSS pixels. @param {number} width @param {number} [height] */
 export function layout(width, height) {
   const phone = width < 560, wide = width >= 860;
-  const tall = height ?? (phone ? 650 : wide ? 600 : 684);
+  const tall = height ?? (phone ? 666 : wide ? 600 : 700);
   const size = phone ? 158 : wide ? 250 : 210;
   // The surface at 0% and at the top of the scale.
   const [low, high] = phone ? [352, 262] : [tall * 0.575, tall * 0.4];
@@ -43,6 +43,23 @@ export function weekLevels(week, columns, end, top) {
     level[x] = a.v + (b.v - a.v) * t;
   }
   return level;
+}
+
+/**
+ * The last `count` days of a total, oldest first and ending today, each as a
+ * share of the busiest. Days before counting began are missing, not empty.
+ * They are UTC days, as tubd counts them.
+ * @param {{ day: string, n: number }[]} days @param {string | null} since the first day counted @param {number} count @param {Date} [today]
+ * @returns {{ date: Date, n: number | null, share: number | null }[]}
+ */
+export function dayBars(days, since, count, today = new Date()) {
+  const of = new Map(days.map((d) => [d.day, d.n]));
+  const bars = Array.from({ length: count }, (_, i) => {
+    const date = new Date(today.getTime() - (count - 1 - i) * 86_400_000), key = date.toISOString().slice(0, 10);
+    return { date, n: since && key >= since ? of.get(key) ?? 0 : null };
+  });
+  const most = Math.max(1, ...bars.map((b) => b.n ?? 0));
+  return bars.map((b) => ({ ...b, share: b.n === null ? null : b.n / most }));
 }
 
 /**

@@ -200,6 +200,12 @@ describe('over HTTP', () => {
     assert.deepEqual((await call(owner(), 'GET', '/v1/ui/requests')).body, []);
   });
 
+  it('the Updates card can be asked for by the restarts it finishes', async () => {
+    const { who } = await agent();
+    const asked = await call(who, 'POST', '/v1/ui/requests', { card: 'updates', needs: 'updates.finish', why: 'two tubs still run the older gateway' });
+    assert.equal(asked.status, 200, JSON.stringify(asked.body));
+  });
+
   it('what its access does not cover is allowed, and full access covers more', async () => {
     const narrow = await agent(['apps'], false);
     assert.equal((await call(narrow.who, 'POST', '/v1/ui/requests', { card: 'snapshots', why: 'x' })).status, 200);

@@ -121,6 +121,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `analytics.traffic`: The last 24 hours through tubd's Caddy: {traffic (on), series: requests and 5xx errors per hour, tubs: [{tub, requests, visitors, bytesOut, s5xx, bots}] busiest first}.
 
+### `GET /v1/analytics/totals`
+
+`analytics.totals`: Every tub together, deleted ones too, since this instance began counting: {since (first day, or null), bytesOut, visitors (null when nothing counts them), days: [{day, bytesOut, visitors}] for the last 30 days, UTC}. A visitor counts once a day for each tub.
+
 ### `GET /v1/stats`
 
 `stats.get`: The machine (CPU, memory, disk, load), each tub, and Docker's own disk use.
@@ -1746,7 +1750,15 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/updates`
 
-`updates.get`: Current daemon, signed release availability, worker progress and queued request.
+`updates.get`: Current daemon, signed release availability, worker progress and queued request. `waiting`, only when asked for, is what a newer daemon left running as it was, because replacing it affects someone: [{part, tubs, elsewhere?, unknown?}], where tubs are the running tubs here that restart or briefly lose their connection, and elsewhere says that other machines are affected too (or that it can't be told). `unknown` means Tubs can't tell which tubs a part affects. Any tub here or elsewhere may lose its connection. It is looked at afresh each time, and left out when it can't be worked out. `restarts` is how finishing them goes: {running, tub?, failed?: {error, tub?}}. tub is the one being restarted now, failed is why the last attempt stopped, until the next one. While it runs, waiting stays what it was when it began.
+
+- `waiting` (boolean, query, optional): also work out what waits for a restart; this looks at every tub
+
+### `POST /v1/updates/finish`
+
+`updates.finish` (destructive): Does every restart in `waiting` (GET /v1/updates), one after another. For agents: ask the owner first, and send the tubs they agreed to in tubs, because without it everything that waits restarts. It answers {started: true} once it has begun, because it can cut the caller's own connection: follow `restarts` in GET /v1/updates. 409 while a tub is busy, when it runs already, or when a tub here that isn't in tubs would restart. It restarts only the tubs found when it was called: one that needs it later is left waiting. The first failure stops it, and another call goes on from there.
+
+- `tubs` (string list, body, optional): the tubs the owner agreed to restart; without it, all that need it
 
 ### `PUT /v1/updates`
 
@@ -2096,6 +2108,29 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 - `id` (string, path): worker instance ID
 - `name` (string, path): tub on the worker
 
+### `GET /v1/ui/requests`
+
+`ui.requests`: For the dashboard: agents' requests waiting for the owner, oldest first, with whether each card step is already done (settled), then apps to set up (tub, steps, saved: the keys Shared keys has, answered with tub.setup.answer). Only the signed-in owner can read it.
+
+### `POST /v1/ui/requests/:id/answer`
+
+`ui.request.answer`: For the dashboard: state open, done or closed, and results, one for each step ({state: "done"}, {state: "skipped"} or null). Only the signed-in owner can.
+
+- `id` (string, path): the request
+- `state` (open | done | closed, body): open, done or closed
+- `results` (any, body, optional): one entry for each step
+
+### `GET /v1/modules`
+
+`module.list`: Lists features you can turn on or off while the rest of Tubs keeps running. Returns [{id, title, on, state, reason?, losing?}]. on is the requested setting. state is off, starting, on, stopping or failed. reason explains a failure. losing describes what stops working if you turn the feature off.
+
+### `PUT /v1/modules/:id`
+
+`module.set`: Turns a feature on or off and waits for the change to finish. Turning it off keeps its files. If the change failed, request the same setting to retry.
+
+- `id` (string, path): the feature, as module.list names it
+- `on` (boolean, body): whether it runs
+
 ### `GET /v1/cdn`
 
 `cdn.list`: Public files, pages, linked paths, stateless functions and expiry dates, with every folder, the colors given to folders and the folder each resource is in.
@@ -2154,15 +2189,3 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 `cdn.delete` (destructive): Remove the file, page or function and stop serving it.
 
 - `id` (string, path): Resource ID
-
-### `GET /v1/ui/requests`
-
-`ui.requests`: For the dashboard: agents' requests waiting for the owner, oldest first, with whether each card step is already done (settled), then apps to set up (tub, steps, saved: the keys Shared keys has, answered with tub.setup.answer). Only the signed-in owner can read it.
-
-### `POST /v1/ui/requests/:id/answer`
-
-`ui.request.answer`: For the dashboard: state open, done or closed, and results, one for each step ({state: "done"}, {state: "skipped"} or null). Only the signed-in owner can.
-
-- `id` (string, path): the request
-- `state` (open | done | closed, body): open, done or closed
-- `results` (any, body, optional): one entry for each step

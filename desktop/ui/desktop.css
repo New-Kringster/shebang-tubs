@@ -1144,7 +1144,6 @@ body.desktop-setup .role-choice:is(:hover, :focus-visible) { background: #383b3e
 .desktop-mode { display: flex; margin-bottom: var(--gap); padding: 16px 20px; gap: 14px; }
 .desktop-mode > div { flex: 1; min-width: 0; }
 .desktop-mode .btn { flex-shrink: 0; }
-.agent-handoff { display: grid; justify-items: start; gap: 8px; border-top: 1px solid var(--edge-hi); padding-top: 16px; }
 @media (min-height: 1100px) and (orientation: portrait) {
   .welcome h1 { font-size: clamp(46px, 5.8vw, 66px); }
   .welcome { width: min(100%, 960px); }
@@ -1223,13 +1222,6 @@ body.desktop-setup .role-choice:is(:hover, :focus-visible) { background: #383b3e
 .welcome-note { gap: 14px; }
 .dependency { display: flex; align-items: center; gap: 16px; }
 .dependency > .icon { width: 24px; height: 24px; flex: none; filter: brightness(0) saturate(100%) invert(91%) sepia(10%) saturate(960%) hue-rotate(105deg); }
-.role-radio { display: flex; align-items: center; cursor: pointer; background: var(--well); padding: 18px 16px; }
-.role-radio:hover { background: #393c3f; }
-.role-radio:has(:checked) { box-shadow: 0 0 0 1.5px var(--mint) inset; background: #2b3c38; }
-.role-radio:has(:focus-visible) { outline: 2px solid white; outline-offset: 3px; }
-.role-radio small { display: block; font-weight: 440; }
-.role-radio em { font-weight: 540; display: inline-block; color: var(--mint); margin-left: 10px; font-style: normal; font-size: 13px; }
-.role-radio input { margin-left: auto; accent-color: var(--mint); min-height: 20px; height: 20px; width: 20px; flex: none; }
 #setup-create .choices { gap: 12px; }
 @media (orientation: portrait) and (min-height: 1100px) {
   .device-welcome .welcome-art { min-height: 330px; }
@@ -1411,8 +1403,6 @@ main > .live-note { margin-bottom: 12px; }
 .live-note > .icon { width: 22px; height: 22px; flex: none; }
 .live-note > div:not(.actions) { flex: 1; }
 .live-note > .actions { width: auto; flex: none; flex-wrap: nowrap; }
-.deploy-taken { display: flex; align-items: center; gap: 12px; max-width: none; padding: 12px 16px; border-radius: 16px; background: #44371c8c; color: #ffe0a3; }
-.deploy-taken .icon { width: 20px; height: 20px; flex: none; }
 .live-error { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; border-radius: 16px; background: #411d1d8c; color: #ffc3b8; font-size: 14px; }
 .live-error span { flex: 1; }
 .live-error button { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; background: none; flex: none; }
@@ -1771,5 +1761,4 @@ small.leads .icon { width: 14px; height: 14px; }
 .parts li > .btn { min-height: 36px; padding-inline: 12px; margin: -3px 0; }
 .parts li > .btn .icon { width: 15px; height: 15px; }
 .share-route .device-look.big { width: 60px; height: 60px; border-radius: 18px; }
-.deploy-to { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .share-route i:has(.instance-mark, .machine-mark) { background: none; border: 0; }

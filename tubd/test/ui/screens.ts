@@ -63,6 +63,12 @@ export interface Screen {
   loopbackOnly?: boolean;
 }
 
+/** Opens what Review in Settings › Updates asks. */
+async function askRestarts(p: Page): Promise<void> {
+  await p.locator('.restarts .btn').click();
+  await p.waitForSelector('.confirm-dialog');
+}
+
 /** Makes the page look opened at the dashboard's own address: GET /v1/tunnel says the dashboard is at the page's host. */
 async function openedAtDashboard(p: Page): Promise<void> {
   await p.route('**/v1/tunnel', async (route) => {
@@ -200,6 +206,11 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.pick-grid .icon-pick:nth-child(121)[aria-selected=true]');
   } },
   { name: 'onboarding-name', mode: 'fresh', hash: '#/welcome/1', ready: '.name-address img[src="/brands/instance-hat.svg"]' },
+  // Remote control starts on in a new setup. Off, the step just opens the dashboard.
+  { name: 'onboarding-name-remote-off', mode: 'fresh', hash: '#/welcome/1', ready: '.setup-remote .switch:checked', then: async p => {
+    await p.locator('.setup-remote .switch').click();
+    await p.getByRole('button', { name: 'Open dashboard' }).waitFor();
+  } },
   { name: 'onboarding-name-shuffle', mode: 'fresh', hash: '#/welcome/1', ready: '.personal-icons [aria-pressed=true] img', then: async p => {
     await p.locator('.name-row input').fill('before-shuffle');
     await p.click('.name-row button');
@@ -409,7 +420,12 @@ export const SCREENS: Screen[] = [
   { name: 'overview-unavailable', mode: 'no-stats', hash: '#/', ready: '.stress-word' },
   // The network center on this instance's mesh head, including external machines and a paused link.
   // Fleet: machines and their agents, the private network with its map, and what friends share.
-  { name: 'fleet', mode: 'connect-manage', hash: '#/fleet', ready: '.am-foot .agent-row' },
+  { name: 'fleet', mode: 'fleet-all', hash: '#/fleet', ready: '.fm-outside .fm-card' },
+  { name: 'fleet-overview-follows', mode: 'fleet-joined', hash: '#/fleet', ready: '.fm-outside .fm-card' },
+  { name: 'fleet-overview-guest', mode: 'sharing-guest', hash: '#/fleet', ready: '.fm-outside .fm-card' },
+  { name: 'fleet-overview-many', mode: 'agents-many', hash: '#/fleet', ready: '.fm-outside .fm-card' },
+  { name: 'fleet-overview-empty', mode: 'fleet-none', hash: '#/fleet', ready: '.fm-outside .fm-none' },
+  { name: 'fleet-machines', mode: 'connect-manage', hash: '#/fleet/machines', ready: '.mc-open' },
   { name: 'fleet-network', mode: 'mesh-own', hash: '#/fleet/network', ready: '.mesh-live .svc-reading', screenOnly: true, then: async p => {
     await p.frameLocator('iframe.mesh-editor').locator('.router').first().waitFor();
   } },
@@ -592,6 +608,8 @@ export const SCREENS: Screen[] = [
   } },
   // Tubs: a Media group (a folder of three), tubs core (tubd's containers and homepage), old-blog under Hidden.
   { name: 'cdn-library', hash: '#/cdn', ready: '.cdn-item' },
+  { name: 'cdn-off', mode: 'cdn-off', hash: '#/cdn', ready: '.cdn-off' },
+  { name: 'cdn-failed', mode: 'cdn-failed', hash: '#/cdn', ready: '.cdn-off' },
   { name: 'cdn-empty', mode: 'empty', hash: '#/cdn', ready: '.cdn-empty' },
   { name: 'cdn-upload', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('.cdn-upload'); } },
   { name:'cdn-expiry', hash:'#/cdn', ready:'.cdn-item', screenOnly:true, then:async p => { await p.click('.cdn-upload'); await p.click('.expiry-presets button:last-child'); await p.locator('.expiry-time').scrollIntoViewIfNeeded(); } },
@@ -842,6 +860,11 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'disk');
     await p.waitForSelector('.lim-kinds input:checked');
   } },
+  { name: 'settings-features', hash: '#/settings/features', ready: '.features .switch' },
+  { name: 'settings-features-off', mode: 'cdn-off', hash: '#/settings/features', ready: '.features .switch' },
+  { name: 'settings-features-ask', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch'); await p.waitForSelector('.confirm-dialog'); } },
+  { name: 'settings-features-changing', mode: 'cdn-off-slow', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch'); await p.waitForSelector('.features .pending'); } },
+  { name: 'settings-features-failed', mode: 'cdn-failed', hash: '#/settings/features', ready: '.features .switch' },
   { name: 'settings-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
   { name: 'settings-keys', hash: '#/settings/keys', ready: '.key-row' },
   // Add the waiting key's name filled in, the value next.
@@ -1035,6 +1058,36 @@ export const SCREENS: Screen[] = [
     await p.locator('[data-section=relay]').evaluate(el=>el.scrollIntoView({block:'center'}));
   }},
   { name: 'settings-updates', hash: '#/settings/updates', ready: '.update-panel' },
+  { name: 'settings-restarts-waiting', mode: 'restarts-waiting', hash: '#/settings/updates', ready: '.restarts .btn' },
+  { name: 'settings-restarts-ask', mode: 'restarts-waiting', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-ask-one', mode: 'restarts-one', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-ask-long', mode: 'restarts-long', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-ask-elsewhere', mode: 'restarts-elsewhere', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-ask-unknown', mode: 'restarts-unknown', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  // What the card says while it is closed: in its page's tip, from another page of Settings.
+  { name: 'settings-restarts-closed', mode: 'restarts-waiting', hash: '#/settings', ready: '.set-nav', screenOnly: true, then: async p => {
+    await p.waitForSelector('[data-section=updates][data-status="Some tubs need restarting"]', { state: 'attached' });
+    await p.locator('.set-link[data-tip*="Some tubs need restarting"]').hover();
+  } },
+  // tubd or a gateway restarts under the page: one row says what goes on, with no bar beside it.
+  { name: 'settings-restarts-cut', mode: 'restarts-running', hash: '#/settings/updates', ready: '.restarts .pending', screenOnly: true, then: async p => {
+    await p.route('**/v1/**', route => route.abort());
+    await p.waitForTimeout(4000);
+  } },
+  { name: 'settings-restarts-running', mode: 'restarts-running', hash: '#/settings/updates', ready: '.restarts .pending' },
+  { name: 'settings-restarts-done', mode: 'restarts-running', hash: '#/settings/updates', ready: '.restarts .pending', then: async p => {
+    // It would go away after five seconds, which can be before the picture is taken.
+    await p.evaluate(() => {
+      const later = window.setTimeout;
+      Object.assign(window, { setTimeout: (fn: () => void, ms?: number) => ms === 5000 ? -1 : later(fn, ms) });
+    });
+    await p.route(url => url.pathname === '/v1/updates', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), waiting: [], restarts: { running: false } } });
+    });
+    await p.getByText('Update complete').waitFor();
+  } },
+  { name: 'settings-restarts-failed', mode: 'restarts-failed', hash: '#/settings/updates', ready: '.restarts .btn' },
   { name: 'settings-updates-hours', hash: '#/settings/updates', ready: '.release-options', screenOnly: true, then: async p => {
     await p.getByRole('button',{name:'Change automatic updates'}).click();
     await p.getByRole('slider',{name:'End time'}).press('PageUp');
@@ -1146,9 +1199,10 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.env-row, .env-list, .sec-stage');
   } },
   // The one confirmation dialog, here before an agent's key stops working.
-  { name: 'confirm-dialog', hash: '#/fleet/agents', ready: '.am-foot .agent-row', screenOnly: true, then: async (p) => {
-    await p.locator('.am-foot').getByText('Revoke').first().click();
-    await p.waitForSelector('dialog[open]');
+  { name: 'confirm-dialog', hash: '#/fleet/agents', ready: '.mc-open', screenOnly: true, then: async (p) => {
+    await p.locator('.mc-open').first().click();
+    await p.locator('.mc-dialog').getByText('Revoke').click();
+    await p.waitForSelector('dialog[open] .agent-meta');
   } },
   // Environment: values hidden, a needed key empty and marked.
   { name: 'tub-env', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
@@ -1551,32 +1605,37 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.rename-error:not(:empty)');
   } },
   { name: 'settings-rules', hash: '#/fleet/rules', ready: '.rules-card .rules-own .rule' },
-  // The map: the picked agent's lines lit, sudo in its own colour, nothing to a root account.
-  { name: 'settings-agents', hash: '#/fleet/agents', ready: '.am-foot .agent-row' },
-  { name: 'settings-agents-other', hash: '#/fleet/agents', ready: '.am-foot .agent-row', then: async (p) => {
-    await p.locator('.am-pick', { hasText: 'hatch' }).click();
-    await p.locator('.am-card.from', { hasText: 'workshop' }).waitFor();
+  // Each machine with the agents on it. An agent's switches are in its popup.
+  { name: 'settings-agents', hash: '#/fleet/agents', ready: '.mc-open' },
+  { name: 'settings-agents-access', hash: '#/fleet/agents', ready: '.mc-open', screenOnly: true, then: async (p) => {
+    await p.locator('.mc-open').first().click();
+    await p.waitForSelector('.mc-dialog tbody tr');
   } },
   // Pictures from Personalize: this instance's, a fleet worker's, and one matched by name.
-  { name: 'settings-agents-looks', mode: 'agents-looks', hash: '#/fleet/agents', ready: '.am-card:nth-child(4) .instance-mark' },
-  { name: 'settings-agents-new', mode: 'agents-new', hash: '#/fleet/agents', ready: '.am-allow' },
-  { name: 'settings-agents-allow', mode: 'agents-new', hash: '#/fleet/agents', ready: '.am-allow', screenOnly: true, then: async (p) => {
-    await p.locator('.am-allow').click();
+  { name: 'settings-agents-looks', mode: 'agents-looks', hash: '#/fleet/agents', ready: '.mc-row:nth-child(4) .instance-mark' },
+  { name: 'settings-agents-new', mode: 'agents-new', hash: '#/fleet/agents', ready: '.mc-agent > .btn' },
+  { name: 'settings-agents-allow', mode: 'agents-new', hash: '#/fleet/agents', ready: '.mc-agent > .btn', screenOnly: true, then: async (p) => {
+    await p.locator('.mc-agent > .btn').first().click();
     await p.waitForSelector('dialog[open]');
   } },
-  { name: 'settings-agents-sudo', hash: '#/fleet/agents', ready: '.am-foot .agent-row', screenOnly: true, then: async (p) => {
-    await p.locator('.am-card', { hasText: 'macbook' }).locator('.am-sw.sudo').click();
-    await p.waitForSelector('dialog[open]');
+  { name: 'settings-agents-sudo', hash: '#/fleet/agents', ready: '.mc-open', screenOnly: true, then: async (p) => {
+    await p.locator('.mc-open').first().click();
+    await p.getByRole('switch', { name: /^Sudo .* on macbook$/ }).click();
+    await p.waitForSelector('.confirm-dialog[open]');
   } },
-  { name: 'settings-agents-many', mode: 'agents-many', hash: '#/fleet/agents', ready: '.am-foot .agent-row' },
+  { name: 'settings-agents-many', mode: 'agents-many', hash: '#/fleet/agents', ready: '.mc-open' },
   { name: 'settings-agents-ask', mode: 'agent-ask', hash: '#/fleet/agents', ready: '.agent-list .agent-row.waiting' },
-  { name: 'settings-agents-full', mode: 'access-full', hash: '#/fleet/agents', ready: '.am-foot .agent-row' },
+  { name: 'settings-agents-full', mode: 'access-full', hash: '#/fleet/agents', ready: '.mc-open', screenOnly: true, then: async (p) => {
+    await p.locator('.mc-open').first().click();
+    await p.waitForSelector('.mc-dialog .mc-grant');
+  } },
   {
     name: 'settings-agents-change',
     hash: '#/fleet/agents',
-    ready: '.am-foot .agent-row',
+    ready: '.mc-open',
     then: async (p) => {
-      await p.locator('.am-foot').getByRole('button', { name: 'Change' }).click();
+      await p.locator('.mc-open').first().click();
+      await p.locator('.mc-dialog').getByRole('button', { name: 'Change' }).click();
       await p.waitForSelector('dialog[open] .grant-picker');
     },
   },
@@ -1590,6 +1649,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog.summon .device-code');
   } },
   { name: 'ask-settings', mode: 'ask-settings', hash: '#/', ready: 'dialog.summon .lone-card', screenOnly: true },
+  { name: 'ask-restarts', mode: 'restarts-asked', hash: '#/', ready: 'dialog.summon .restarts .btn', screenOnly: true },
   { name: 'ask-tub', mode: 'ask-tub', hash: '#/', ready: 'dialog.summon .lone-card', screenOnly: true },
   { name: 'ask-secret', mode: 'ask-flow', hash: '#/', ready: 'dialog.summon input[type=password]', screenOnly: true },
   { name: 'ask-bar', mode: 'ask-quiet', hash: '#/', ready: '.agent-bar:not([hidden])' },
@@ -1660,54 +1720,47 @@ export const SCREENS: Screen[] = [
   { name: 'settings-workspace', mode: 'workspace', hash: '#/fleet/connect', ready: '.connect-rows [data-open-connect]' },
   { name: 'settings-workspace-linked', mode: 'workspace-linked', hash: '#/fleet/connect', ready: '.connect-rows [data-open-connect]' },
   { name: 'settings-connect', mode: 'connect-off', hash: '#/fleet/connect', ready: '.connect-rows .switch' },
-  { name: 'settings-connect-role', mode: 'connect-off', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Choose role' }).click();
-    await p.locator('.setup-dialog .fleet-roles').waitFor();
+  { name: 'settings-connect-other', mode: 'connect-off', hash: '#/fleet/connect', ready: '.connect-rows .set-more', then: async p => {
+    await p.locator('.connect-rows .set-more summary').click();
   } },
-  { name: 'settings-connect-join', mode: 'connect-off', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Join a leader' }).click();
+  { name: 'settings-connect-join', mode: 'connect-off', hash: '#/fleet/connect', ready: '.connect-rows .set-more', screenOnly: true, then: async p => {
+    await p.locator('.connect-rows .set-more summary').click();
+    await p.getByRole('button', { name: 'Join', exact: true }).click();
     await p.locator('.setup-dialog input').first().waitFor();
   } },
-  { name: 'settings-connect-leader', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.leader-controls', then: async p => {
+  { name: 'settings-connect-leader', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.connect-rows .set-more', then: async p => {
     await p.getByRole('button', { name: 'More for kitchen' }).waitFor();
   } },
-  { name: 'settings-connect-invite', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Invite a device' }).click();
+  { name: 'settings-connect-invite', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.connect-rows .set-more', screenOnly: true, then: async p => {
+    await p.locator('.connect-rows .set-more summary').click();
+    await p.getByRole('button', { name: 'Invite', exact: true }).click();
     await p.locator('.setup-dialog input').first().waitFor();
   } },
-  { name: 'settings-connect-invitation', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Invite a device' }).click();
+  { name: 'settings-connect-invitation', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.connect-rows .set-more', screenOnly: true, then: async p => {
+    await p.locator('.connect-rows .set-more summary').click();
+    await p.getByRole('button', { name: 'Invite', exact: true }).click();
     await p.getByRole('button', { name: 'Create', exact: true }).click();
     await p.getByRole('button', { name: 'Copy', exact: true }).waitFor();
   } },
-  { name: 'settings-connect-host-mesh', mode: 'fleet-capable', hash: '#/fleet/connect', ready: '.leader-controls' },
-  { name: 'settings-connect-start-head', mode: 'fleet-capable', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Host Mesh' }).click();
+  // A second public address through another machine is a matter for Network, once one offers it.
+  { name: 'fleet-network-addresses', mode: 'fleet-proxy', hash: '#/fleet/network', ready: '.fleet-addresses .set-more', then: async p => {
+    await p.locator('.fleet-addresses summary').click();
+  } },
+  { name: 'fleet-network-share', mode: 'fleet-proxy', hash: '#/fleet/network', ready: '.fleet-addresses .set-more', screenOnly: true, then: async p => {
+    await p.locator('.fleet-addresses summary').click();
+    await p.getByRole('button', { name: 'Share garden' }).click();
     await p.locator('dialog').waitFor();
   } },
-  { name: 'settings-connect-use-mesh', mode: 'fleet-use', hash: '#/fleet/connect', ready: '.leader-controls' },
-  { name: 'settings-connect-mesh-confirm', mode: 'fleet-use', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Use Mesh' }).click();
-    await p.locator('dialog').waitFor();
-  } },
-  { name: 'settings-connect-proxy', mode: 'fleet-proxy', hash: '#/fleet/connect', ready: '.leader-apps', then: async p => {
-    await p.locator('.leader-apps summary').click();
-  } },
-  { name: 'settings-connect-publish', mode: 'fleet-proxy', hash: '#/fleet/connect', ready: '.leader-apps', screenOnly: true, then: async p => {
-    await p.locator('.leader-apps summary').click();
-    await p.getByRole('button', { name: 'Use leader · garden' }).click();
-    await p.locator('dialog').waitFor();
-  } },
-  { name: 'settings-connect-remove', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
+  { name: 'settings-connect-remove', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.connect-rows .set-more', screenOnly: true, then: async p => {
     await p.getByRole('button', { name: 'More for kitchen' }).click();
     await p.getByRole('menuitem', { name: 'Disconnect' }).click();
     await p.locator('dialog').waitFor();
   } },
-  { name: 'settings-connect-node', mode: 'fleet-joined', hash: '#/fleet/connect', ready: '.leader-controls' },
-  { name: 'settings-connect-backup', mode: 'fleet-backup', hash: '#/fleet/connect', ready: '.leader-controls' },
-  { name: 'settings-connect-conflict', mode: 'fleet-conflict', hash: '#/fleet/connect', ready: '.leader-controls' },
-  { name: 'settings-connect-leave', mode: 'fleet-joined', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.getByRole('button', { name: 'Leave direct fleet' }).click();
+  { name: 'settings-connect-node', mode: 'fleet-joined', hash: '#/fleet/connect', ready: '.direct-fleet' },
+  { name: 'settings-connect-backup', mode: 'fleet-backup', hash: '#/fleet/connect', ready: '.direct-fleet' },
+  { name: 'settings-connect-conflict', mode: 'fleet-conflict', hash: '#/fleet/connect', ready: '.direct-fleet' },
+  { name: 'settings-connect-leave', mode: 'fleet-joined', hash: '#/fleet/connect', ready: '.direct-fleet', screenOnly: true, then: async p => {
+    await p.locator('.direct-fleet').getByRole('button', { name: 'Leave' }).click();
     await p.locator('dialog').waitFor();
   } },
   { name: 'settings-connect-terms', mode: 'connect-off', hash: '#/fleet/connect', ready: '.connect-rows .linkish', screenOnly: true, then: async p => {
@@ -1717,6 +1770,7 @@ export const SCREENS: Screen[] = [
   { name: 'settings-connect-show', mode: 'connect-show', hash: '#/fleet/connect', ready: '.connect-rows .switch' },
   { name: 'settings-connect-manage', mode: 'connect-manage', hash: '#/fleet/connect', ready: '.connect-rows .switch:checked' },
   { name: 'settings-connect-starting', mode: 'connect-starting', hash: '#/fleet/connect', ready: '.connect-rows .switch:checked' },
+  { name: 'settings-connect-older', mode: 'connect-older', hash: '#/fleet/connect', ready: '[data-section=connect] .identity-card' },
   { name: 'settings-connect-retiring', mode: 'connect-retiring', hash: '#/fleet/connect', ready: '.connect-rows .identity-card' },
   { name: 'settings-connect-hide', mode: 'connect-manage', hash: '#/fleet/connect', ready: '.connect-rows .switch', screenOnly: true, then: async p => {
     await p.locator('.connect-rows .switch').click();
@@ -1724,7 +1778,7 @@ export const SCREENS: Screen[] = [
   } },
   // In Fleet from before, or from Desktop, without control: nothing is widened until the switch is pressed.
   { name: 'settings-connect-leave-fleet', mode: 'connect-show', hash: '#/fleet/connect', ready: '.connect-rows .switch:not(:checked)', screenOnly: true, then: async p => {
-    await p.locator('.connect-rows .minor .btn').click();
+    await p.locator('.connect-rows > .minor .btn').click();
     await p.waitForSelector('dialog[open] .link-break');
   } },
   { name: 'settings-account', hash: '#/settings/account', ready: 'details[open] .linked' },

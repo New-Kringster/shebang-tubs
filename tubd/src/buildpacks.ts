@@ -22,7 +22,7 @@ import { COMPOSE_NAMES } from './compose-import.ts';
 import { TubError } from './errors.ts';
 import { checkOwn } from './lint.ts';
 import { run } from './run.ts';
-import { SITE_PORT, wranglerFile, writeSiteFiles } from './sites.ts';
+import { SITE_PORT, wranglerFile, writeSiteFiles, type SitesFrom } from './sites.ts';
 
 export const PACKS = ['dockerfile', 'site', 'static', 'railpack'] as const;
 export type Pack = (typeof PACKS)[number];
@@ -111,6 +111,8 @@ export function exposedPort(dockerfile: string): number | undefined {
 export interface PackTools {
   /** The railpack CLI (default `railpack` on PATH, or TUBD_RAILPACK). */
   railpack?: string;
+  /** What a site runs on (default tubd's own binaries). */
+  sites?: SitesFrom;
   onOutput?: (chunk: string) => void;
 }
 
@@ -138,7 +140,7 @@ export async function applyPack(dir: string, name: string, choice: BuildChoice =
   if (pack === 'dockerfile') return { ...(await writeDockerfilePack(dir, name, choice, port, notes)), notes };
   if (pack === 'site') {
     if (choice.port !== undefined) notes.push('A site listens where workerd does: the port given is not used');
-    const site = await writeSiteFiles(dir, name);
+    const site = await writeSiteFiles(dir, name, tools.sites);
     notes.push(...site.notes);
     return { pack, port: SITE_PORT, wrote: site.wrote, notes };
   }

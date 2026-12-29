@@ -2,14 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile, symlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { unzipSync } from 'fflate';
-import { dashboardOrigin, NameTaken } from '../src/common.mjs';
+import { dashboardOrigin } from '../src/common.mjs';
 import { defaults, DefaultsSync, Sync } from '../src/connect.mjs';
 import { Fleet } from '../src/fleet.mjs';
-import { createSite, Development, inspect } from '../src/project.mjs';
 import { createPreferencesClient } from '../../../shebang-services/src/tubs-preferences-client.mjs';
 import { preferencesRoute } from '../../../shebang-services/src/tubs-preferences.ts';
 
@@ -22,11 +17,6 @@ async function listen(t, handler) {
     origin: 'http://127.0.0.1:' + server.address().port,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
-}
-async function temp(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'tubs-dev-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  return dir;
 }
 
 test('offline defaults, explicit sync, revision checks and verified subject', async (t) => {
@@ -139,7 +129,6 @@ test('one fleet, authenticated direct first, no fallback on denial or uncertain 
   assert.equal(fleet.row(id).path, 'Remote Dashboard');
   await assert.rejects(fleet.action({ id, op: 'delete', name: 'notes' }));
   await assert.rejects(fleet.action({ id, op: 'start', name: '../../session' }));
-  await assert.rejects(fleet.upload(id, 'notes', Buffer.alloc(0)));
   await fleet.action({ id, op: 'start', name: 'notes' });
   assert.deepEqual(remote, [{ op: 'list' }, { op: 'start', name: 'notes' }]);
   assert(!JSON.stringify(fleet.view()).includes('hidden'));
@@ -150,72 +139,6 @@ test('one fleet, authenticated direct first, no fallback on denial or uncertain 
   await assert.rejects(fleet.discover({ accessToken: 'fixture' }), /Remote access/);
   assert.equal(fleet.view().length, 1);
   assert.equal(fleet.row(id).tubs, undefined);
-});
-
-test('project snapshot, exclusions, target change and one-use deployment', async (t) => {
-  const dir = await temp(t);
-  const folder = await createSite(dir, 'my-site');
-  await assert.rejects(createSite(dir, '../escape'));
-  await assert.rejects(createSite(dir, 'my-site'));
-  await mkdir(join(folder, 'data'));
-  for (const name of ['data/state', '.env', 'secret.key', 'private.txt']) await writeFile(join(folder, name), 'secret');
-  await writeFile(join(folder, '.tubignore'), 'private.txt\n');
-  if (process.platform !== 'win32') await symlink(join(folder, '.env'), join(folder, 'public', 'secret.html'));
-  const dev = new Development(),
-    uploads = [];
-  const fleet = {
-    row: (id) => ({ name: id, origin: 'https://' + id + '.invalid', direct: true, status: 'Online' }),
-    upload: (...args) => uploads.push(args),
-  };
-  await dev.load(folder);
-  const opened = dev.project;
-  await assert.rejects(dev.load('/nowhere/at-all'));
-  assert.equal(dev.project, opened, 'a folder that can’t be opened leaves the open project alone');
-  const snapshot = dev.project;
-  assert.deepEqual(snapshot.summary.files, ['public/index.html', 'tub.yaml', 'wrangler.json']);
-  assert.equal(snapshot.respond('https://preview.invalid/secret.html').status, 404);
-  assert.equal(snapshot.respond('https://other.invalid/').status, 404);
-  const original = await snapshot.respond('https://preview.invalid/').text();
-  dev.prepare(fleet, 'one');
-  const stale = dev.review.nonce;
-  dev.prepare(fleet, 'two');
-  await assert.rejects(dev.deploy(fleet, stale));
-  assert.equal(uploads.length, 0);
-  dev.prepare(fleet, 'one');
-  await writeFile(join(folder, 'public', 'index.html'), 'changed');
-  const nonce = dev.review.nonce;
-  await dev.deploy(fleet, nonce);
-  await assert.rejects(dev.deploy(fleet, nonce));
-  assert.equal(uploads.length, 1);
-  assert.equal(uploads[0][0], 'one');
-  assert.equal(Buffer.from(unzipSync(uploads[0][2])['public/index.html']).toString(), original);
-  // What was reviewed as new never replaces a tub that appeared meanwhile.
-  let taken = false;
-  const linked = { row: id => ({ name: id, origin: 'http://127.0.0.1:1', gateway: true, direct: true, status: 'Online', tubs: [{ name: 'other' }] }),
-    hasTub: async () => taken, async upload(...args) { if (args[3] && taken !== false) throw new NameTaken('taken'); uploads.push(args); } };
-  dev.prepare(linked, 'one');
-  assert.equal(dev.review.replaces, false);
-  taken = true;
-  assert.equal(await dev.deploy(linked, dev.review.nonce), false);
-  assert.equal(uploads.length, 1);
-  assert.deepEqual([dev.review.replaces, dev.review.taken], [true, true], 'The person decides again, now about an update');
-  await dev.deploy(linked, dev.review.nonce);
-  assert.deepEqual([uploads.length, uploads[1][3]], [2, false]);
-  // A folder without a tub has the name as well. That is never an update.
-  for (const [there, says] of [[false, /isn’t a tub. Nothing was changed. Give this project another name/], [undefined, /already in use on one. Nothing was changed/]]) {
-    taken = true;
-    dev.prepare(linked, 'one');
-    linked.hasTub = async () => there;
-    await assert.rejects(dev.deploy(linked, dev.review.nonce), says);
-    assert.deepEqual([dev.review, uploads.length], [null, 2]);
-  }
-  // An older machine can't promise that, so the review doesn't either.
-  dev.prepare({ row: id => ({ ...linked.row(id), gateway: undefined }) }, 'one');
-  assert.equal(dev.review.replaces, undefined);
-  await writeFile(join(folder, 'compose.yaml'), 'services: {}');
-  await assert.rejects(inspect(folder), /Compose/);
-  await writeFile(join(folder, 'compose.yaml'), 'services:\n  web:\n    image: example\n');
-  assert.equal((await inspect(folder)).summary.kind, 'Compose');
 });
 
 test('dashboard bindings are exact HTTPS or forwarded origins only', () => {

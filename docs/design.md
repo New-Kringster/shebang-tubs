@@ -327,6 +327,13 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    proxy (NPM, Caddy, Traefik) are not. Not done: Coolify's per-path p95,
    its 395-day daily totals, an IP mode and GeoIP for tubs.dev and direct
    addresses.
+
+   Totals since counting began (Braven, 2026-12-29, for the picture in
+   Settings › General). The detail goes after 90 days and with its tub, so
+   `tidy` first adds each finished UTC day, every tub together, to `tr_days`
+   in traffic.db, which is kept for good and names no tub or visitor.
+   Yesterday stays open for log lines that come late. A visitor's hash lasts
+   a day, so someone who comes back another day counts again.
 6. **tubs mesh** (built 2026-11-27, Braven's call: per tub, no sign-in;
    since 0.25.0 one switch for the instance, Braven: "mesh should
    automatically enable per container as long as mesh is enabled"). With it
@@ -405,8 +412,8 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    with `gw_priority: -1`, so its default route stays on the tub's own
    network whatever the network names sort as; that needs Docker 28 (API
    1.48), and on an older engine tubd leaves `tubd-mesh` out and the tubs
-   meet through the hub. tubd refreshes the sidecars of tubs already on the
-   hub at start.
+   meet through the hub. A newer tubd leaves the sidecars of running tubs as
+   they are until the owner agrees (see "Starting a newer tubd").
 
    **Any instance can be the head** (0.40.0, Braven 2026-12-10: "i want the
    mesh system to be bundled with tubs so the user can make that tubs
@@ -878,9 +885,9 @@ network) and no larger Docker network overlaps, kept in
 `.tubd/subnets.json`. A /16 holds 1024. Each block is checked against every
 Docker network on the host, so two instances on one machine share a range;
 the block is kept in the tub's record, and one another network took is
-replaced. On start tubd moves tubs Docker sized, one at a time: Compose
-recreates the network (a few seconds) for a running tub; a stopped one moves
-when it starts; a paused one is left. tubd's own new edge and mesh-head
+replaced. A tub on a network Docker sized moves when it starts. A running
+one waits for the owner (see "Starting a newer tubd"), because Compose
+recreates its network, which takes a few seconds; a paused one is left. tubd's own new edge and mesh-head
 networks get blocks too (existing ones stay). Instance info shows the
 networks left, the `networks.low` alert fires under a tenth (or 10), and
 Docker's own network errors are explained. Rejected: changing Docker's
@@ -1312,8 +1319,44 @@ $TUBD_DIR/
   .tubd/auth-providers.json  sign-in providers, the default, Clerk keys (mode 600)
   .tubd/state.json        also each tub's sign-in client and unused Clerk claim link (mode 600)
   .tubd/onboarded         present once the owner finished or skipped the first-run steps
+  .tubd/holds.json        restarts the owner agreed to that aren't finished yet
+  .tubd/parts/            what a slim core downloaded, and the signed list it came from
   .tubd/staging/, exports/
 ```
+
+### Starting a newer tubd
+
+A newer tubd restarts nothing that a running tub, or anyone elsewhere,
+uses. It works out what waits from what runs (`src/parts/restarts.ts`), in
+six parts: `addresses` (connectors and Caddy), `sites` (the shared sites),
+`head` (the mesh head's agent), `gateway` (the mesh gateway and the tubs'
+sidecars), `networks` (tubs on a network Docker sized) and `relay`. A part
+that affects nobody is replaced at start. When it can't tell, it waits.
+
+- **Holds** (`src/parts/hold.ts`): each helper container keeps the image it
+  runs until the owner agrees in Settings under Updates
+  (`POST /v1/updates/finish`). New addresses and settings still reach it
+  meanwhile. One that has to be replaced for another reason gets the new
+  image.
+- **An approval** names the tubs it covers and the versions they move to.
+  It is saved in `.tubd/holds.json` until it is done, so a restart that was
+  cut short is finished at the next start. If that tubd wants another
+  version, or another tub needs a restart by then, the owner is asked again.
+- **The relay's broker** runs on tubd's own image, which every release
+  changes. Its version is a hash of the relay's sources and of Node's
+  version, kept as a label on the container (`src/relay/version.ts`). So it
+  waits when the relay itself changed, or the Node that serves its TLS.
+- **Parts**: the usual image has everything inside. A slim core (the
+  Dockerfile's `slim` target) has a `build.json` and downloads the site
+  runtime and the mesh's images and clients itself (`src/parts/slim.ts`),
+  from the signed list of its own version or its channel's current one. It
+  starts without them after a short wait and tries again every five
+  minutes. Until they are here, sites and mesh tubs that need them say so.
+  Only once the files of the installed list are gone for good does it take
+  a newer list, and never one that needs a newer core.
+
+How updates are built, signed and published is in
+[telemetry.md](telemetry.md#publishing-an-update-in-parts).
 
 HTTP API. Agents send `Authorization: Bearer <instance key>`; the dashboard
 uses the owner's session cookie (see "Dashboard" for the owner-only routes):
@@ -1416,9 +1459,17 @@ Show the current connection, capacity or schedule first.
 
 **Fleet** (`#/fleet`) is what connects this instance to other machines and
 people, taken out of Settings and Network center so it is in one place. It has
-three tabs. Machines holds the map of machines and agents, Connect, House rules and the API
-key. The map joins what several lists know of a machine into one card
-(`oneEach` in `web/agents-map.js`): the machines agents run on, this instance,
+four tabs. Overview draws how the devices connect and changes nothing: friends,
+the owner's devices, then external services. It first went down to tubs, sites
+and agents, which Braven found too messy. `fleetGraph` in `web/fleet-map.js`
+works it out from what the other pages already read (agents' SSH, the fleet and
+its leader, relay shares, the network's map, the ways out that tubs use), so it
+needs no API of its own; what asks other machines is read every 30 seconds, the
+rest every 6. Machines holds the list of machines and their agents, Connect,
+House rules and the API key. The list replaced a map with one agent picked at a
+time, which was hard to follow; an agent's switches are now in its popup. It
+joins what several lists know of a machine into one row
+(`oneEach` in `web/machines.js`): the machines agents run on, this instance,
 its workers, the members of its direct fleet and the account's instances. Network holds the mesh and its map. Sharing holds what friends use. It is
 built from the same sections as Settings (`settingsSections` with `fleet`),
 with tabs in place of the menu (`tabs` in `settingsPages`). The old addresses
@@ -1426,11 +1477,29 @@ of its sections forward there (`FLEET_NAMES` in `route`). Desktop answers
 Connect's buttons only at `#/fleet/connect`. Web addresses and app services set
 up this instance alone, so they stay in Settings.
 
-Connect has one switch, "Control this machine remotely". It was
+The owner changes Connect and the fleet from any address the dashboard is
+served at. Until 0.67 only localhost and the tailnet address could. That rule
+checked where a request came from, never who sent it, and an owner signed in at
+the public address could already open terminals. What still guards it: the
+owner's own session (never an agent's key), the CSRF header and, to turn
+Connect on, the Shebang account's approval, which returns to the same address
+and the same session.
+
+Connect has one switch, "Allow remote control". It was
 two, visible in Fleet and remote control, which Braven saw as the same thing.
 On asks for the `manage` scope and off sends `hide`. The server and Tubs
 Desktop still know `show` and `revoke`, so a machine linked with visibility
 only stays that way, shown as off, until someone turns the switch on.
+
+**Remote control in a new setup.** The switch starts on in the wizard's first
+step. It cannot be on without an approval from the owner's Shebang account and
+the services terms, so leaving the step goes to Shebang once
+(`POST /v1/connect/sign-in` with `back`, either `#/` or `#/welcome/2`).
+Finishing setup is saved first. A declined or failed approval lands on the same
+page with a note that remote control is off. Plain HTTP addresses cannot finish
+a Shebang sign-in, so the step points to Connect there. `onboarded` decides
+what is new: an existing machine is never offered the switch already on.
+Run `node test/ui/remote-setup.ts` from `tubd/`.
 Open setup forms in dialogs and fetch the agent code only when setup opens.
 Keep the dashboard login and the services connection separate. Alerts had a
 section here until Braven took it out; `GET` and `PUT /v1/alerts`,
@@ -2203,11 +2272,21 @@ joins the parts. The code is at tag `archive/shared-volumes`, and
 ## Tub leaders and fleet services
 
 Full Tubs hosts the ordinary controller. Remote control keeps the Desktop
-tools for development and managing other machines. A **Tub leader**
+tools for managing other machines. A **Tub leader**
 coordinates membership, shared defaults and available services. A **node**
 can host the same apps. A role has no bearing on SSH, sudo, app control,
 whether a dashboard is public or whether an app should start. The separate
 Pods proposal below concerns distributing an app.
+
+Nobody picks a role. `FleetLeader.pickRole` gives one when a machine joins
+through Connect: a machine that stays on can lead and host shared services, a
+laptop follows, and a role from before is kept. Several servers are all
+leaders, and Connect elects one. A machine whose tubs are already on an older
+account's Mesh gets no role, because following a leader would change their
+addresses. Creating a direct invitation makes a machine the leader, and the
+invitation says whether the other one may take over. `POST /v1/leader` still
+takes `action: role`. Extra public addresses through a leader's proxy are
+under **Fleet → Network**, once a leader offers one.
 
 - **Connect.** Approved controllers open an outbound coordination channel
   separate from remote control. The account service keeps the directory

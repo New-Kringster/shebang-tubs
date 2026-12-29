@@ -12,7 +12,7 @@ An agent on a new machine waits until you press **Allow**. Its machine stays clo
 
 ## Add a machine
 
-There is nothing to set up. When an agent signs in, or first uses Tubs after this arrived, its machine appears on the map. Press **Allow**. Tubs makes the keys, adds one line to `~/.ssh/authorized_keys`, recognises each machine by its host key, and keeps addresses up to date.
+There is nothing to set up. When an agent signs in, or first uses Tubs after this arrived, its machine appears under **Fleet → Machines**. Press **Allow**. Tubs makes the keys, adds one line to `~/.ssh/authorized_keys`, recognises each machine by its host key, and keeps addresses up to date.
 
 The machine needs an SSH server the others can reach. If it has none, its card has **Copy fix**: paste that into the chat of an agent there.
 
@@ -22,7 +22,7 @@ Works on Linux and macOS. Sudo off has not been tested on macOS yet.
 
 ## Turn it off
 
-- **One agent, one machine:** switch SSH off on the map.
+- **One agent, one machine:** under **Fleet → Machines**, press the agent and switch SSH off.
 - **A machine:** its menu, then **Remove machine**. **Allow** on one of its agents brings it back. `shebang-tubs ssh off` on the machine removes the line too.
 - **An agent:** **Revoke**.
 
@@ -30,10 +30,10 @@ New connections stop within five minutes. Sessions that are already open stay op
 
 ## Know the limits
 
-- **Sudo off is a guard rail, not a wall.** The agent has your account. It cannot use sudo in its session, but it can change files that run later as you, such as your shell settings or scheduled jobs. If the account is in the `docker` group, it can become root through Docker; the map warns you.
-- **Your Tubs machine holds the key.** Whoever has root there, or a copy of `.tubd/ssh/ca`, can open every machine on the map, with sudo.
+- **Sudo off is a guard rail, not a wall.** The agent has your account. It cannot use sudo in its session, but it can change files that run later as you, such as your shell settings or scheduled jobs. If the account is in the `docker` group, it can become root through Docker; its popup warns you.
+- **Your Tubs machine holds the key.** Whoever has root there, or a copy of `.tubd/ssh/ca`, can open every machine in that list, with sudo.
 - **Full access goes further.** An agent with full access to Tubs cannot use these switches, but it can change your sign-in, and so reach them. Keep agents on Scoped.
-- **SSH keys you added yourself still work.** The map only controls what Tubs opened.
+- **SSH keys you added yourself still work.** The switches only control what Tubs opened.
 - **An agent's own machine is not covered.** It already runs there as you.
 - **One agent per account.** Assistants that share an account on a machine share one sign-in, so they show as one agent.
 

@@ -47,7 +47,6 @@ import { createReadStream } from 'node:fs';
 import { cliPackage } from './cli-package.ts';
 import { rm } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { privateConnectHost, type ConnectProxy } from './connect-host.ts';
 import { linkPath, type DesktopLink } from './desktop-link.ts';
 import { pipeline } from 'node:stream/promises';
 import { hostname } from 'node:os';
@@ -98,7 +97,7 @@ export type Store = Pick<
   | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'setSourceSettings' | 'settle' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'templateList' | 'template' | 'deployTemplate' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull' | 'deployGraph' | 'branches' | 'previewBranch' | 'stopBranchPreview' | 'publishBuild' | 'chosenSettle'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
   | 'setMesh' | 'meshInfo' | 'meshList' | 'meshTubs' | 'managedMesh' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh' | 'meshHeadView' | 'setMeshHead'
-  | 'organize' | 'groups' | 'makeGroup' | 'keepGroupOpen' | 'paintGroup' | 'pageOrder' | 'setPageOrder' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'relayApps' | 'revokeRelayApp' | 'servicesUsage' | 'bootLog' | 'scanInfo' | 'setScan' | 'scanImages' | 'database' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'machineStats' | 'usage' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
+  | 'organize' | 'groups' | 'makeGroup' | 'keepGroupOpen' | 'paintGroup' | 'pageOrder' | 'setPageOrder' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'relayApps' | 'revokeRelayApp' | 'servicesUsage' | 'bootLog' | 'scanInfo' | 'setScan' | 'scanImages' | 'database' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'machineStats' | 'usage' | 'images' | 'pruneImages' | 'restartsView' | 'finishRestarts' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
 > & Partial<Pick<TubStore, 'deploys' | 'networks' | 'networkUsage' | 'projects'>>;
 
 export interface Instance {
@@ -108,14 +107,14 @@ export interface Instance {
 }
 
 export interface HandlerDeps {
-  connectProxy?: ConnectProxy;
   fleetLeader?: import('./fleet-leader.ts').FleetLeader;
   remoteDashboard?: Pick<import('./remote-dashboard.ts').RemoteDashboard, 'status' | 'change' | 'directoryId' | 'connection' | 'connect' | 'approve'>;
   meshConnect?: import('./mesh-connect.ts').MeshConnect;
   instanceDirectory?: Pick<import('./relay/directory.ts').InstanceDirectory, 'profiles'>;
   registerInstance?: (sub:string,token:string)=>void;
   relaySettings?: import('./relay/dashboard.ts').RelaySettings;
-  cdn?: import('./cdn.ts').Cdn;
+  /** The features that start and stop on their own (src/modules/). */
+  modules?: import('./modules/host.ts').ModuleHost;
   fleet?: import('./fleet.ts').Fleet;
   store: Store;
   auth: Auth;
@@ -132,7 +131,7 @@ export interface HandlerDeps {
   /** Receipts for every change. */
   activity?: Pick<Activity, 'add' | 'since'> & Partial<Pick<Activity, 'days'>>;
   /** Sign in with shebang for the owner; without it, only a password. */
-  shebang?: Pick<OwnerShebang, 'start' | 'finish'> & Partial<Pick<OwnerShebang, 'embedOrigin' | 'accountClient'>>;
+  shebang?: Pick<OwnerShebang, 'start' | 'finish'> & Partial<Pick<OwnerShebang, 'embedOrigin' | 'accountClient' | 'flow'>>;
   /** Shebang services (MQTT, TURN) for tubs; without it tubs can't ask for them. */
   services?: Pick<ShebangServices, 'status' | 'ownerAvatar' | 'start' | 'finish' | 'disconnect' | 'redeem'>;
   /** The public icon library tubs pick their icon from. */
@@ -159,7 +158,7 @@ export interface HandlerDeps {
   checks?: Pick<Checks, 'run'>;
   /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
   telemetry?: Pick<import('./telemetry.ts').Telemetry, 'status' | 'set'>;
-  analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic'>;
+  analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic' | 'totals'>;
   /** Private registry logins (src/registries.ts). */
   registries?: Pick<Registries, 'list' | 'set' | 'remove'>;
   /** Alerts: their settings, channels and the recent ones. */
@@ -470,9 +469,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       if (session && 'token' in session) ctx.actor = 'owner', ctx.receipt = { summary: 'Signed in from Tubs Desktop' };
       return send(res, session ? 200 : 401, session ?? { error: 'unauthorized' });
     }
-    const privateConnect = !onDash && !viaProxy && privateConnectHost(req, deps.connectProxy);
-    // A direct dashboard session can sync its four allowlisted preferences.
-    // Invitations, membership and permissions still require the private site.
+    // Fleet and Connect change from any address the dashboard is served at.
+    // The checks are the owner's own session (never an agent's key), the CSRF
+    // header, and for Connect the account's approval, back at the same address.
     if (p === '/v1/leader/defaults' && deps.fleetLeader) {
       if (caller?.kind !== 'owner') return send(res, caller ? 403 : 401, { error: 'Sign in as the owner.' });
       if (method === 'GET') return send(res, 200, await deps.fleetLeader.preferences());
@@ -486,8 +485,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       if (caller.kind !== 'owner') return send(res, 403, { error: 'Only the owner can manage a fleet.' });
       if (method === 'GET') return send(res, 200, await deps.fleetLeader.status());
       if (method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
-      if (!privateConnect)
-        return send(res, 403, { error: 'Open the private dashboard to change the fleet.' });
       const input = await readJson(req, 4096);
       if (input.action !== 'defaults' || input.defaults !== undefined) ctx.receipt = {
         summary: input.action === 'invite' ? 'Created a private fleet invitation' : 'Updated this machine’s fleet options',
@@ -495,20 +492,20 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       return send(res, 200, await deps.fleetLeader.change(input));
     }
     if ((p === '/v1/connect' || p === '/v1/connect/sign-in') && deps.remoteDashboard) {
-      if (!privateConnect) return send(res, 403, { error: 'Open Connect on the private dashboard.' });
-      if (!caller) return send(res, 401, { error: 'Sign in locally first.' });
+      if (!caller) return send(res, 401, { error: 'Sign in as the owner.' });
       if (caller.kind !== 'owner')
-        return send(res, 403, { error: 'Open Connect from the private dashboard as its owner.' });
+        return send(res, 403, { error: 'Only the owner can change Connect.' });
       if (method === 'GET' && p === '/v1/connect') return send(res, 200, await deps.remoteDashboard.connection());
       if (method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
       const input = await readJson(req, 1024);
       if (p === '/v1/connect/sign-in') {
-        const origin = (isHttps(req) ? 'https://' : 'http://') + req.headers.host;
-        if (!shebang || (input.scope !== 'show' && input.scope !== 'manage') || req.headers.origin !== origin)
-          throw new TubError(403, 'Choose Connect from the private dashboard.');
+        const origin = header(req, 'origin') ?? '';
+        if (!shebang || (input.scope !== 'show' && input.scope !== 'manage') || !hereOrigin(req, origin))
+          throw new TubError(403, 'Choose Connect from the dashboard.');
         if (input.role !== undefined && input.role !== 'leader' && input.role !== 'node') throw new TubError(400, 'Choose a fleet role.');
         const flow = await shebang.start(origin, 'fleet', undefined, undefined, {
           role: input.role, scope: input.scope, session: caller.session, agree: input.agree === true, terms: typeof input.terms === 'string' ? input.terms : undefined, view: input.view === true && input.scope === 'manage',
+          ...(input.back === '#/' || input.back === '#/welcome/2' ? { back: input.back } : {}),
         });
         res.setHeader('set-cookie', shebangCookie(req, flow.browser, 600));
         return send(res, 200, { url: flow.url });
@@ -518,10 +515,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       return send(res, 200, await deps.remoteDashboard.connect(input, caller.session));
     }
     if (p === '/v1/remote-dashboard' && deps.remoteDashboard) {
-      if (!privateConnect) return send(res, 403, { error: 'Open Connect on the private dashboard.' });
-      if (!caller) return send(res, 401, { error: 'Sign in locally first.' });
+      if (!caller) return send(res, 401, { error: 'Sign in as the owner.' });
       if (caller.kind !== 'owner')
-        return send(res, 403, { error: 'Open the private dashboard as its owner.' });
+        return send(res, 403, { error: 'Only the owner can change Connect.' });
       if (method === 'GET') return remotePage(res, deps.remoteDashboard.status(), settings?.name);
       if (method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
       const input = await readJson(req, 1024);
@@ -618,20 +614,26 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
         if (!shebang) return send(res, 501, { error: 'Sign in with shebang is not set up on this instance' });
         res.setHeader('set-cookie', shebangCookie(req, '', 0));
         let mode: ShebangMode = 'login';
+        // First-run setup goes on where it was. Anywhere else, back to Connect.
+        let fleetBack = '/#/fleet/connect';
         try {
+          const flow = shebang.flow?.(url.searchParams.get('state') ?? '', cookie(req, 'tubd_shebang'));
+          if (flow?.mode === 'fleet') {
+            mode = 'fleet';
+            if (flow.fleet?.back) fleetBack = '/' + flow.fleet.back;
+          }
           if (url.searchParams.get('error')) {
             throw new TubError(400, url.searchParams.get('error_description') || (url.searchParams.get('error') === 'access_denied' ? 'you declined in sherlock' : url.searchParams.get('error')!));
           }
           const done = await shebang.finish(url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '', cookie(req, 'tubd_shebang'),
             async (choice, sub, token, origin) => {
-              mode = 'fleet';
               // The Lax flow cookie and OIDC state bind the browser. The
               // owner cookie is Strict and may not accompany this redirect.
               // Revalidate the very session that initiated the CSRF-protected
               // request. Never accept a revoked or switched owner session.
               if (!deps.remoteDashboard || !auth.checkSession(choice.session) ||
                   (caller && (caller.kind !== 'owner' || caller.session !== choice.session)) ||
-                  !privateConnect || origin !== (isHttps(req) ? 'https://' : 'http://') + req.headers.host) throw new TubError(403, 'Return to the same local dashboard to connect.');
+                  !hereOrigin(req, origin)) throw new TubError(403, 'Return to the same dashboard to connect.');
               ctx.actor = 'owner';
               ctx.owner = auth.profile(choice.session).username;
               ctx.receipt = { summary: choice.scope === 'manage' ? 'Allowed remote control' : 'Connected to Fleet' };
@@ -639,7 +641,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
             });
           const register = () => done.register?.(token => deps.registerInstance?.(done.who.sub,token));
           mode = done.mode;
-          if (mode === 'fleet') return backTo(res, '/#/fleet/connect');
+          if (mode === 'fleet') return backTo(res, fleetBack);
           const started = Date.now();
           const account = shebangLabel(done.who);
           if (mode === 'link') {
@@ -657,7 +659,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
           return backTo(res, '/#/');
         } catch (err) {
           if (!(err instanceof TubError || err instanceof AuthError)) console.error(err);
-          if ((mode as ShebangMode) === 'fleet') return backTo(res, '/#/fleet/connect', 'Could not connect. Check the linked account and try again.');
+          if ((mode as ShebangMode) === 'fleet') return backTo(res, fleetBack, fleetBack === '/#/fleet/connect' ? 'Could not connect. Check the linked account and try again.'
+            : 'Remote control is off. You can turn it on in Fleet → Connect.');
           return backTo(res, mode === 'link' ? '/#/settings' : '/', (err as Error).message);
         }
       }
@@ -752,10 +755,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     if (a.id === 'actions.list') {
       return send(res, 200, registry.actions.map((x) => {
         const v = allowed(mode, caller, { group: x.group, sensitive: x.sensitive === true }, grant);
-        return { ...registry.describe(x), allowed: v.ok, ...(v.ok ? {} : { reason: v.reason }) };
+        const reason = v.ok ? x.module && deps.modules?.off(x.module) : v.reason;
+        return { ...registry.describe(x), allowed: !reason, ...(reason ? { reason } : {}) };
       }));
     }
-    if (a.method !== 'GET') ctx.receipt = { summary: fill(a.done ?? a.title, found.path), ...tubOf(a, found.path) };
+    if (a.method !== 'GET') ctx.receipt = { summary: fill(a.done ?? a.title, found.path), ...subject(a, found.path) };
     const gate = allowed(mode, caller, { group: a.group, sensitive: false }, grant);
     if (!gate.ok) {
       ctx.error = gate.reason;
@@ -765,7 +769,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     const isJson = (header(req, 'content-type') ?? '').includes('json');
     const body = a.method === 'GET' || a.method === 'DELETE' ? {} : a.body === 'raw' && !(hasBodyFields && isJson) ? {} : await readJson(req, a.maxBody);
     const input = registry.input(a, method, { path: found.path, query: url.searchParams, body });
-    if (a.method !== 'GET') ctx.receipt = { summary: fill(a.done ?? a.title, input), ...tubOf(a, input) };
+    if (a.method !== 'GET') ctx.receipt = { summary: fill(a.done ?? a.title, input), ...subject(a, input) };
     // The dashboard noting how far the owner got is no change of its own.
     if (a.id === 'ui.request.answer') ctx.receipt = undefined;
     // An agent told to do it itself is between the two of them: the owner sees only what reached them.
@@ -792,7 +796,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       viaProxy,
       onPrivateDash: onDash && !dash.public,
       ...(peer ? { linked: true } : {}),
-      privateConnect,
       header: (n) => header(req, n),
       cookie: (n) => cookie(req, n),
       raw: () => req,
@@ -810,8 +813,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
   }
 }
 
-/** The tub a receipt is about: the input's name, for actions on /v1/tubs/:name. */
-function tubOf(a: Action, input: Record<string, unknown>): { tub?: string } {
+/** What a receipt is about: the tub, for actions on /v1/tubs/:name, or the feature that was turned on or off. */
+export function subject(a: Action, input: Record<string, unknown>): { tub?: string; feature?: string } {
+  if (a.id === 'module.set' && typeof input.id === 'string') return { feature: input.id };
   return a.path.startsWith('/v1/tubs/:name') && typeof input.name === 'string' ? { tub: input.name } : {};
 }
 
@@ -888,7 +892,7 @@ export async function requestInfo(req: IncomingMessage, trustedProxy: HandlerDep
   };
 }
 
-type Ctx = { owner?: string; actor?: 'owner' | 'agent'; agent?: string; error?: string; receipt?: { summary: string; tub?: string } };
+type Ctx = { owner?: string; actor?: 'owner' | 'agent'; agent?: string; error?: string; receipt?: { summary: string; tub?: string; feature?: string } };
 
 /** What the dashboard's public address shows while the owner keeps the dashboard private. */
 const PRIVATE_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Private</title>
@@ -956,6 +960,11 @@ function sessionCookie(req: IncomingMessage, value: string, maxAge: number): str
   const parts = [`${sessionName(req)}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${maxAge}`];
   if (isHttps(req) || sessionName(req).startsWith('__Host-')) parts.push('Secure');
   return parts.join('; ');
+}
+
+/** Whether an origin is the address this request came to. A proxy in front may take HTTPS without saying so. */
+function hereOrigin(req: IncomingMessage, origin: string): boolean {
+  return !!req.headers.host && (origin === 'https://' + req.headers.host || !isHttps(req) && origin === 'http://' + req.headers.host);
 }
 
 function isHttps(req: IncomingMessage): boolean {
