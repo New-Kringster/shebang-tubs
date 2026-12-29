@@ -103,6 +103,11 @@ checked too (`compose-files.ts`), and have to be in the tub folder. So do the
 other files Compose reads by itself: `env_file`, `label_file`, the files of
 `secrets` and `configs`, seccomp profiles, and what `build` takes in.
 
+A link counts for what it leads to, here and in mounts, the icon and the files
+tubd itself opens (`tub.yaml`, `.env`, `data/` and the like). One that is
+absolute or climbs out of the tub folder is refused, whether or not anything is
+there; one that stays inside works.
+
 Everything else is at most a warning.
 
 **Connections survive a move.** Services find each other by name on the

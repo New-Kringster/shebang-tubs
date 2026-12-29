@@ -6,9 +6,10 @@
 // the container and what a template export leaves out. Run: node test/github-docker.ts
 // (needs Docker, git, 7z and nginx:1.27-alpine; takes about a minute).
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { TubError } from '../src/errors.ts';
 import { GitHub } from '../src/github.ts';
 import { setProjectPrefix } from '../src/override.ts';
 import { run } from '../src/run.ts';
@@ -257,6 +258,43 @@ try {
   assert.equal((await saved()).tubs.ghplain.setup, undefined);
   await store.remove('ghplain');
 
+  step('links in a repository work while they stay in the tub\'s folder, and are refused when they leave it');
+  const links = path.join(work, 'apps', 'links');
+  await mkdir(path.join(links, 'conf', 'html'), { recursive: true });
+  await writeFile(path.join(links, 'tub.yaml'), 'name: ghlinks\npublic: { service: web, port: 80 }\n');
+  await writeFile(path.join(links, 'compose.yaml'), 'services: { web: { image: "nginx:1.27-alpine", env_file: app.env, volumes: ["./pages:/usr/share/nginx/html:ro"] } }\n');
+  await writeFile(path.join(links, 'conf', 'app.env'), 'A=1\n');
+  await writeFile(path.join(links, 'conf', 'html', 'index.html'), 'linked\n');
+  const link = async (name: string, to: string) => {
+    await rm(path.join(links, name), { force: true });
+    await symlink(to, path.join(links, name));
+  };
+  const pushLinks = async () => {
+    await git('add', '-A');
+    await git('commit', '-q', '-m', 'Links');
+    await git('push', '-q', 'origin', 'main');
+  };
+  await link('app.env', 'conf/app.env');
+  await link('pages', 'conf/html');
+  await pushLinks();
+  const linked = await store.setSource('ghlinks', { repo: 'braven/site', dir: 'apps/links' }, 'agent');
+  assert.equal(await page(linked.deploy!.port!), 'linked');
+  const refused = async () => {
+    await pushLinks();
+    const err = await store.checkSource('ghlinks', { force: true }).then(() => undefined, (e: unknown) => e);
+    assert.ok(err instanceof TubError && err.status === 422, String(err));
+    return err.issues!.map((i) => (i.service ? `${i.service}: ${i.message}` : i.message));
+  };
+  const leaves = 'is a link out of the tub folder, so it would not travel with the tub';
+  await link('pages', '../site/site');
+  assert.deepEqual(await refused(), [`web: bind mount pages ${leaves}`]);
+  await link('app.env', '../site/tub.yaml');
+  assert.deepEqual(await refused(), [`web: env_file app.env ${leaves}`]);
+  await link('.env', '../site/tub.yaml');
+  assert.deepEqual(await refused(), [`.env ${leaves}`]);
+  assert.equal(await page(linked.deploy!.port!), 'linked');
+  await store.remove('ghlinks');
+
   step('deleting the tub deletes its history and snapshots');
   await store.remove('ghsite');
   assert.equal(store.history.has('ghsite'), false);
@@ -265,5 +303,6 @@ try {
 } finally {
   await store.remove('ghsite').catch(() => undefined);
   await store.remove('ghplain').catch(() => undefined);
+  await store.remove('ghlinks').catch(() => undefined);
   await rm(root, { recursive: true, force: true });
 }

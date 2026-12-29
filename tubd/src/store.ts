@@ -9,7 +9,7 @@ import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
 import { extractTubZip, OUTSIDE_MARK, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
 import { TubCompose, type ServiceStatus } from './compose.ts';
-import { lintFiles } from './compose-files.ts';
+import { lintFiles, lintOwnFiles } from './compose-files.ts';
 import { ImageScans } from './scans.ts';
 import { databaseTransfer } from './database.ts';
 import { dockerExec, dockerRun, SHELL, type ExecOptions, type ExecResult, type ExecSession } from './terminal.ts';
@@ -2875,6 +2875,8 @@ export class TubStore {
     let newApp: (() => Promise<void>) | undefined;
     try {
       await rm(path.join(staging, '.git'), { recursive: true, force: true });
+      const notOwn = lintOwnFiles(staging);
+      if (notOwn.length) throw new TubError(422, 'the tub did not pass checks', notOwn);
       // No compose file at all: a build pack writes one (and what it builds from) into the tub.
       const packed = await applyPack(staging, name, opts.build ?? {}, { onOutput: log.output });
       if (packed) {

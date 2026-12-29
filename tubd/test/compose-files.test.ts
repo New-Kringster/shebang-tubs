@@ -1,11 +1,11 @@
 // The compose files a tub is made of, looked up the way Compose finds them:
 // from compose.yaml through include and extends, file by file.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { lintFiles } from '../src/compose-files.ts';
+import { lintFiles, lintOwnFiles } from '../src/compose-files.ts';
 
 let root: string;
 let n = 0;
@@ -14,18 +14,25 @@ before(async () => {
 });
 after(() => rm(root, { recursive: true, force: true }));
 
-/** What is said of a tub with these files. `vars` stands for its .env; Compose fills those in. */
-async function check(files: Record<string, string | Buffer>, vars: Record<string, string> = {}): Promise<string[]> {
+type Files = Record<string, string | Buffer | { link: string }>;
+async function tub(files: Files): Promise<string> {
   const dir = path.join(root, `t${++n}`);
   for (const [name, text] of Object.entries(files)) {
     await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
-    await writeFile(path.join(dir, name), text);
+    await (typeof text === 'object' && 'link' in text ? symlink(text.link, path.join(dir, name)) : writeFile(path.join(dir, name), text));
   }
+  return dir;
+}
+
+/** What is said of a tub with these files. `vars` stands for its .env; Compose fills those in. */
+async function check(files: Files, vars: Record<string, string> = {}): Promise<string[]> {
+  const dir = await tub(files);
   const fill = async <T>(values: T): Promise<T> => JSON.parse(JSON.stringify(values).replace(/\$\{(\w+)\}/g, (_, k: string) => vars[k] ?? '')) as T;
   const { always, whileOn } = await lintFiles(dir, fill);
   return [...always.map((i) => [i, ''] as const), ...whileOn.map((i) => [i, 'while on, '] as const)].map(([i, when]) => `${when}${i.service ? `${i.service}: ` : ''}${i.message}`).sort();
 }
 const OUTSIDE = 'is outside the tub folder, so it would not travel with the tub';
+const LINKED = 'is a link out of the tub folder, so it would not travel with the tub';
 const PROVIDER = 'uses provider, which starts a program on this machine instead of a container';
 
 describe('a tub\'s compose files', () => {
@@ -110,6 +117,43 @@ describe('a tub\'s compose files', () => {
     assert.deepEqual(await check({ 'compose.yaml': 'include: [a.yaml]\nservices: { web: { profiles: [q], extends: x } }', 'a.yaml': 'services: { x: { profiles: [p], env_file: ../a } }' }), [`x: env_file ../a ${OUTSIDE}`]);
     // Compose reads what a service extends either way.
     assert.deepEqual(await check({ 'compose.yaml': 'services: { x: { profiles: [p], extends: { file: ../a.yaml, service: y } } }' }), [`x: extends ../a.yaml ${OUTSIDE}`]);
+  });
+
+  it('may be links that stay in its folder', async () => {
+    const files = (link: string, rest: Files = {}) => ({ 'compose.yaml': 'services: { web: { env_file: conf/a.env } }', 'conf/a.env': { link }, ...rest });
+    assert.deepEqual(await check(files('../shared/a.env', { 'shared/a.env': 'A=1' })), []);
+    // Made by the app later, say.
+    assert.deepEqual(await check(files('../data/a.env')), []);
+    assert.deepEqual(await check(files('./b.env', { 'conf/b.env': { link: '../shared/x/../a.env' }, 'shared/x/y': '' })), []);
+    for (const link of ['../../other/a.env', '/srv/a.env', '../../a.env', '..//./../gone']) assert.deepEqual(await check(files(link)), [`web: env_file conf/a.env ${LINKED}`], link);
+    // Through a second one, or a folder. Where a link leads counts, not how it is written.
+    assert.deepEqual(await check(files('b.env', { 'conf/b.env': { link: '../../a.env' } })), [`web: env_file conf/a.env ${LINKED}`]);
+    assert.deepEqual(await check({ 'compose.yaml': 'services: { web: { env_file: conf/a.env } }', conf: { link: '../conf' } }), [`web: env_file conf/a.env ${LINKED}`]);
+    assert.deepEqual(await check(files('../deep/up/../a.env', { 'deep/up': { link: '..' } })), [`web: env_file conf/a.env ${LINKED}`]);
+    // The tub's own folder has another name while it is checked.
+    assert.deepEqual(await check(files(`../../t${n + 1}/shared/a.env`)), [`web: env_file conf/a.env ${LINKED}`]);
+    assert.deepEqual(await check(files('a.env')), [`web: env_file conf/a.env ${LINKED}`], 'one that leads nowhere');
+    // A name need not be text.
+    const dir = await tub(files('caf\u00e9'));
+    await rm(path.join(dir, 'conf/a.env'));
+    await symlink(Buffer.from('caf\u00e9', 'latin1'), path.join(dir, 'conf/a.env'));
+    await symlink('../../a.env', Buffer.concat([Buffer.from(`${dir}/conf/`), Buffer.from('caf\u00e9', 'latin1')]));
+    assert.equal((await lintFiles(dir, async (v) => v)).always.length, 1);
+  });
+
+  it('may be links to other compose files, on the same terms', async () => {
+    const files = (link: string) => ({ 'compose.yaml': 'include: [db.yaml]\nservices: { web: { extends: { file: db.yaml, service: db } } }', 'db.yaml': { link }, 'parts/db.yaml': 'services: { db: { env_file: ../x.env } }' });
+    // Paths in it start from where the link is, as Compose has it.
+    assert.deepEqual(await check(files('parts/db.yaml')), [`db: env_file ../x.env ${OUTSIDE}`, `web: env_file ../x.env ${OUTSIDE}`]);
+    assert.deepEqual(await check(files('../db.yaml')), [`include db.yaml ${LINKED}`, `web: extends db.yaml ${LINKED}`]);
+    // Compose reads the .env beside an included file by itself.
+    assert.deepEqual(await check({ 'compose.yaml': 'include: [parts/db.yaml]', 'parts/db.yaml': '', 'parts/.env': { link: '../../.env' } }), [`include env_file parts/.env ${LINKED}`]);
+  });
+
+  it('and the others tubd reads by itself may not be links out of its folder', async () => {
+    const own = async (files: Files) => lintOwnFiles(await tub(files)).map((i) => i.message);
+    assert.deepEqual(await own({ 'compose.yaml': '', 'tub.yaml': { link: 'conf/tub.yaml' }, '.env': { link: 'data/env' }, 'notes.md': { link: '../notes.md' } }), []);
+    for (const name of ['tub.yaml', 'compose.yaml', 'docker-compose.yml', 'compose.override.yaml', '.env', '.env.preview', 'deployment.yaml']) assert.deepEqual(await own({ [name]: { link: '../x' } }), [`${name} ${LINKED}`]);
   });
 
   it('must be there to check', async () => {

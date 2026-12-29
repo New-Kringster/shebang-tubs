@@ -6,7 +6,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseAllDocuments, visit } from 'yaml';
-import { outsideTub, PROVIDER, staysBehind, type LintIssue } from './lint.ts';
+import { COMPOSE_NAMES } from './compose-import.ts';
+import { leavesTub, OUTSIDE, PROVIDER, type LintIssue } from './lint.ts';
 
 type Values = Record<string, unknown>;
 /** Where a value was found: the file, the folder its paths start from, and whether `include` led there. */
@@ -18,6 +19,20 @@ interface Place {
 
 /** What Compose fetches instead of looking in the folder, also when a file there has that name. */
 const FETCHED = /^github\.com\/|^[^/]*@[^/]*:|:\/\//;
+
+/** What tubd, a build pack or Compose reads or writes in a tub by itself, besides what compose.yaml and tub.yaml name. */
+const OWN_FILES = [
+  'tub.yaml', ...COMPOSE_NAMES, 'compose.override.yaml', '.env', '.env.preview', 'deployment.yaml', 'images', 'data', 'restore',
+  'Dockerfile', '.dockerignore', 'railpack-plan.json', 'railpack-info.json', 'wrangler.json', 'wrangler.jsonc', '.assetsignore',
+];
+
+/** Checks that those are the tub's own: to do before any of them is opened. */
+export function lintOwnFiles(tubDir: string): LintIssue[] {
+  return OWN_FILES.flatMap((name) => {
+    const why = leavesTub(tubDir, path.join(tubDir, name));
+    return why ? [{ level: 'error' as const, message: `${name} ${why}` }] : [];
+  });
+}
 
 const listOf = (v: unknown): unknown[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);
 const mapOf = (v: unknown): Values => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Values) : {});
@@ -71,9 +86,9 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
     const text = plain(key, value, from, service);
     if (text === undefined) return undefined;
     const at = path.resolve(from.base, text);
-    const elsewhere = /_file$/.test(key) ? /^~/.test(text) : FETCHED.test(text);
-    if (!elsewhere && !outsideTub(tubDir, at)) return at;
-    tell(key, staysBehind(`${key} ${text}`), service);
+    const why = (/_file$/.test(key) ? /^~/ : FETCHED).test(text) ? OUTSIDE : leavesTub(tubDir, at);
+    if (!why) return at;
+    tell(key, `${key} ${text} ${why}`, service);
     return undefined;
   };
 
@@ -124,6 +139,8 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
         // Compose takes /dev/null for none.
         for (const f of listOf(inc.env_file)) if (f !== '/dev/null') within('include env_file', f, from);
         const base = inc.project_directory ? within('include project_directory', inc.project_directory, from) : files[0] && path.dirname(files[0]);
+        // Without one, Compose reads the .env there, if any.
+        if (base && !listOf(inc.env_file).length) within('include env_file', path.relative(tubDir, path.join(base, '.env')), { ...from, base: tubDir });
         if (base) for (const file of files) if (file) await checkFile('include', { file, base, included: true });
       }
       for (const [name, svc] of Object.entries(doc.services)) await checkService(svc, from, name);

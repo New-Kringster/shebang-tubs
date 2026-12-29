@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import { parse } from 'yaml';
 import { fixedHostPorts, lintTub, type ComposeConfig } from '../src/lint.ts';
@@ -109,7 +112,7 @@ describe('lintTub', () => {
     }, { secrets: { s: { file: `${dir}/s` }, t: { environment: 'T' } }, configs: { c: { content: 'x' } } }), []);
     assert.deepEqual(lint({ build: { context: 'https://example.com/a.git#main', dockerfile: '../Dockerfile' } }), []);
     // Outside.
-    assert.deepEqual(lint({}, { secrets: { s: { file: '/srv/s' } }, configs: { c: { file: '/srv/tubs/notes-other/c' } } }), [`secret s, from /srv/s, ${outside}`, `config c, from /srv/tubs/notes-other/c, ${outside}`]);
+    assert.deepEqual(lint({}, { secrets: { s: { file: '/srv/s' } }, configs: { c: { file: '/srv/tubs/notes-other/c' } } }), [`secret s from /srv/s ${outside}`, `config c from /srv/tubs/notes-other/c ${outside}`]);
     assert.deepEqual(lint({ build: { context: '/srv/tubs' } }), [`app: build context /srv/tubs ${outside}`]);
     assert.deepEqual(lint({ build: { context: `${dir}/app`, dockerfile: '../../Dockerfile' } }), [`app: dockerfile /srv/tubs/Dockerfile ${outside}`]);
     assert.deepEqual(lint({ build: { context: 'https://example.com/a.git', dockerfile: '/srv/Dockerfile' } }), [`app: dockerfile /srv/Dockerfile ${outside}`]);
@@ -118,6 +121,43 @@ describe('lintTub', () => {
     assert.deepEqual(lint({ build: { context: dir, cache_from: ['type=local,src=../a'], cache_to: ['type=local,"DEST=b,c/../../../d"'] } }), [`app: build cache ../a ${outside}`, `app: build cache b,c/../../../d ${outside}`]);
     assert.deepEqual(lint({ security_opt: ['seccomp:../chrome.json'] }), [`app: seccomp profile ../chrome.json ${outside}`]);
     assert.deepEqual(lint({ use_api_socket: true }), ['app: mounts the Docker socket (use_api_socket), which would give the tub control of every tub on this machine']);
+  });
+
+  it('follows links in every path, and keeps those that stay in the tub', () => {
+    const tubDir = mkdtempSync(path.join(os.tmpdir(), 'tubd-links-'));
+    try {
+      const outside = 'is a link out of the tub folder, so it would not travel with the tub';
+      mkdirSync(path.join(tubDir, 'data', 'volumes'), { recursive: true });
+      symlinkSync('data', path.join(tubDir, 'in'));
+      symlinkSync('../other', path.join(tubDir, 'out'));
+      symlinkSync('/srv/pg', path.join(tubDir, 'data/volumes/pg'));
+      const said = (at: string) => lintTub({
+        tubDir, takenPorts: new Map(), keptVolumes: new Set([at === 'in' ? 'files' : 'pg']),
+        meta: parseMeta(`name: notes\nicon: ${at}/icon.svg\n`),
+        config: {
+          services: {
+            app: {
+              volumes: [{ type: 'bind', source: `${tubDir}/${at}/x`, target: '/x' }, { type: 'volume', source: at === 'in' ? 'files' : 'pg', target: '/y' }],
+              security_opt: [`seccomp:./${at}/s.json`],
+              build: { context: tubDir, dockerfile: `${at}/Dockerfile`, additional_contexts: { a: `${tubDir}/${at}` }, ssh: [`k=${tubDir}/${at}/key`], cache_from: [`type=local,src=${at}/cache`] },
+            },
+            two: { build: { context: `${tubDir}/${at}`, dockerfile: 'Dockerfile' } },
+          },
+          secrets: { s: { file: `${tubDir}/${at}/s` } },
+          configs: { c: { file: `${tubDir}/${at}/c` } },
+        },
+      }).map((i) => (i.service ? `${i.service}: ` : '') + i.message);
+      assert.deepEqual(said('in'), []);
+      assert.deepEqual(said('out'), [
+        `tub.yaml icon out/icon.svg ${outside}`,
+        `secret s from out/s ${outside}`, `config c from out/c ${outside}`, `volume pg at data/volumes/pg ${outside}`,
+        `app: seccomp profile out/s.json ${outside}`, `app: dockerfile out/Dockerfile ${outside}`, `app: build context out ${outside}`, `app: build ssh key out/key ${outside}`, `app: build cache out/cache ${outside}`,
+        `app: bind mount out/x ${outside}`,
+        `two: build context out ${outside}`,
+      ]);
+    } finally {
+      rmSync(tubDir, { recursive: true });
+    }
   });
 
   it('blocks a service that starts a program instead of a container', () => {
