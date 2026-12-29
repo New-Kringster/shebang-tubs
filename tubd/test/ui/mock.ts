@@ -839,7 +839,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           ] } : undefined,
           direct: { joined, pending: mode === 'fleet-backup', conflict: mode === 'fleet-conflict',
             address: host ? 'https://studio.example.com' : undefined, members: host ? [
-              { name: 'workshop', id: 'one', role: 'leader' }, { name: 'kitchen', id: 'two', role: 'node' }].filter(({ id }) => !leftFleet.has(mode + id)) : [] } });
+              { name: 'workshop', id: 'one', role: 'leader', address: 'https://workshop.example.com' }, { name: 'kitchen', id: 'two', role: 'node' }].filter(({ id }) => !leftFleet.has(mode + id)) : [] } });
       }
       if (p === '/v1/connect' || p === '/v1/connect/sign-in') {
         const link = fleetLinks.get(mode) ?? { connected: ['connect-show', 'connect-manage', 'connect-starting', 'workspace-linked'].includes(mode),
@@ -920,7 +920,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/instance') {
         const a = consent(mode);
         const d = dashAddr(mode);
-        const name = fresh(mode) ? 'sunny-tubs' : mode === 'project-profiles' ? 'tubs' : d.name;
+        const name = fresh(mode) ? 'sunny-tubs' : mode === 'project-profiles' ? 'tubs' : mode === 'fleet-all' ? 'braven-agents' : d.name;
         const profile = mode === 'instance-image' ? { iconUrl: '/favicon.svg' } : mode === 'agents-looks' ? { icon: 'anchor', color: '#22a7e3' } :
           mode === 'project-profiles' ? { iconUrl: '/brands/nightly.svg' } : undefined;
         return json(200, { version: '0.67.0', uptimeSeconds:900000, leaderAvailable: /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode), canManageFleet: mode === 'connect-older' ? false : /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode) || undefined, connectAvailable: !mode.startsWith('relay-'),
@@ -1425,10 +1425,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       // A new instance, set up and linked to nothing.
       if (mode === 'fleet-none' && p === '/v1/fleet') return json(200, { workers: [], instances: [] });
       if (mode === 'fleet-none' && p === '/v1/tubs') return json(200, []);
+      // Most screens are of a machine that is the only one.
+      if (p === '/v1/fleet' && !/^(fleet|agents|project|nearby)/.test(mode)) return json(200, { workers: [], instances: [] });
       if (p === '/v1/fleet') return json(200, {
-        workers: [{ name: 'office', online: true, id: 'w', version: '0.67.0', profile: { icon: 'building-2', color: '#62b2ff' },
+        workers: [{ name: 'office', online: true, url: 'https://office.example.com', id: 'w', version: '0.67.0', profile: { icon: 'building-2', color: '#62b2ff' },
           tubs: [{ name: 'notes-db', mesh: 'notes-db-office' }, { name: 'notes-print', mesh: 'notes-print-office', ...(mode === 'fleet-all' ? { publicUrl: 'https://print.office.example', services: [{ service: 'web', state: 'running', health: '', exitCode: 0 }] } : {}) }] }],
-        instances: [{ name: mode === 'agents-looks' ? 'vault' : 'cabin', profile: { icon: 'trees', color: '#c5a0ff' } }],
+        instances: [{ id: 'i_' + 'c'.repeat(20), name: mode === 'agents-looks' ? 'vault' : 'cabin', profile: { icon: 'trees', color: '#c5a0ff' } }],
       });
       if (p === '/v1/projects') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [notesProject]);
       if (p === '/v1/projects/notes') return json(200, notesProject);
