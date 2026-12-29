@@ -79,6 +79,42 @@ class ApiError extends Error {
   }
 }
 
+/** A request nothing answered: the network, or tubd itself, was gone. */
+class Unreached extends Error {
+  /** @param {string} method */
+  constructor(method) {
+    super(method === 'GET' ? 'Can’t reach this instance. Check your connection, then try again.' : 'No response from this instance. Check whether your change went through before trying again.');
+  }
+}
+
+/** Counts the pages opened, so what an earlier page asked for can't draw over this one. */
+let visit = 0;
+/** While nothing answers: settles once tubd does. @type {Promise<void> | undefined} */
+let away;
+
+/** Whether tubd answered, rather than a proxy in front of it that could not reach it. @param {Response} res */
+const fromTubd = (res) => !([502, 503, 504, 521, 522, 523, 524, 530].includes(res.status) && !res.headers.get('content-type')?.includes('json'));
+
+/** Knocks until tubd answers. A moment's gap passes unsaid; a longer one shows. */
+async function comeBack() {
+  const bar = h('div', { class: 'away-bar', popover: 'manual' }, pending('Reconnecting'));
+  const say = window.setTimeout(() => {
+    document.body.append(bar);
+    bar.showPopover();
+  }, 800);
+  for (let wait = 250; ; wait = Math.min(wait * 2, 3000)) {
+    await new Promise((next) => {
+      const timer = window.setTimeout(next, wait);
+      window.addEventListener('online', () => (clearTimeout(timer), next(undefined)), { once: true });
+    });
+    const res = await fetch('/v1/session', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+    if (res && fromTubd(res)) break;
+  }
+  clearTimeout(say);
+  bar.remove();
+  away = undefined;
+}
+
 /** The button pressed last (a click, or Enter or Space on it), for api() to show working. */
 /** @type {{ el: HTMLButtonElement | null, at: number }} */
 const pressed = { el: null, at: 0 };
@@ -113,15 +149,41 @@ async function api(method, path, body) {
   const focused = document.activeElement instanceof HTMLButtonElement ? document.activeElement : undefined;
   const trigger = pressed.el?.isConnected && performance.now() - pressed.at < 1500 ? pressed.el : method === 'GET' ? undefined : focused;
   trigger?.setAttribute('aria-busy', 'true');
+  const send = async () => {
+    try {
+      const res = await fetch(path, {
+        method,
+        headers,
+        credentials: 'same-origin',
+        body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
+      });
+      if (method === 'GET' && !fromTubd(res)) throw new Unreached(method);
+      const type = res.headers.get('content-type') ?? '';
+      return { res, data: type.includes('json') ? await res.json() : await res.text() };
+    } catch (err) {
+      throw err instanceof TypeError ? new Unreached(method) : err;
+    }
+  };
+  const from = visit;
   try {
-    const res = await fetch(path, {
-      method,
-      headers,
-      credentials: 'same-origin',
-      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
-    });
-    const type = res.headers.get('content-type') ?? '';
-    const data = type.includes('json') ? await res.json() : await res.text();
+    /** @type {Awaited<ReturnType<typeof send>> | undefined} */
+    let got;
+    // Reading again is safe, so a read waits for the connection and goes on. A change may have
+    // gone through before the answer was lost: that one is the owner's to try again.
+    for (let tries = 1; !got; tries++) {
+      try {
+        got = await send();
+      } catch (err) {
+        if (method !== 'GET' || !(err instanceof Unreached) || tries > 3) throw err;
+        await (away ??= comeBack());
+        // The page that asked is gone, and so is what it would have done with the answer.
+        if (from && from !== visit) {
+          trigger?.removeAttribute('aria-busy');
+          return await new Promise(() => undefined);
+        }
+      }
+    }
+    const { res, data } = got;
     if (!res.ok) {
       if (res.status === 401 && path !== '/v1/session') {
         slip?.remove();
@@ -1507,7 +1569,7 @@ let overviewCleanup;
 function poll(fn) {
   if (pollTimer !== undefined) clearInterval(pollTimer);
   pollTimer = window.setInterval(() => {
-    if (!document.hidden && !document.querySelector('dialog[open]')) fn().catch(() => undefined);
+    if (!away && !document.hidden && !document.querySelector('dialog[open]')) fn().catch(() => undefined);
   }, POLL_MS);
 }
 function stopPolling() {
@@ -2444,8 +2506,8 @@ async function retag(t, change, refresh) {
         ? tags.includes(STAR) ? `${t.name} is starred` : `${t.name} is no longer starred`
         : tags.includes(CORE) ? `${t.name} is in tubs core` : tags.includes(HIDDEN) ? `${t.name} is hidden` : `${t.name} is in the list`,
     );
-  } catch {
-    // the receipt says why
+  } catch (err) {
+    toast(err instanceof Error ? err.message : `Could not change ${t.name}`, 'bad');
   }
   await refresh().catch(() => undefined);
 }
@@ -7787,7 +7849,7 @@ function generalPanel(name) {
       words: [tubCount(members.length)],
       more: menu(`Move ${name}`, [
         { icon: 'folder', label: 'Move to another folder', onclick: () => folderPicker(t, refresh) },
-        { icon: 'x', label: 'Take out of folder', onclick: () => putInFolder(name, null).then(refresh, () => undefined) },
+        { icon: 'x', label: 'Take out of folder', onclick: () => putInFolder(name, null).then(refresh, (err) => toast(err instanceof Error ? err.message : `Could not move ${name}`, 'bad')) },
       ]),
       color: pageOrder.colors?.[group],
     });
@@ -17607,6 +17669,7 @@ function route() {
     localStorage.setItem('tubd.overview.mode', hash === '#/standard' ? 'standard' : 'advanced');
   }
   const advanced = section === 'overview' && localStorage.getItem('tubd.overview.mode') === 'advanced';
+  const mine = ++visit;
   pageTitle(welcome ? 'Set up' : advanced ? 'Advanced overview' : PAGE_TITLES[section] ?? '');
   stopPolling();
   document.body.dataset.page = welcome ? 'welcome' : section;
@@ -17635,7 +17698,7 @@ function route() {
               : hash.startsWith('#/tubs')
                 ? showTubs()
                 : showOverview(advanced);
-    show.catch((err) => render(errorBox(err)));
+    show.catch((err) => mine === visit && render(errorBox(err)));
     main.focus({ preventScroll: true });
   };
   // Pages cross-fade, and a tub's name carries from the list into its page.
@@ -17667,9 +17730,12 @@ async function start() {
     const setup = await api('GET', '/v1/setup');
     if (setup.embed) sherlockOrigin = setup.embed;
     if (setup.needed) return showSetup(setup.shebang);
-    const me = await fetch('/v1/session', { credentials: 'same-origin' });
-    if (!me.ok) { updateOwner({}); return showSignIn(setup); }
-    updateOwner(await me.json());
+    const me = await api('GET', '/v1/session').catch((err) => {
+      if (err instanceof ApiError) return undefined;
+      throw err;
+    });
+    if (!me) { updateOwner({}); return showSignIn(setup); }
+    updateOwner(me);
     try {
       const started = Number(sessionStorage.getItem('connect-sign-in'));
       sessionStorage.removeItem('connect-sign-in');
@@ -17684,7 +17750,7 @@ async function start() {
       await pullPending();
       pullBusy();
       receiptTimer = window.setInterval(() => {
-        if (!document.hidden && !side.hidden) {
+        if (!away && !document.hidden && !side.hidden) {
           pullReceipts();
           pullPending();
           // Every other time: the list of tubs costs more than the activity feed.

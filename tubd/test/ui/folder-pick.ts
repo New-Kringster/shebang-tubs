@@ -72,6 +72,14 @@ const run = async (w: number, height: number): Promise<void> => {
   await page.waitForSelector('.no-folder');
   await landed(page);
 
+  // The folder's own menu takes it out too.
+  await page.locator('.no-folder').click();
+  await choice(page, 'Media').click();
+  await landed(page);
+  await page.locator('.gen-folder .menu > .btn').click();
+  await page.locator('.menu.open .menu-item', { hasText: 'Take out of folder' }).click();
+  await page.waitForSelector('.no-folder');
+
   // From the tubs, onto a folder's card there.
   await page.goto(mock.url + '/#/tubs');
   await page.waitForSelector('.folder-tile');

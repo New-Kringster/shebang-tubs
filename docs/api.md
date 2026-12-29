@@ -893,7 +893,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 - `name` (string, path): the tub
 - `tags` (any, body, optional): a list of tags
-- `group` (any, body, optional): a folder name, or null
+- `group` (any, body, optional, nullable): a folder name, or null
 
 ### `PUT /v1/tubs/:name/limits`
 

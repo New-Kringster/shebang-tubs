@@ -1028,6 +1028,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await req('PUT', '/v1/groups/media', { body: { name: 'films' }, headers: key() })).status, 200);
     assert.equal((await req('DELETE', '/v1/groups/films', { headers: key() })).status, 200);
     assert.equal((await req('POST', '/v1/groups', { body: { tubs: ['notes'] }, headers: key() })).status, 200);
+    assert.equal((await req('PUT', '/v1/tubs/notes/organize', { body: { group: null }, headers: key() })).status, 200, 'null takes it out of its folder');
     assert.equal((await req('PUT', '/v1/groups/media/open', { body: { on: true }, headers: key() })).status, 200);
     assert.equal((await req('PUT', '/v1/groups/media/color', { body: { color: '#4d9de0' }, headers: key() })).status, 200);
     assert.equal((await req('PUT', '/v1/tubs-order', { body: { scope: 'main', order: ['films'] }, headers: key() })).status, 200);
@@ -1039,7 +1040,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await req('POST', '/v1/core/tubd-edge-x/restart', { headers: owner() })).status, 200);
     const usage = (await (await req('GET', '/v1/services/usage', { headers: owner() })).json()) as { items: { id: string }[] };
     assert.equal(usage.items[0]?.id, 'mesh');
-    assert.deepEqual(calls.splice(0), ['organize notes {"tags":["core"],"group":"media"}', 'group media -> films', 'ungroup films', 'make group ["notes"] undefined', 'group media open true', 'group media color #4d9de0', 'order main ["films"]', 'core restart tubd-edge-x']);
+    assert.deepEqual(calls.splice(0), ['organize notes {"tags":["core"],"group":"media"}', 'group media -> films', 'ungroup films', 'make group ["notes"] undefined', 'organize notes {"group":null}', 'group media open true', 'group media color #4d9de0', 'order main ["films"]', 'core restart tubd-edge-x']);
   });
 
   it('restricts binary database transfers and checks confirmation before restoring', async () => {
