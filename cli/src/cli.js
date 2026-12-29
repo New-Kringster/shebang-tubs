@@ -531,7 +531,7 @@ async function setUpSsh(s, previous, port) {
   const added = machines.trust(data.authority, data.principal);
   machines.remember(s.url, data.authority);
   return [
-    data.state === 'on' ? `SSH: on as ${data.machine}. List machines with: ${NPX} ssh` : 'SSH: waiting for the owner. They press Allow on the Agents page in Settings.',
+    data.state === 'on' ? `SSH: on as ${data.machine}. List machines with: ${NPX} ssh` : 'SSH is waiting for approval. Ask the owner to press Allow in Settings › Agents.',
     ...(added ? ["Added one line to ~/.ssh/authorized_keys, so the owner's allowed agents can connect to this account. Undo it with: " + `${NPX} ssh off`] : []),
     ...(body.machine.sshd ? [] : [`Nothing answers on port ${body.machine.port} here, so other machines can't connect to this one yet. Ask the owner before turning on SSH (macOS: Remote Login).`]),
   ].join('\n');
@@ -564,7 +564,7 @@ async function ssh(argv) {
     const port = more.port === undefined ? undefined : Number(more.port);
     if (port !== undefined && !(Number.isInteger(port) && port > 0 && port < 65536)) throw usageError('--port is a number from 1 to 65535');
     const said = await setUpSsh(session({ ...flags, ...more }), undefined, port);
-    return out(said ?? 'This instance is older than SSH between machines. The owner updates Tubs first.');
+    return out(said ?? 'This version of Tubs doesn’t support SSH between machines. Ask the owner to update Tubs.');
   }
   const s = session(flags);
   if (machine === undefined) {

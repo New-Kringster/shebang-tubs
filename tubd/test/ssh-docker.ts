@@ -48,7 +48,7 @@ CMD ssh-keygen -A >/dev/null && head -c 16 /dev/urandom | od -An -tx1 | tr -d ' 
   await new Promise((r) => setTimeout(r, 1500));
 
   step('signing in sets a machine up, and opens nothing');
-  for (const name of names) assert.match(await tubs(name, `login ${url} --connect ${code} --name agent@${name}`, name === 'tower' ? 'root' : 'braven'), /waiting for the owner[^]*exit 0/);
+  for (const name of names) assert.match(await tubs(name, `login ${url} --connect ${code} --name agent@${name}`, name === 'tower' ? 'root' : 'braven'), /waiting for approval[^]*exit 0/);
   assert.match(await tubs('desk', 'ssh shelf whoami'), /not allowed this agent yet[^]*exit 255|not allowed this agent yet[^]*exit 1/);
   const byName = Object.fromEntries(agents.list().map((a) => [a.name.split('@')[1]!, a.id]));
 

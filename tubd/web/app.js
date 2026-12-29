@@ -17059,6 +17059,12 @@ function rulesCard(opts = {}) {
   return box;
 }
 
+/** Runs the command line tool: the instance's own copy when it has one, so it always matches; else the npm package. @param {string} url @param {string | null | undefined} version */
+const cliRun = (url, version) => (version ? `npx -y ${url}/cli/${version}.tgz` : 'npx -y shebang-tubs@latest');
+
+/** The address agents use from anywhere: the dashboard's public one when it is reserved. @param {Instance | undefined} inst */
+const agentUrl = (inst) => (inst?.dashboard?.host && inst.dashboard.state === 'reserved' ? `https://${inst.dashboard.host}` : location.origin);
+
 /** Signing in changes who can open the machine, so the agent and whoever reads its instructions are told. */
 const SSH_NOTE = 'Signing in also adds a line to ~/.ssh/authorized_keys, so agents I allow can work on this machine over SSH. Add --no-ssh to skip that.';
 
@@ -17075,8 +17081,7 @@ function agentCard(o = {}) {
   let cliVersion = null;
   /** @type {string | null} the connect code, once read */
   let code = null;
-  // The instance's own copy of the tool when it has one, so it always matches; else the npm package.
-  const cli = () => (cliVersion ? `npx -y ${url}/cli/${cliVersion}.tgz` : 'npx -y shebang-tubs@latest');
+  const cli = () => cliRun(url, cliVersion);
   const text = () =>
     code
       ? [
@@ -17110,7 +17115,7 @@ function agentCard(o = {}) {
   const note = h('span', { class: 'muted small' }, o.renew ? 'One key per agent.' : '');
   Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/agents/connect').catch(() => null)])
     .then(([/** @type {Instance} */ inst, /** @type {{ code: string } | null} */ c]) => {
-      if (inst?.dashboard?.host && inst.dashboard.state === 'reserved') url = `https://${inst.dashboard.host}`;
+      url = agentUrl(inst);
       cliVersion = inst?.cli ?? null;
       code = c?.code ?? null;
       if (!code) note.textContent = 'Approve sign-in here.';
@@ -17281,6 +17286,9 @@ function grantDialog(k, after) {
 function agentList() {
   /** @type {AgentKey[]} */
   let agents = [];
+  /** @type {Instance | undefined} */
+  let inst;
+  api('GET', '/v1/instance').then((i) => { inst = i; }, () => undefined);
   const asks = h('div', { class: 'agent-list', role: 'group', 'aria-label': 'Waiting for you', 'aria-live': 'polite' });
   const map = agentsMap({
     h, api, icon, menu, confirm: confirmDialog,
@@ -17296,7 +17304,7 @@ function agentList() {
         h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke')) : null;
     },
     copySetup: () => {
-      navigator.clipboard.writeText('Run `npx -y shebang-tubs@latest ssh setup`. It lets the agents I allow work on this machine over SSH, and you on my others.')
+      navigator.clipboard.writeText(`Run \`${cliRun(agentUrl(inst), inst?.cli)} ssh setup\`. This lets you connect to my other machines over SSH and lets agents I allow connect to this one.`)
         .then(() => toast('Copied. Paste it into your agent’s chat.'), () => toast('Copy unavailable', 'bad'));
     },
   });

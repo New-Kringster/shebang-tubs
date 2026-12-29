@@ -1545,7 +1545,7 @@ export const SCREENS: Screen[] = [
   { name: 'settings-agents', hash: '#/settings/agents', ready: '.am-foot .agent-row' },
   { name: 'settings-agents-other', hash: '#/settings/agents', ready: '.am-foot .agent-row', then: async (p) => {
     await p.getByRole('button', { name: 'hatch', exact: true }).click();
-    await p.waitForSelector('.am-line.off');
+    await p.locator('.am-card.from', { hasText: 'workshop' }).waitFor();
   } },
   { name: 'settings-agents-new', mode: 'agents-new', hash: '#/settings/agents', ready: '.am-allow' },
   { name: 'settings-agents-allow', mode: 'agents-new', hash: '#/settings/agents', ready: '.am-allow', screenOnly: true, then: async (p) => {

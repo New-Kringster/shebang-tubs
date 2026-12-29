@@ -88,7 +88,7 @@ export function agentsMap(ui) {
     const label = sw.getAttribute('aria-label');
     if (want.sudo || (m.root && want.ssh)) {
       sw.checked = false;
-      await ui.confirm({ title: [m.root ? 'Open as root:' : 'Turn on sudo on', m.name], words: `${shortName(a.name, fleet.machines.find((x) => x.id === a.machine))} will be able to read, change or delete anything on this machine. Turning it off later can’t undo that.`, act: 'Turn on', danger: true, run: save });
+      await ui.confirm({ title: [m.root ? 'Allow root SSH on' : 'Enable sudo on', m.name], words: `${shortName(a.name, fleet.machines.find((x) => x.id === a.machine))} can read, change or delete anything on this machine. Turning ${m.root ? 'root SSH' : 'sudo'} off later won’t undo those changes.`, act: m.root ? 'Allow root SSH' : 'Enable sudo', danger: true, run: save });
     } else {
       sw.setAttribute('aria-busy', 'true');
       await save().catch(() => undefined); // the toast says why
@@ -100,7 +100,7 @@ export function agentsMap(ui) {
   /** @param {Agent} a @param {Machine} m */
   const allow = (a, m) => ui.confirm({
     title: ['Allow', `${shortName(a.name, m)} on ${m.name}`],
-    words: 'It can open your other machines, and agents there can open this one. Sudo stays off.', act: 'Allow',
+    words: 'It can sign in to your other machines as you, and agents you allow there can sign in here as you. Sudo is off by default.', act: 'Allow',
     run: async () => { await api('POST', `/v1/ssh/agents/${a.id}/allow`); await load(); picked = a.id; draw(); },
   });
 
@@ -118,7 +118,7 @@ export function agentsMap(ui) {
     };
     if (m.root) return h('div', { class: 'am-sws one' }, row('Root SSH', 'ssh'));
     const sudo = row('Sudo', 'sudo');
-    if (m.docker && got && !got.sudo) sudo.querySelector('.icon').replaceWith(ui.tip(h('span', { class: 'am-warn' }, icon('alert', 15)), 'Docker can act as root', `${m.user} can use Docker here, which reaches everything sudo does. Take the account out of the docker group to close that.`));
+    if (m.docker && got && !got.sudo) sudo.querySelector('.icon').replaceWith(ui.tip(h('span', { class: 'am-warn' }, icon('alert', 15)), 'Docker gives root access', `${m.user} can use Docker to get root access even with sudo off. Remove ${m.user} from the docker group to prevent this.`));
     return h('div', { class: 'am-sws' }, row('SSH', 'ssh'), sudo);
   }
 
@@ -136,7 +136,7 @@ export function agentsMap(ui) {
         h('div', {}, h('strong', {}, m.name), h('small', { class: m.root ? 'root' : '' }, m.user)),
         m.sshd ? null : ui.tip(h('span', { class: 'am-warn' }, icon('alert', 16)), 'SSH isn’t answering', m.os === 'macos' ? 'Turn on Remote Login in System Settings › General › Sharing.' : 'Start the SSH server on this machine.'),
         m.waiting ? null : ui.menu(`More for ${m.name}`, [{ icon: 'trash', label: 'Remove machine', danger: true, onclick: () => ui.confirm({
-          title: ['Remove', m.name], words: 'No agent can open it. Its own agents lose SSH until you allow them again. Open sessions stay open.', act: 'Remove', danger: true,
+          title: ['Remove', m.name], words: 'Agents lose SSH access to and from this machine within about 5 minutes. Open sessions stay open until closed. Allow its agents again to restore their access.', act: 'Remove', danger: true,
           run: async () => { await api('DELETE', `/v1/ssh/machines/${m.id}`); await load(); } }) }])),
       h('div', { class: 'am-agents' }, ...chips), controls(m, a));
   }
