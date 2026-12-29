@@ -248,6 +248,12 @@ export class Snapshots {
     return path.join(this.tubDir(name), `${id}.zip`);
   }
 
+  /** The .env in a snapshot, as text; empty when there is none. */
+  async envOf(name: string, id: string): Promise<string> {
+    const zip = this.zipOf(name, id);
+    return existsSync(zip) ? run('7z', ['x', '-so', '-bsp0', zip, '.env']) : '';
+  }
+
   /** The snapshot as one zip, for a download: an instant one gets its data/ added from its subvolume (made once, then kept). */
   async downloadOf(name: string, id: string): Promise<string> {
     const s = await this.get(name, id);

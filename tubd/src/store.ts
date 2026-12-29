@@ -202,7 +202,7 @@ interface StagedDeploy {
   source?: Source;
   /** Push the new code to the tub's repository (an upload to a tub that follows GitHub). */
   push?: boolean;
-  /** false: no snapshot of the data first (a restore that took one already). */
+  /** false: no snapshot of the data first. */
   snapshot?: boolean;
   /** Why the snapshot before it is taken. */
   reason?: SnapshotReason;
@@ -222,8 +222,18 @@ interface StagedDeploy {
   outside?: boolean;
   /** Ask everything in its setup before the first start, not only what it can't start without. */
   askFirst?: boolean;
+  /** Data that comes with it (a restore): checked with that .env, and put in place only once nothing can refuse the version. */
+  data?: RestoredData;
   /** The template it comes from: marked tested once it is up. */
   template?: string;
+}
+
+/** A snapshot's data, on its way back into a tub. */
+interface RestoredData {
+  /** The .env the tub will have. */
+  env: string;
+  /** Stops the tub and swaps its data for the snapshot's. Resolves to the snapshot of what was there, taken just before. */
+  put(): Promise<string | undefined>;
 }
 
 /** What to preview: a pull request, or a branch by name. */
@@ -2915,7 +2925,7 @@ export class TubStore {
       // Somebody else's code takes the place of the owner's: the shared keys that one got don't go to it unasked.
       const withheld: string[] = [];
       if (existing) {
-        let kept = await readText(path.join(live, '.env'));
+        let kept = opts.data?.env ?? (await readText(path.join(live, '.env')));
         // The same code found to be somebody else's was marked so before (trustOf) and keeps what it has.
         if (opts.outside && (!prevRec!.outside || prevRec!.guessed)) {
           const shared = await this.sharedValues();
@@ -3049,12 +3059,12 @@ export class TubStore {
         const missing = steps.flatMap((x) => (x.type === 'values' ? x.fields.filter((f) => f.required).map((f) => f.key) : wants(x)));
         if (missing.length) {
           const it = missing.length === 1 ? 'it' : 'them';
-          if (prevRec && this.asksOwner(opts)) {
+          if (prevRec && !opts.data && this.asksOwner(opts)) {
             // The version before keeps running. The owner is asked, and can answer without looking for where.
             prevRec.setup = { seen: [], at: new Date().toISOString(), ...(opts.by !== 'owner' ? { agent: true as const } : {}), update: steps.map((x) => (x.type === 'values' ? { ...x, fields: x.fields.filter((f) => f.required) } : x)), ...(opts.source ? { source: true as const } : {}), ...(withheld.length ? { withheld } : {}) };
             await this.state.write(state);
           }
-          const how = prevRec
+          const how = opts.data ? 'the snapshot has none either, so restore only its data' : prevRec
             ? `set ${it} with tub.env.set (CLI: env ${name} KEY=value) and deploy again`
             : `send ${it} with the first deploy (CLI: deploy --add-env <file>; through the API, a .env in the zip), or keep ${it} as shared keys (keys.set) for every tub that needs ${it}`;
           throw new TubError(422, `.env has no value for ${missing.join(', ')}, which tub.yaml needs (required), so nothing was deployed: ${how}`);
@@ -3145,7 +3155,10 @@ export class TubStore {
           const old = await readMeta(live).catch(() => undefined);
           await this.history.commit(name, live, 'The version before history was kept', { exclude: old?.export.exclude, leftOut: logLeftOut(name) }).catch((e: Error) => console.error(`${name}: first version not recorded: ${e.message}`));
         }
-        if (opts.snapshot !== false && Snapshots.hasData(live)) {
+        if (opts.data) {
+          log.step('Putting the data of the snapshot back');
+          snapshot = await opts.data.put();
+        } else if (opts.snapshot !== false && Snapshots.hasData(live)) {
           try {
             log.step('Taking a snapshot of the data');
             snapshot = (await this.takeSnapshot(name, prevRec!, { reason: opts.reason ?? 'deploy', by: opts.by, note: opts.message })).id;
@@ -3372,7 +3385,7 @@ export class TubStore {
     });
   }
 
-  private async deployVersion(name: string, sha: string, opts: { by?: string; reason?: SnapshotReason; snapshot?: boolean; message?: string; fresh?: { noCache?: boolean } }): Promise<DeployResult> {
+  private async deployVersion(name: string, sha: string, opts: { by?: string; reason?: SnapshotReason; data?: RestoredData; message?: string; fresh?: { noCache?: boolean } }): Promise<DeployResult> {
     const subject = (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim();
     const staging = this.stagingDir(name);
     await mkdir(staging, { recursive: true });
@@ -3391,7 +3404,7 @@ export class TubStore {
         message: opts.message ?? `Reverted to ${sha.slice(0, 7)} (${subject.replace(/^Reverted to \w+ \((.*)\)$/, '$1')})`,
         by: opts.by,
         reason: opts.reason,
-        snapshot: opts.snapshot,
+        data: opts.data,
         facts: await this.factsOf(name, sha, subject),
       });
     } finally {
@@ -3606,7 +3619,8 @@ export class TubStore {
   /**
    * Puts a snapshot's data back (data/, restore/ and .env); with `code`, the
    * code the tub ran when it was taken too. A snapshot of the data as it is
-   * now comes first, so a restore can be undone.
+   * now comes first, so a restore can be undone. The tub runs on until that
+   * code has passed every check and is built.
    */
   restoreSnapshot(name: string, id: string, opts: { code?: boolean; by?: string } = {}): Promise<{ restored: string; safety?: string; deploy?: DeployResult; info: TubInfo }> {
     return this.busy(name, 'restoring', async () => {
@@ -3615,9 +3629,7 @@ export class TubStore {
       const snap = await this.snapshots.get(name, id);
       if (opts.code && !snap.code) throw new TubError(409, 'this snapshot is older than the tub\'s history, so it records no code version: restore its data only');
       const dir = this.tubDir(name);
-      const safety = Snapshots.hasData(dir)
-        ? (await this.takeSnapshot(name, rec, { reason: 'restore', by: opts.by, note: `Before restoring ${snap.at.slice(0, 16).replace('T', ' ')}`, prune: false })).id
-        : undefined;
+      const taken = snap.at.slice(0, 16).replace('T', ' ');
       const compose = this.compose(name, dir, rec);
       const env = await readText(path.join(dir, '.env'));
       const managed = Object.fromEntries(
@@ -3626,14 +3638,22 @@ export class TubStore {
           return m && MANAGED_ENV.has(m[1]!) ? [[m[1]!, m[2]!]] : [];
         }),
       );
-      await compose.stop();
-      await this.snapshots.restore(name, id, dir, this.snapshotDisk(rec));
-      if (Object.keys(managed).length) await setEnv(path.join(dir, '.env'), managed);
+      const put = async () => {
+        const safety = Snapshots.hasData(dir) ? (await this.takeSnapshot(name, rec, { reason: 'restore', by: opts.by, note: `Before restoring ${taken}`, prune: false })).id : undefined;
+        await compose.stop();
+        await this.snapshots.restore(name, id, dir, this.snapshotDisk(rec));
+        if (Object.keys(managed).length) await setEnv(path.join(dir, '.env'), managed);
+        return safety;
+      };
       let deploy: DeployResult | undefined;
+      let safety: string | undefined;
       if (opts.code && snap.code !== (rec.version ?? (await this.history.head(name)))) {
         const sha = await this.history.resolve(name, snap.code!);
-        deploy = await this.deployVersion(name, sha, { by: opts.by, snapshot: false, message: `Restored the code and data of ${snap.at.slice(0, 16).replace('T', ' ')} (${sha.slice(0, 7)})` });
+        const data = { env: withEnv(await this.snapshots.envOf(name, id), managed), put };
+        deploy = await this.deployVersion(name, sha, { by: opts.by, data, message: `Restored the code and data of ${taken} (${sha.slice(0, 7)})` });
+        safety = deploy.snapshot;
       } else {
+        safety = await put();
         await compose.up();
       }
       await this.snapshots.prune(name);
@@ -6756,7 +6776,15 @@ async function readEnvFile(file: string): Promise<string> {
 
 /** Sets these keys in a .env file, replacing earlier values; keeps it private. */
 export async function setEnv(file: string, values: Record<string, string>): Promise<void> {
-  const lines = (await readText(file)).split('\n').filter((l, i, all) => l !== '' || i < all.length - 1);
+  const text = withEnv(await readText(file), values);
+  await rm(file, { force: true });
+  await writeFile(file, text, { mode: 0o600 });
+}
+
+/** An .env's text with these keys set, their values written as they are. */
+function withEnv(text: string, values: Record<string, string>): string {
+  if (!Object.keys(values).length) return text;
+  const lines = text.split('\n').filter((l, i, all) => l !== '' || i < all.length - 1);
   const left = new Map(Object.entries(values));
   const out = lines.map((l) => {
     const k = /^\s*([A-Za-z_][A-Za-z0-9_]*)=/.exec(l)?.[1];
@@ -6768,8 +6796,7 @@ export async function setEnv(file: string, values: Record<string, string>): Prom
     return l;
   });
   for (const [k, v] of left) out.push(`${k}=${v}`);
-  await rm(file, { force: true });
-  await writeFile(file, out.join('\n') + '\n', { mode: 0o600 });
+  return out.join('\n') + '\n';
 }
 
 /** Sets keys in the tub's .env with values from people, quoted where Compose would read them differently. */

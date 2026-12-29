@@ -1124,7 +1124,9 @@ deploy, revert and restore, on a schedule (default daily), and on demand.
 Retention: at most `maxCount` (default 10) and at most `maxBytes` (default
 2 GB) per tub, oldest first, the newest always kept; a tub can set its own
 in `.tubd/snapshots.json`. Each records the code version it ran, so
-"restore data and code" can put both back. A restore keeps today's values
+"restore data and code" can put both back: the tub runs on with its data
+until that version has passed every check and is built, with the `.env` it
+will have, and only then is it stopped and its data swapped. A restore keeps today's values
 of the `.env` keys tubd manages (sign-in and Shebang services
 credentials), since the clients behind them may have changed since.
 
