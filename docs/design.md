@@ -1661,8 +1661,8 @@ under the usual names (`/favicon.svg`, `/app-icon.png`,
 (`src/web.ts`). Tubbie is the default picture on the sign-in page. The
 sign-in background is a dot-matrix aquarium (`web/aquarium.js`: the scene
 drawn one pixel per dot, each dot sized by its brightness; phones get finer
-dots for the same scene; off until someone turns it on in Settings › General,
-for that browser only, kept in `tubs.aquarium`), with Tubbie
+dots for the same scene; behind the dashboard it is off until someone turns it
+on in Settings › General, for that browser only, kept in `tubs.aquarium`), with Tubbie
 leaning back in the tub, cap on, collar and knot just above the water, eyes
 shut. Small panes that can sit straight
 on it are frosted, so fish never muddy their text. The full set, SVG and
