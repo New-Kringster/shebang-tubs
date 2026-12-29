@@ -228,7 +228,7 @@ at most 2 GB of them by default; the oldest go first as new ones come in,
 and the newest always stays. Change the limits and schedule for every tub in
 Settings > Snapshots, or for one tub on its page. **Restore data** puts a
 snapshot back; **Restore data and code** also puts back the code the tub ran
-then.
+then. If that fails, the tub goes back to the code and data it had.
 
 For agents: `GET /v1/tubs/<name>/history`, `POST /v1/tubs/<name>/revert
 {version}`, `GET` and `POST /v1/tubs/<name>/snapshots`,

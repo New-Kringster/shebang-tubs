@@ -234,6 +234,27 @@ interface RestoredData {
   env: string;
   /** Stops the tub and swaps its data for the snapshot's. Resolves to the snapshot of what was there, taken just before. */
   put(): Promise<string | undefined>;
+  /** The deploy failed: puts the tub back as it was before put(). Resolves to the error to give, which says so. */
+  back(err: unknown): Promise<unknown>;
+}
+
+/** A tub before a restore, to go back to if that fails. */
+interface Before {
+  rec: TubRecord;
+  head?: string;
+  deployment?: Deployment;
+  /** The images it built, by id: a build of another version takes over their names. */
+  images: Map<string, string>;
+  putOverrideBack(): Promise<void>;
+  /** A folder for its code, while the snapshot's is tried. */
+  code: string;
+  /** The snapshot of its data. */
+  safety?: string;
+  ran?: boolean;
+  /** How far the restore got. */
+  stopped?: boolean;
+  dataGone?: boolean;
+  codeGone?: boolean;
 }
 
 /** What to preview: a pull request, or a branch by name. */
@@ -3207,10 +3228,14 @@ export class TubStore {
       state.tubs[name] = draft;
       await this.state.write(state);
       if (!prevRec) await this.organizer.adopt(name, meta).catch(() => undefined);
-      newClient = undefined; // recorded: from here on it is the tub's
-      newApp = undefined;
-      if (prevRec?.shebang && prevRec.shebang.app !== draft.shebang?.app) {
-        await this.releaseApp(name, prevRec.shebang.app).catch((e: Error) => console.error(e.message));
+      const releaseOld = async () => {
+        if (prevRec?.shebang && prevRec.shebang.app !== draft.shebang?.app) await this.releaseApp(name, prevRec.shebang.app).catch((e: Error) => console.error(e.message));
+      };
+      // Recorded: from here on they are the tub's. A restore may still go back to the ones it had.
+      if (!opts.data) {
+        newClient = undefined;
+        newApp = undefined;
+        await releaseOld();
       }
 
       await this.volumeDirs(name, live);
@@ -3257,6 +3282,7 @@ export class TubStore {
 
       // Last, once the state is saved: it reads and writes the other tubs' records too.
       for (const message of await this.syncSuites(name, recordedNow)) issues.push({ level: 'warning', message });
+      if (opts.data) await releaseOld();
 
       return {
         name,
@@ -3277,7 +3303,7 @@ export class TubStore {
       await rm(this.overrideFile(name, staging), { force: true });
       if (newClient) await this.cfg.providers?.release(newClient.provider, name, newClient.client).catch(() => undefined);
       if (newApp) await newApp().catch(() => undefined);
-      throw err;
+      throw opts.data ? await opts.data.back(err) : err;
     }
   }
 
@@ -3620,7 +3646,8 @@ export class TubStore {
    * Puts a snapshot's data back (data/, restore/ and .env); with `code`, the
    * code the tub ran when it was taken too. A snapshot of the data as it is
    * now comes first, so a restore can be undone. The tub runs on until that
-   * code has passed every check and is built.
+   * code has passed every check and is built. If it fails after that, the tub
+   * goes back to what it was.
    */
   restoreSnapshot(name: string, id: string, opts: { code?: boolean; by?: string } = {}): Promise<{ restored: string; safety?: string; deploy?: DeployResult; info: TubInfo }> {
     return this.busy(name, 'restoring', async () => {
@@ -3638,27 +3665,90 @@ export class TubStore {
           return m && MANAGED_ENV.has(m[1]!) ? [[m[1]!, m[2]!]] : [];
         }),
       );
+      const was: Before = { rec, deployment: this.deployments.get(name), images: await this.builtImages(name, dir), putOverrideBack: await keepFile(this.overrideFile(name), path.join(this.stateDir, 'staging')), code: this.stagingDir(name) };
       const put = async () => {
-        const safety = Snapshots.hasData(dir) ? (await this.takeSnapshot(name, rec, { reason: 'restore', by: opts.by, note: `Before restoring ${taken}`, prune: false })).id : undefined;
+        if (Snapshots.hasData(dir)) was.safety = (await this.takeSnapshot(name, rec, { reason: 'restore', by: opts.by, note: `Before restoring ${taken}`, prune: false })).id;
+        was.head = await this.history.head(name);
+        was.ran = (await compose.ps()).some((s) => ['running', 'restarting', 'paused'].includes(s.state));
+        was.stopped = true;
         await compose.stop();
+        was.dataGone = true;
         await this.snapshots.restore(name, id, dir, this.snapshotDisk(rec));
         if (Object.keys(managed).length) await setEnv(path.join(dir, '.env'), managed);
-        return safety;
+        return was.safety;
       };
+      const back = (err: unknown) => this.goBack(name, was, err);
       let deploy: DeployResult | undefined;
       let safety: string | undefined;
       if (opts.code && snap.code !== (rec.version ?? (await this.history.head(name)))) {
         const sha = await this.history.resolve(name, snap.code!);
-        const data = { env: withEnv(await this.snapshots.envOf(name, id), managed), put };
+        const data: RestoredData = {
+          env: withEnv(await this.snapshots.envOf(name, id), managed),
+          put: async () => {
+            await put();
+            await mkdir(was.code, { recursive: true });
+            for (const entry of await readdir(dir)) if (!KEEP_ON_UPDATE.has(entry)) await rename(path.join(dir, entry), path.join(was.code, entry));
+            was.codeGone = true;
+            return was.safety;
+          },
+          back,
+        };
         deploy = await this.deployVersion(name, sha, { by: opts.by, data, message: `Restored the code and data of ${taken} (${sha.slice(0, 7)})` });
         safety = deploy.snapshot;
+        await rm(was.code, { recursive: true, force: true });
       } else {
-        safety = await put();
-        await compose.up();
+        try {
+          safety = await put();
+          await compose.up();
+        } catch (err) {
+          throw await back(err);
+        }
       }
       await this.snapshots.prune(name);
       return { restored: id, ...(safety ? { safety } : {}), ...(deploy ? { deploy } : {}), info: await this.info(name, await this.state.read()) };
     });
+  }
+
+  /** After a restore that failed: the tub's code, data and record as they were, started if it ran. Resolves to the error to give. */
+  private async goBack(name: string, was: Before, failed: unknown): Promise<unknown> {
+    if (!was.stopped) return failed;
+    const err = failed instanceof Error ? failed : new Error(String(failed));
+    const dir = this.tubDir(name);
+    try {
+      if (was.codeGone) for (const entry of await readdir(dir)) if (!KEEP_ON_UPDATE.has(entry)) await rm(path.join(dir, entry), { recursive: true, force: true });
+      for (const entry of await readdir(was.code).catch(() => [])) await rename(path.join(was.code, entry), path.join(dir, entry));
+      await rm(was.code, { recursive: true, force: true });
+      await was.putOverrideBack();
+      if (was.deployment) this.deployments.set(name, was.deployment);
+      for (const [svc, image] of was.images) await run('docker', ['tag', image, builtImageName(name, svc)]);
+      if (was.head) await this.history.git(name, ['update-ref', 'refs/heads/main', was.head]);
+      const state = await this.state.read();
+      state.tubs[name] = was.rec;
+      await this.state.write(state);
+      const compose = this.compose(name, dir, was.rec);
+      // Not only stopped: the other version may have services this one doesn't.
+      await compose.down();
+      if (was.dataGone && was.safety) await this.snapshots.restore(name, was.safety, dir, this.snapshotDisk(was.rec));
+      if (was.ran) {
+        await compose.up();
+        await this.reapplyLimits(name, was.rec).catch((e: Error) => console.error(`${name}: limits not applied: ${e.message}`));
+      }
+      if (hostnamesOf(was.rec).length) await this.requireEdge().setRoutes(await this.routes(state)).catch((e: Error) => console.error(`${name}: routes not set again: ${e.message}`));
+      err.message = `the restore failed, so ${name} is back on the code and data it had: ${err.message}`;
+    } catch (e) {
+      err.message = `the restore failed: ${err.message}. Going back failed too: ${(e as Error).message}${was.safety ? `. Its data from before is in snapshot ${was.safety}` : ''}`;
+    }
+    return err;
+  }
+
+  /** The images a tub built for its services, by id, for those that exist. */
+  private async builtImages(name: string, dir: string): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (const svc of await buildServicesOf(dir).catch(() => [])) {
+      const id = (await run('docker', ['image', 'inspect', '--format', '{{.Id}}', builtImageName(name, svc)]).catch(() => '')).trim();
+      if (id) out.set(svc, id);
+    }
+    return out;
   }
 
   deleteSnapshot(name: string, id: string): Promise<void> {

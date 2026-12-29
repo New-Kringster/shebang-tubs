@@ -26,17 +26,20 @@ async function setup() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-restore-'));
   roots.push(root);
   const alerts: { kind: string; title: string; detail?: string }[] = [];
+  const released: string[] = [];
   const store = new TubStore({
     dir: root, hostAddress: 'localhost', portRange: [20000, 20999],
+    shebang: { connected: true, appName: (tub: string) => tub, provision: async (_tub: string, _uses: string[], have: boolean) => ({ id: 'a1', env: { SHEBANG_APP_KEY: 'k' }, created: !have }), release: async (tub: string) => void released.push(tub) } as never,
     alerts: { emit: async (kind: string, a: { title: string; detail?: string }) => void alerts.push({ kind, title: a.title, detail: a.detail }), resolve: async () => undefined } as never,
   });
   await store.init();
   const live = path.join(store.tubsDir, 'notes');
   const read = (file: string) => readFile(path.join(live, file), 'utf8').catch(() => undefined);
-  const now = { calls: [] as string[], running: false, /** Versions that don't start. */ broken: new Set<string>(), /** Runs while a new version is checked. */ meanwhile: async () => {} };
+  const now = { calls: [] as string[], running: false, /** Versions that don't start. */ broken: new Set<string>(), /** Why it won't start now, if it won't. */ refuses: async (): Promise<string | false> => false, /** Runs while a new version is checked. */ meanwhile: async () => {} };
   const priv = store as unknown as {
     compose: unknown;
     deployStaged(name: string, staging: string, opts: unknown): Promise<{ version?: string }>;
+    volumeDirs(): Promise<void>;
     waitHealthy(): Promise<HealthWait>;
     state: { read(): Promise<{ tubs: Record<string, { version?: string }> }> };
   };
@@ -50,10 +53,12 @@ async function setup() {
       fillIn: async (v: unknown) => v,
       ps: async () => [{ service: 'web', state: now.running ? 'running' : 'exited' }],
       stop: async () => { now.calls.push('stop'); now.running = false; },
+      down: async () => { now.calls.push('down'); now.running = false; },
       up: async () => {
         const code = (await read('code'))!;
         now.calls.push(`up ${code}`);
-        if (now.broken.has(code)) throw new Error(`${code} does not start`);
+        const why = now.broken.has(code) ? `${code} does not start` : await now.refuses();
+        if (why) throw new Error(why);
         now.running = true;
       },
     };
@@ -92,7 +97,7 @@ async function setup() {
   });
   const failed = (work: Promise<unknown>) => work.then(() => assert.fail('it went ahead'), (e: unknown) => e as TubError);
   const left = async () => (await readdir(path.join(store.stateDir, 'staging'))).filter((f) => f.startsWith('notes'));
-  return { store, priv, now, alerts, live, read, deploy, recorded, snapshot, one, two, all, failed, left };
+  return { store, priv, now, alerts, released, live, read, deploy, recorded, snapshot, one, two, all, failed, left };
 }
 
 describe('restoring a snapshot with its code', () => {
@@ -133,5 +138,70 @@ describe('restoring a snapshot with its code', () => {
     assert.equal(await t.read('.env'), 'A=old\nCLERK_SECRET_KEY=mine\n');
     await t.store.restoreSnapshot('notes', r.safety!);
     assert.equal(await t.read('data/x'), 'written during the build');
+  });
+
+  it('ends with the version and data from before when the deploy fails after the swap', async () => {
+    const t = await setup();
+    const id = await t.snapshot(t.one, 'old', 'A=old\n');
+    const before = await t.all();
+    t.now.broken.add('one');
+    const err = await t.failed(t.store.restoreSnapshot('notes', id, { code: true }));
+    assert.deepEqual(t.now.calls, ['stop', 'up one', 'down', 'up two']);
+    assert.deepEqual(await t.all(), before);
+    assert.match(err.message, /^the restore failed, so notes is back on the code and data it had: one does not start$/);
+    assert.match(t.alerts.at(-1)!.detail!, /^the restore failed, so notes is back on the code and data it had: one does not start\n/);
+    assert.deepEqual(await t.left(), []);
+    // And it deploys on from there.
+    await t.deploy('three');
+    assert.deepEqual([await t.read('code'), await t.read('data/x')], ['three', 'today']);
+  });
+
+  it('does so for a failure in the middle of the swap, and leaves a stopped tub stopped', async () => {
+    const t = await setup();
+    t.now.running = false;
+    const before = await t.all();
+    t.priv.volumeDirs = () => Promise.reject(new Error('the disk is full'));
+    const err = await t.failed(t.store.restoreSnapshot('notes', await t.snapshot(t.one, 'old', 'A=old\n'), { code: true }));
+    assert.match(err.message, /so notes is back on the code and data it had: the disk is full$/);
+    assert.deepEqual(t.now.calls, ['stop', 'down']);
+    assert.deepEqual(await t.all(), before);
+  });
+
+  it('gives up the registration with shebang services only once it stays with a version without', async () => {
+    const t = await setup();
+    const id = await t.snapshot(t.one, 'old', 'A=old\n');
+    await t.deploy('app', { 'tub.yaml': 'name: notes\nshebang: [email]\n' });
+    const before = await t.all();
+    t.now.broken.add('one');
+    await t.failed(t.store.restoreSnapshot('notes', id, { code: true }));
+    assert.deepEqual(await t.all(), before);
+    assert.deepEqual(t.released, []);
+    t.now.broken.clear();
+    const { safety } = await t.store.restoreSnapshot('notes', id, { code: true });
+    assert.deepEqual(t.released, ['notes']);
+    // The other way around: one made for a version that fails goes with it.
+    t.now.broken.add('app');
+    await t.failed(t.store.restoreSnapshot('notes', safety!, { code: true }));
+    assert.deepEqual(t.released, ['notes', 'notes']);
+    assert.equal(await t.read('code'), 'one');
+  });
+
+  it('puts the data back when the tub does not start on the snapshot\'s', async () => {
+    const t = await setup();
+    const before = await t.all();
+    t.now.refuses = async () => (await t.read('data/x')) === 'old' && 'cannot read this data';
+    const err = await t.failed(t.store.restoreSnapshot('notes', await t.snapshot(t.two, 'old', 'A=old\n')));
+    assert.match(err.message, /so notes is back on the code and data it had: cannot read this data$/);
+    assert.deepEqual(await t.all(), before);
+  });
+
+  it('names the snapshot to restore when going back fails too', async () => {
+    const t = await setup();
+    const id = await t.snapshot(t.one, 'old', 'A=old\n');
+    t.now.broken.add('one').add('two');
+    const err = await t.failed(t.store.restoreSnapshot('notes', id, { code: true }));
+    const safety = (await t.store.snapshots.list('notes')).find((s) => s.id !== id)!;
+    assert.match(err.message, new RegExp(`^the restore failed: one does not start\\. Going back failed too: two does not start\\. Its data from before is in snapshot ${safety.id}$`));
+    assert.deepEqual([await t.read('code'), await t.read('data/x')], ['two', 'today']);
   });
 });

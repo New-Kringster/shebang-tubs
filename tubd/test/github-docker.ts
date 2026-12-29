@@ -299,6 +299,43 @@ try {
   assert.equal(await page(linked.deploy!.port!), 'linked');
   await store.remove('ghlinks');
 
+  step('a restore with its code that fails halfway ends with the tub as it was');
+  const back = path.join(root, 'back');
+  const version = async (html: string, more: string) => {
+    await rm(back, { recursive: true, force: true });
+    await mkdir(path.join(back, 'data'), { recursive: true });
+    await writeFile(path.join(back, 'data', 'count'), 'first\n');
+    await writeFile(path.join(back, 'tub.yaml'), 'name: ghback\npublic: { service: web, port: 80 }\n');
+    await writeFile(path.join(back, 'Dockerfile'), `FROM nginx:1.27-alpine\nRUN echo ${html} > /usr/share/nginx/html/index.html\n`);
+    await writeFile(path.join(back, 'compose.yaml'), `services:\n  web: { build: ., volumes: ["./data:/data"]${more}\n`);
+    return store.deploy('ghback', await zipOf(back), undefined, 'agent');
+  };
+  const inBack = (file: string) => path.join(root, 'tubs', 'ghback', file);
+  // The first one only starts when a check of its data passes.
+  await version('one', `, depends_on: { check: { condition: service_completed_successfully } } }
+  check: { image: "nginx:1.27-alpine", volumes: ["./data:/data"], command: ["test", "!", "-e", "/data/bad"] }
+  side: { image: "nginx:1.27-alpine" }`);
+  await writeFile(inBack('data/bad'), 'x\n');
+  const bad = await store.snapshot('ghback', { by: 'owner' });
+  await rm(inBack('data/bad'));
+  await writeFile(inBack('data/count'), 'today\n');
+  const two = await version('two', ' }');
+  assert.equal(await page(two.port!), 'two');
+  const failed = await store.restoreSnapshot('ghback', bad.id, { code: true, by: 'owner' }).then(() => undefined, (e: Error) => e);
+  assert.match(failed?.message ?? 'it went ahead', /^the restore failed, so ghback is back on the code and data it had: /);
+  assert.equal(await page(two.port!), 'two');
+  assert.equal(await readFile(inBack('data/count'), 'utf8'), 'today\n');
+  await assert.rejects(readFile(inBack('data/bad')));
+  assert.equal((await store.versions('ghback')).version, two.version);
+  assert.equal((await store.versions('ghback')).versions[0]!.sha, two.version);
+  const services = await run('docker', ['ps', '-a', '--filter', 'label=com.docker.compose.project=tubdtest-ghback', '--format', '{{.Label "com.docker.compose.service"}} {{.State}}']);
+  assert.equal(services.trim(), 'web running');
+  // Its image has its name again: the next start runs the same thing.
+  await store.stop('ghback');
+  await store.start('ghback');
+  assert.equal(await page(two.port!), 'two');
+  await store.remove('ghback');
+
   step('deleting the tub deletes its history and snapshots');
   await store.remove('ghsite');
   assert.equal(store.history.has('ghsite'), false);
@@ -308,5 +345,6 @@ try {
   await store.remove('ghsite').catch(() => undefined);
   await store.remove('ghplain').catch(() => undefined);
   await store.remove('ghlinks').catch(() => undefined);
+  await store.remove('ghback').catch(() => undefined);
   await rm(root, { recursive: true, force: true });
 }
