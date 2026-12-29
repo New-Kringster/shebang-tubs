@@ -12,6 +12,7 @@ export { run } from './run.ts';
 export type { Snapshot } from './snapshots.ts';
 export type { SnapshotShelf } from './snapshot-shelf.ts';
 export type { AgentRoster } from './agents.ts';
+export { GitHubError, checkRepoName, type CodeAccount, type CodeHostDesk, type GitHubStatus, type Pull, type Repo } from './code-host.ts';
 export { COLLECT_PATH, IDLE_SCRIPT, SCRIPT_MAX_AGE, SCRIPT_PATH, type VisitCounter, type VisitDesk, type VisitTotals } from './visits.ts';
 export { ALERT_EVENTS, type Alert, type AlertDesk, type AlertEvent, type AlertInput, type AlertLimits, type AlertReceiver } from './alert-desk.ts';
 export type { CallCtx } from './actions/registry.ts';

@@ -5,8 +5,7 @@
 // its environment, never its command line or a remote URL.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import { TubError } from './errors.ts';
+import { GitHubError, TubError, checkRepoName, type CodeAccount, type GitHubStatus, type Pull, type Repo } from 'tubd/module';
 
 /** shebang tubs' OAuth app on GitHub, with device flow on. A client ID is public, so it ships. */
 export const DEFAULT_GITHUB_CLIENT = 'Ov23liv1ID1jbPUMr1gB';
@@ -37,38 +36,6 @@ interface Saved {
   expiresAt?: string;
 }
 
-export interface GitHubStatus {
-  connected: boolean;
-  login?: string;
-  avatar?: string;
-  via?: 'device' | 'token';
-  at?: string;
-  /** When the token expires, if it does. */
-  expiresAt?: string;
-  /** Whether the one-click connection is available (an OAuth app is configured). */
-  device: boolean;
-  /** A connection waiting for the owner on github.com. */
-  pending?: { userCode: string; verificationUri: string; expiresAt: string };
-  /** GitHub no longer accepts this account's token (expired or revoked): connect again. */
-  refused?: boolean;
-  /** Why the last connection attempt failed. */
-  error?: string;
-}
-
-export interface Repo {
-  fullName: string;
-  private: boolean;
-  defaultBranch: string;
-  cloneUrl: string;
-  htmlUrl: string;
-  pushedAt?: string;
-  description?: string;
-  /** No commits yet. */
-  empty?: boolean;
-  /** Whether the connected account can push to it, when GitHub says. */
-  push?: boolean;
-}
-
 interface ApiRepo {
   full_name: string;
   private: boolean;
@@ -84,20 +51,6 @@ interface ApiRepo {
 /** What tubd's webhook reports: pushes deploy, pull requests make previews. */
 export const HOOK_EVENTS = ['push', 'pull_request'];
 
-/** An open pull request, as previews need it. */
-export interface Pull {
-  number: number;
-  title: string;
-  /** The head commit. */
-  sha: string;
-  /** The head branch. */
-  branch: string;
-  author: string;
-  url: string;
-  /** From another repository (a fork): its code is a stranger's. */
-  fork: boolean;
-  draft: boolean;
-}
 interface ApiPull {
   number: number;
   title?: string;
@@ -112,14 +65,6 @@ interface ApiPull {
 
 const BRANCHES = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){refs(refPrefix:"refs/heads/",first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{name target{... on Commit{oid committedDate messageHeadline}} associatedPullRequests(states:MERGED,first:5,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{headRefOid}}}}}}`;
 
-export class GitHubError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
 /** A device login waiting for the owner. The device code is a secret: whoever holds it collects the token. */
 interface Pending {
   deviceCode: string;
@@ -130,7 +75,7 @@ interface Pending {
   timer?: NodeJS.Timeout;
 }
 
-export class GitHub {
+export class GitHub implements CodeAccount {
   private readonly file: string;
   private readonly clientId: string;
   private readonly api: string;
@@ -141,15 +86,20 @@ export class GitHub {
   /** The waiting login on disk, so an update or restart does not lose it. */
   private readonly pendingFile: string;
   private pendingWrites: Promise<void> = Promise.resolve();
+  private polling: Promise<unknown> = Promise.resolve();
+  private stopping = false;
+  /** Another may run by now: this one writes nothing more. */
+  private closed = false;
   private lastError?: string;
   /** The saved token GitHub answered 401 to, until it accepts it or another replaces it. */
   private refusedToken?: string;
   /** When GitHub last accepted or refused the saved token. */
   private heardAt = 0;
 
-  constructor(stateDir: string, opts: GitHubOptions = {}) {
-    this.file = path.join(stateDir, 'github.json');
-    this.pendingFile = path.join(stateDir, 'github-login.json');
+  /** `path`: where its files are. */
+  constructor(path: (name: string) => string, opts: GitHubOptions = {}) {
+    this.file = path('github.json');
+    this.pendingFile = path('github-login.json');
     this.clientId = opts.clientId ?? DEFAULT_GITHUB_CLIENT;
     this.api = (opts.api ?? 'https://api.github.com').replace(/\/$/, '');
     this.web = (opts.web ?? 'https://github.com').replace(/\/$/, '');
@@ -158,9 +108,12 @@ export class GitHub {
 
   async init(): Promise<void> {
     try {
-      this.saved = JSON.parse(await readFile(this.file, 'utf8')) as Saved;
+      const saved = JSON.parse(await readFile(this.file, 'utf8')) as Partial<Saved> | null;
+      if (typeof saved?.token !== 'string' || typeof saved.hookSecret !== 'string') throw new Error();
+      this.saved = saved as Saved;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      // Not taken for "not connected": connecting again would leave every webhook with a secret nobody has.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('The GitHub account can’t be read (.tubd/github.json).');
     }
     const p = await readFile(this.pendingFile, 'utf8').then((t) => JSON.parse(t) as Pending).catch(() => undefined);
     if (p?.deviceCode && p.userCode && p.verificationUri && p.interval >= 1 && p.expiresAt > Date.now() && this.clientId) {
@@ -239,6 +192,18 @@ export class GitHub {
     return this.status();
   }
 
+  /** Stops asking GitHub. A sign-in that waits is kept for the next start. */
+  async close(): Promise<void> {
+    this.stopping = true;
+    clearTimeout(this.pending?.timer);
+    // An answer under way may be the approval, which GitHub gives only once.
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([this.polling, new Promise((r) => { timer = setTimeout(r, 5000); })]);
+    clearTimeout(timer);
+    this.closed = true;
+    await this.pendingWrites;
+  }
+
   /** Stops waiting for a device-flow approval. */
   cancel(): void {
     if (this.pending?.timer) clearTimeout(this.pending.timer);
@@ -256,7 +221,8 @@ export class GitHub {
   }
 
   private schedule(p: Pending): void {
-    p.timer = setTimeout(() => void this.pollOnce(p), p.interval * 1000);
+    if (this.stopping) return;
+    p.timer = setTimeout(() => { this.polling = this.pollOnce(p); }, p.interval * 1000);
     p.timer.unref?.();
   }
 
@@ -281,7 +247,7 @@ export class GitHub {
       if (p === this.pending) this.schedule(p);
       return 'waiting';
     }
-    if (p !== this.pending) return 'failed';
+    if (p !== this.pending || this.closed) return 'failed';
     if (typeof r.access_token === 'string') {
       try {
         await this.save(r.access_token, 'device');
@@ -325,6 +291,7 @@ export class GitHub {
       hookSecret: this.saved?.hookSecret ?? randomBytes(32).toString('base64url'),
       ...(this.expiry?.token === token ? { expiresAt: this.expiry.at } : {}),
     };
+    if (this.closed) throw new TubError(409, 'GitHub was turned off before it answered. Try again.');
     const tmp = `${this.file}.${process.pid}.tmp`;
     await writeFile(tmp, JSON.stringify(saved, null, 2) + '\n', { mode: 0o600 });
     await rename(tmp, this.file);
@@ -575,7 +542,7 @@ export class GitHub {
     const exp = tokenExpiry(res.headers.get('github-authentication-token-expiration'));
     if (exp) {
       this.expiry = { token, at: exp };
-      if (this.saved?.token === token && this.saved.expiresAt !== exp) {
+      if (!this.closed && this.saved?.token === token && this.saved.expiresAt !== exp) {
         this.saved.expiresAt = exp;
         await writeFile(this.file, JSON.stringify(this.saved, null, 2) + '\n', { mode: 0o600 }).catch(() => undefined);
       }
@@ -599,13 +566,6 @@ export class GitHub {
     });
     return (await res.json().catch(() => ({}))) as Record<string, unknown>;
   }
-}
-
-/** owner/name, as GitHub spells repositories. */
-export const REPO_NAME = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
-
-export function checkRepoName(fullName: string): void {
-  if (!REPO_NAME.test(fullName)) throw new TubError(400, 'a repository is owner/name, such as braven/notes');
 }
 
 function toRepo(r: ApiRepo): Repo {

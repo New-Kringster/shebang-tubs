@@ -9,7 +9,11 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { GitHub } from '../src/github.ts';
+import { registry } from '../src/actions/catalog/index.ts';
+import { CodeHost } from '../src/code-host.ts';
+import type { GitHub } from '../src/modules/github/github.ts';
+import github from '../src/modules/github/module.ts';
+import { ModuleHost } from '../src/modules/host.ts';
 import { setProjectPrefix } from '../src/override.ts';
 import { run } from '../src/run.ts';
 import { POLL_MS, TubStore } from '../src/store.ts';
@@ -20,8 +24,10 @@ setProjectPrefix('tubdtest-');
 const fake = fakeGitHub(path.join(root, 'github'));
 await mkdir(path.join(root, 'github', 'braven'), { recursive: true });
 await mkdir(path.join(root, '.tubd'), { recursive: true });
-const gh = new GitHub(path.join(root, '.tubd'), { api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
-const store = new TubStore({ dir: root, hostAddress: 'localhost', portRange: [21900, 21949], github: gh });
+const code = new CodeHost({ following: () => store.following() });
+const modules = new ModuleHost({ stateDir: path.join(root, '.tubd'), registry, services: { 'code-host': code, 'github-app': { api: fake.api, web: fake.web, fetch: fake.fetchFn } } });
+const account = () => code.account as GitHub;
+const store = new TubStore({ dir: root, hostAddress: 'localhost', portRange: [21900, 21949], get github() { return code.account; } });
 const step = (s: string) => console.log(`- ${s}`);
 const src = path.join(root, 'src');
 const work = path.join(root, 'work');
@@ -44,8 +50,8 @@ const remoteFile = (file: string) => run('git', ['--git-dir', path.join(root, 'g
 
 try {
   await store.init();
-  await gh.init();
-  await gh.useToken(fake.s.token);
+  await modules.init([github]);
+  await account().useToken(fake.s.token);
 
   step('deploying a tub from an upload');
   await mkdir(path.join(src, 'site'), { recursive: true });
@@ -82,7 +88,7 @@ try {
   await rm(tpl, { force: true });
 
   step('publishing it to a new private repository, in a folder of it');
-  const repo = await gh.createRepo('site');
+  const repo = await account().createRepo('site');
   assert.equal(repo.private, true);
   const set = await store.setSource('ghsite', { repo: 'braven/site', dir: 'apps/site' }, 'agent');
   assert.match(set.published ?? '', /^[0-9a-f]{40}$/);
@@ -106,6 +112,23 @@ try {
   assert.match((await store.versions('ghsite')).versions[0]!.message, /^Deployed braven\/site@[0-9a-f]{7}: Say v2$/);
   await poll();
   assert.equal((await store.versions('ghsite')).versions.length, 2, 'the same commit is not deployed twice');
+
+  step('turned off, a push waits; turned on again, it is deployed at once');
+  await modules.set('github', false);
+  await writeFile(path.join(work, 'apps', 'site', 'site', 'more.html'), 'more\n');
+  await git('add', '-A');
+  await git('commit', '-q', '-m', 'Add more');
+  await git('push', '-q', 'origin', 'main');
+  await poll();
+  await assert.rejects(store.checkSource('ghsite', { force: true }), /GitHub is off/);
+  assert.equal((await store.versions('ghsite')).versions.length, 2);
+  assert.equal(await page(first.port!), 'v2', 'it keeps running');
+  let caught: Promise<void> | undefined;
+  code.attached = () => { caught = store.pollSources(Infinity); };
+  await modules.set('github', true);
+  await caught;
+  info = await store.get('ghsite');
+  assert.equal(info.source?.sha, (await git('rev-parse', 'HEAD')).trim());
 
   step('a snapshot, then its data put back');
   const snap = await store.snapshot('ghsite', { by: 'owner', note: 'before the experiment' });

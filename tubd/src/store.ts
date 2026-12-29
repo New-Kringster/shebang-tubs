@@ -47,7 +47,7 @@ import { DEFAULT_HEAD_DEVICES, MAX_HEAD_DEVICES, DEFAULT_HEAD_PORT, checkJoinCod
 import type { MeshHeadChoice } from './instance.ts';
 import type { ServicesConsent } from './consent.ts';
 import type { Activity } from './activity.ts';
-import { checkRepoName, type GitHub, type Pull } from './github.ts';
+import { checkRepoName, type CodeAccount, type Pull } from './code-host.ts';
 import { editEnv, envView, parseEnv, type EnvView } from './env.ts';
 import { AGENT_MS, askedKeys, buildsWith, missingKeys, openSteps, readAnswer, setupOf, wants, type SetupRecord, type SetupStep } from './setup.ts';
 import type { SharedKeys, SharedKeyView } from './keys.ts';
@@ -107,8 +107,8 @@ export interface StoreConfig {
   icons?: IconLibrary;
   /** Whether the owner agreed to Shebang services (Sherlock, MQTT, TURN). */
   consent?: ServicesConsent;
-  /** The owner's GitHub account, for tubs that follow a repository. */
-  github?: GitHub;
+  /** The owner's GitHub account, for tubs that follow a repository; none while the GitHub feature is off. */
+  readonly github?: CodeAccount;
   /** Agent keys: their expiry dates, for expiry.soon. */
   agents?: Pick<AgentKeys, 'list'>;
   /** Receipts for what tubd does by itself: deploys GitHub set off, scheduled snapshots. */
@@ -4119,9 +4119,9 @@ export class TubStore {
 
   // --- GitHub ---------------------------------------------------------------
 
-  private github(): GitHub {
+  private github(): CodeAccount {
     const gh = this.cfg.github;
-    if (!gh) throw new TubError(501, 'this tubd was started without GitHub support');
+    if (!gh) throw new TubError(409, 'GitHub is off. Turn it on in Settings.');
     if (!gh.connected) throw new TubError(409, 'connect GitHub first (Settings > GitHub)');
     return gh;
   }
@@ -4420,6 +4420,11 @@ export class TubStore {
     await this.history.git(name, ['push', '-q', '--', src.url, `${commit}:refs/heads/${src.branch}`], { env: gh.gitEnv() });
     await this.history.git(name, ['update-ref', `refs/remotes/github/${src.branch}`, commit]);
     return commit;
+  }
+
+  /** How many tubs follow a GitHub repository. */
+  async following(): Promise<number> {
+    return Object.values((await this.state.read()).tubs).filter((t) => t.source).length;
   }
 
   /** Checks the tubs that follow GitHub and are due a look. Run every few seconds; each tub is asked at most every minute. */
@@ -4995,7 +5000,7 @@ export class TubStore {
   }
 
   /** Branches GitHub was last asked for, by repository and followed branch. */
-  private readonly waitingBranches = new Map<string, { at: number; list: ReturnType<GitHub['waiting']> }>();
+  private readonly waitingBranches = new Map<string, { at: number; list: ReturnType<CodeAccount['waiting']> }>();
 
   /** The branches with commits the followed one lacks and no preview, the last changed first. GitHub is asked at most once a minute. */
   async branches(name: string): Promise<{ branches: { name: string; sha: string; at: string; subject: string; color: number }[] }> {

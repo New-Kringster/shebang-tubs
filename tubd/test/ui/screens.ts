@@ -2015,6 +2015,13 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'tubs-projects', mode: 'project-profiles', hash: '#/tubs', ready: '.projects .project-tile .project-actions', screenOnly: true },
   { name: 'settings-github', hash: '#/settings/github', ready: 'details[open] .linked' },
+  { name: 'settings-github-feature-off', mode: 'github-off', hash: '#/settings/github', ready: '.github-row .btn' },
+  { name: 'tub-deploys-github-off', mode: 'github-off', hash: '#/tub/notes/deploys', ready: '.source-card .btn:has-text("Turn on")' },
+  { name: 'tub-settings-github-off', mode: 'github-off', hash: '#/tub/notes/previews', ready: '.repo-bad' },
+  { name: 'tubs-from-github-off', mode: 'github-off', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
+    await p.locator('.page-head .btn', { hasText: 'From GitHub' }).click();
+    await p.waitForSelector('dialog[open] .actions .btn');
+  } },
   { name: 'settings-github-off', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github' },
   // Pressing Connect: the code first, then GitHub opens and it waits, or a button when the browser blocks the window.
   { name: 'settings-github-code', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github', screenOnly: true, then: async (p) => {
