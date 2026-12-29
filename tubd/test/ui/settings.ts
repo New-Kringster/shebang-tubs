@@ -342,6 +342,8 @@ try {
   assert.equal(asks, 0);
   // Fleet has the same frame, and none of this.
   await page.goto(mock.url + '/#/fleet');
+  await page.locator('.fm-card').first().waitFor();
+  await page.goto(mock.url + '/#/fleet/machines');
   await page.locator('[data-section=agents]').waitFor();
   await page.waitForTimeout(300);
   assert.equal(asks, 0);
