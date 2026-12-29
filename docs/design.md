@@ -1105,7 +1105,8 @@ A git repository inside the tub's folder, such as a vendored library, is
 recorded file by file like any other folder, without its `.git` and without
 the `.env` files it doesn't track itself. Only the settings of tubd's own
 repository apply. `History.stage()` is the only place git is given a tub's
-folder. A file git can't take is left out, and the deploy names it.
+folder. A file or folder git can't take is left out, or stays as the version
+before had it. The deploy names these, and the `.env` files it left out.
 
 **tubd's environment.** It stays with tubd. Every command gets a short, named
 list of its variables (`src/run.ts`: paths, Docker's own settings, proxies,

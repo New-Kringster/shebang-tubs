@@ -61,7 +61,7 @@ import { Builders } from './builder.ts';
 import type { Templates } from './templates.ts';
 import type { Alerts } from './alerts.ts';
 import { statfs } from 'node:fs/promises';
-import { History, type Version } from './history.ts';
+import { History, leftOutNotes, type LeftOut, type Version } from './history.ts';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { AgentKeys } from './agents.ts';
@@ -3143,7 +3143,7 @@ export class TubStore {
       if (existing) {
         if (!(await this.history.head(name))) {
           const old = await readMeta(live).catch(() => undefined);
-          await this.history.commit(name, live, 'The version before history was kept', { exclude: old?.export.exclude }).catch((e: Error) => console.error(`${name}: first version not recorded: ${e.message}`));
+          await this.history.commit(name, live, 'The version before history was kept', { exclude: old?.export.exclude, leftOut: logLeftOut(name) }).catch((e: Error) => console.error(`${name}: first version not recorded: ${e.message}`));
         }
         if (opts.snapshot !== false && Snapshots.hasData(live)) {
           try {
@@ -3185,7 +3185,7 @@ export class TubStore {
       try {
         draft.version = (await this.history.commit(name, live, opts.message, {
           by: opts.by, exclude: meta.export.exclude, github: opts.github, outside: whose(draft),
-          leftOut: (files) => issues.push({ level: 'warning', message: `the tub's history has this version without ${someOf(files)}, which could not be read or recorded` }),
+          leftOut: (left) => issues.push(...leftOutNotes(left).map((message) => ({ level: 'warning' as const, message }))),
         })) ?? (await this.history.head(name));
       } catch (err) {
         issues.push({ level: 'warning', message: `this version was not added to the tub's history: ${(err as Error).message}` });
@@ -3462,7 +3462,7 @@ export class TubStore {
       const dir = this.tubDir(name);
       const meta = await readMeta(dir).catch(() => undefined);
       const rec = (await this.state.read()).tubs[name];
-      const sha = await this.history.commit(name, dir, message, { by, exclude: meta?.export.exclude, ...(rec ? { outside: whose(rec) } : {}), leftOut: (files) => console.error(`${name}: recorded in its history without ${someOf(files)}`) });
+      const sha = await this.history.commit(name, dir, message, { by, exclude: meta?.export.exclude, ...(rec ? { outside: whose(rec) } : {}), leftOut: logLeftOut(name) });
       if (!sha) return;
       const state = await this.state.read();
       if (!state.tubs[name]) return;
@@ -6891,8 +6891,8 @@ const foreign = (rec: TubRecord): boolean => !!rec.outside || (!!rec.source && r
 /** What a version's history says of whose code it is. */
 const whose = (rec: TubRecord): boolean | 'unknown' => (rec.guessed || (foreign(rec) && !rec.outside) ? 'unknown' : !!rec.outside);
 
-/** The first few of a list, for a message. */
-const someOf = (names: string[]): string => (names.length > 5 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', '));
+/** For a version nobody waits for: what it is made without goes to tubd's log. */
+const logLeftOut = (name: string) => (left: LeftOut): void => leftOutNotes(left).forEach((note) => console.error(`${name}: ${note}`));
 
 async function readText(file: string): Promise<string> {
   try {

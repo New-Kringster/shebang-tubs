@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { TubCompose } from '../src/compose.ts';
-import { History } from '../src/history.ts';
+import { History, leftOutNotes, type LeftOut } from '../src/history.ts';
 import { run } from '../src/run.ts';
 
 const WHO = { GIT_AUTHOR_NAME: 'dev', GIT_AUTHOR_EMAIL: 'dev@example.com', GIT_COMMITTER_NAME: 'dev', GIT_COMMITTER_EMAIL: 'dev@example.com' };
@@ -225,18 +225,60 @@ describe('recording a tub\'s folder', () => {
       await writeFile(path.join(t.dir, 'lib', 'shut "é"'), 'x\n', { mode: 0 });
       refused.push('lib/shut "é"');
     }
-    const told: string[][] = [];
-    const sha = await t.h.commit(t.name, t.dir, 'deploy', { leftOut: (files) => told.push(files) });
+    const told: LeftOut[] = [];
+    const leftOut = (left: LeftOut) => void told.push(left);
+    const sha = await t.h.commit(t.name, t.dir, 'deploy', { leftOut });
     assert.equal(sha, await t.h.head(t.name));
     assert.deepEqual(await t.files(), ['lib/lib.js']);
-    assert.deepEqual(told.map((files) => files.sort()), [refused]);
+    assert.deepEqual(told, [{ missing: refused, old: [], keys: [] }]);
     // Nothing else changed, so there is no new version, but it is still told.
-    assert.equal(await t.h.commit(t.name, t.dir, 'again', { leftOut: (files) => told.push(files) }), undefined);
+    assert.equal(await t.h.commit(t.name, t.dir, 'again', { leftOut }), undefined);
     assert.equal(told.length, 2);
     await rm(path.join(t.dir, 'lib', '.gitmodules'));
     await rm(path.join(t.dir, 'lib', 'shut "é"'), { force: true });
-    await t.h.commit(t.name, t.dir, 'edit', { leftOut: (files) => told.push(files) });
+    await t.h.commit(t.name, t.dir, 'edit', { leftOut });
     assert.equal(told.length, 2);
+  });
+
+  it('tells of a folder it can\'t open, and of files it has only an earlier copy of', { skip: !process.getuid!() && 'root reads everything' }, async () => {
+    const t = await tub();
+    const at = (name: string) => path.join(t.dir, name);
+    for (const dir of ['shut', 'new "é"', 'data', 'open']) await mkdir(at(dir));
+    for (const name of ['known', 'shut/known', 'open/known', 'data/x']) await writeFile(at(name), 'one\n');
+    await t.save('deploy');
+    for (const name of ['known', 'shut/known', 'shut/late', 'new "é"/file', 'open/known', 'open/late']) await writeFile(at(name), 'two\n');
+    // What is never recorded is not missed.
+    const closed = ['known', 'shut', 'new "é"', 'data', 'open/late'];
+    for (const name of closed) await chmod(at(name), 0);
+    const told: LeftOut[] = [];
+    const leftOut = (left: LeftOut) => void told.push(left);
+    const sha = await t.h.commit(t.name, t.dir, 'edit', { leftOut });
+    for (const name of closed) await chmod(at(name), 0o700);
+    assert.deepEqual(told, [{ missing: ['new "é"/', 'open/late'], old: ['known', 'shut/'], keys: [] }]);
+    assert.deepEqual(await t.files(), ['known', 'open/known', 'shut/known']);
+    assert.deepEqual(await Promise.all(['known', 'open/known', 'shut/known'].map((f) => t.h.git(t.name, ['show', `${sha}:${f}`]))), ['one\n', 'two\n', 'one\n']);
+    assert.ok(await t.h.commit(t.name, t.dir, 'readable again', { leftOut }));
+    assert.equal(told.length, 1);
+  });
+
+  it('tells of the .env files it leaves out', async () => {
+    const t = await tub();
+    await t.repo('lib é');
+    await writeFile(path.join(t.dir, 'lib é', '.env'), 'KEY=x\n');
+    await writeFile(path.join(t.dir, '.env'), 'KEY=x\n');
+    const told: LeftOut[] = [];
+    await t.h.commit(t.name, t.dir, 'deploy', { leftOut: (left) => told.push(left) });
+    assert.deepEqual(told, [{ missing: [], old: [], keys: ['lib é/.env'] }]);
+  });
+
+  it('says what became of each', () => {
+    assert.deepEqual(leftOutNotes({ missing: ['a'], old: ['b', 'c/'], keys: ['d/.env'] }), [
+      'the tub\'s history has this version without a, which could not be read or recorded',
+      'the tub\'s history has this version with an earlier copy of b, c/, which could not be read or recorded',
+      'the tub\'s history has this version without d/.env, which may hold keys. Keep a copy: going back to this version removes it',
+    ]);
+    assert.deepEqual(leftOutNotes({ missing: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], old: [], keys: [] }), ['the tub\'s history has this version without a, b, c, d, e and 2 more, which could not be read or recorded']);
+    assert.match(leftOutNotes({ missing: [], old: [], keys: ['a/.env', 'b/.env'] })[0]!, /removes them$/);
   });
 
   it('stops at a folder made to nest repositories without end', async () => {
