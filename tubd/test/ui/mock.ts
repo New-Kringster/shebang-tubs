@@ -542,13 +542,13 @@ const ASKS: Record<string, { title: string; why: string; quiet?: boolean; steps:
 /** The machines agents run on in each state, and what each agent may open on the others. */
 function sshFleet(mode: string) {
   const mid = (n: number) => n.toString(16).padStart(16, '0');
-  type M = { id: string; name: string; user: string; os: string; kind: string; root: boolean; docker: boolean; sshd: boolean; seenAt: string; waiting: boolean };
+  type M = { id: string; name: string; user: string; os: string; kind: string; root: boolean; docker: boolean; sshd: boolean; seenAt: string; waiting: boolean; instance?: string };
   type A = { id: string; name: string; machine?: string; off?: string; was?: string; state: string; access: Record<string, { ssh: boolean; sudo: boolean }> };
   const machine = (n: number, name: string, more: Partial<M> = {}): M => ({ id: mid(n), name, user: 'braven', os: 'linux', kind: 'server', root: false, docker: false, sshd: true, seenAt: new Date().toISOString(), waiting: false, ...more });
   if (mode === 'fresh') return { machines: [] as M[], agents: [] as A[], removed: [] as M[] };
   const machines = [
-    machine(1, 'braven-agents', { docker: true }), machine(2, 'macbook', { os: 'macos', kind: 'laptop' }),
-    machine(3, 'vault', { user: 'root', root: true }), machine(4, 'workshop'),
+    machine(1, 'braven-agents', { docker: true, instance: 'here' }), machine(2, 'macbook', { os: 'macos', kind: 'laptop' }),
+    machine(3, 'vault', { user: 'root', root: true }), machine(4, 'workshop', mode === 'agents-looks' ? { instance: 'w' } : {}),
     ...(mode === 'agents-new' ? [machine(5, 'thinkpad', { kind: 'laptop', waiting: true })] : []),
     ...(mode === 'agents-many' ? ['attic', 'garage', 'jetson', 'mini', 'rack'].map((n, i) => machine(6 + i, n)) : []),
   ];
@@ -559,7 +559,7 @@ function sshFleet(mode: string) {
     agent('a1b2c3d4', 'claude@braven-agents', 1), agent('e5f6a7b8', 'codex@macbook', 2),
     agent('c0ffee01', 'claude@macbook', 2), agent('c0ffee02', 'hatch@workshop', 4),
     ...(mode === 'agents-new' ? [agent('c0ffee03', 'claude@thinkpad', 5, 'waiting'), agent('c0ffee04', 'deploy-bot')] : []),
-    ...(mode === 'agents-many' ? ['attic', 'garage', 'jetson', 'mini', 'rack'].map((n, i) => agent(`c0ffee1${i}`, `claude@${n}`, 6 + i)) : []),
+    ...(mode === 'agents-many' ? ['attic', 'garage', 'jetson', 'mini', 'rack'].map((n, i) => agent(`c0ffee1${i}`, `${['gemini', 'cursor', 'copilot', 'opencode', 'claude'][i]}@${n}`, 6 + i)) : []),
   ];
   // One line of each kind: sudo on the workshop, nothing to the MacBook for hatch.
   agents[0]!.access[mid(4)] = { ssh: true, sudo: true };
@@ -860,7 +860,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const a = consent(mode);
         const d = dashAddr(mode);
         const name = fresh(mode) ? 'sunny-tubs' : mode === 'project-profiles' ? 'tubs' : d.name;
-        const profile = mode === 'instance-image' ? { iconUrl: '/favicon.svg' } :
+        const profile = mode === 'instance-image' ? { iconUrl: '/favicon.svg' } : mode === 'agents-looks' ? { icon: 'anchor', color: '#22a7e3' } :
           mode === 'project-profiles' ? { iconUrl: '/brands/nightly.svg' } : undefined;
         return json(200, { version: '0.67.0', uptimeSeconds:900000, ...(mode === 'network-public' ? { privateDashboard: 'https://tub.example.ts.net:7070' } : {}), leaderAvailable: /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode), canManageFleet: mode === 'network-public' ? false : /^(connect-|fleet-|workspace|fresh$)/.test(mode) || undefined, role: fleetRoles.get(mode), connectAvailable: !mode.startsWith('relay-'),
           directoryId: (fleetLinks.get(mode)?.connected ?? mode === 'connect-show') ? 'i_aaaaaaaaaaaaaaaaaaaa' : undefined, profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a, ...(oldTerms(mode) ? { outdated: true } : {}) }, mesh: meshStatus(mode) });
@@ -990,7 +990,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           { id: 'a1b2c3d4', name: 'claude@braven-agents', prefix: 'tubs_Qm3xA', createdAt: ago(3 * 86_400_000), lastUsedAt: ago(60_000), grant: { groups: ['apps', 'builds'], secrets: false }, ...(mode === 'agent-ask' ? { asked: { groups: ['terminal'], secrets: false, why: 'to read why the worker crashes', at: ago(120_000) } } : {}) },
           { id: 'e5f6a7b8', name: 'codex@macbook', prefix: 'tubs_9fKe2', createdAt: ago(9 * 86_400_000), lastUsedAt: ago(2 * 86_400_000) },
           ...sshFleet(mode).agents.filter((a) => a.id !== 'a1b2c3d4' && a.id !== 'e5f6a7b8')
-            .map((a, i) => ({ id: a.id, name: a.name, prefix: 'tubs_7hTr5', createdAt: ago(86_400_000), lastUsedAt: ago((i + 2) * 3_600_000), grant: { groups: ['apps', 'builds'], secrets: false } })),
+            .map((a, i) => ({ id: a.id, name: a.name, prefix: 'tubs_7hTr5', createdAt: ago(86_400_000), lastUsedAt: ago((i + 2) * 3_600_000), ...(a.name === 'hatch@workshop' ? { tools: { claude: ago(3_600_000), codex: ago(7_200_000) } } : {}), grant: { groups: ['apps', 'builds'], secrets: false } })),
         ]);
       }
       // SSH between the machines agents run on, kept until the page loads again.
@@ -1361,7 +1361,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/fleet') return json(200, {
         workers: [{ name: 'office', online: true, id: 'w', profile: { icon: 'building-2', color: '#62b2ff' },
           tubs: [{ name: 'notes-db', mesh: 'notes-db-office' }, { name: 'notes-print', mesh: 'notes-print-office' }] }],
-        instances: [{ name: 'cabin', profile: { icon: 'trees', color: '#c5a0ff' } }],
+        instances: [{ name: mode === 'agents-looks' ? 'vault' : 'cabin', profile: { icon: 'trees', color: '#c5a0ff' } }],
       });
       if (p === '/v1/projects') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [notesProject]);
       if (p === '/v1/projects/notes') return json(200, notesProject);
