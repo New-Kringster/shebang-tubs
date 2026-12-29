@@ -10,7 +10,7 @@ import { createHandler, type HandlerDeps } from '../src/api.ts';
 import { Auth } from '../src/auth.ts';
 import { RemoteDashboard } from '../src/remote-dashboard.ts';
 
-test('only a local signed-in owner can opt in, and only with consent and a linked account', async t => {
+test('only the signed-in owner can opt in, from any address, and only with consent and a linked account', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'remote-owner-'));
   const auth = new Auth(dir);
   await auth.init();
@@ -25,7 +25,7 @@ test('only a local signed-in owner can opt in, and only with consent and a linke
     store: { async list() { return []; }, async start() { assert.fail(); }, async stop() { assert.fail(); } },
   });
   await remoteDashboard.init();
-  const server = createServer(createHandler({ auth, remoteDashboard, store: {} } as unknown as HandlerDeps));
+  const server = createServer(createHandler({ auth, remoteDashboard, store: {}, shebang: { start: async (origin: string) => ({ url: origin + '/approve', browser: 'b' }) } } as unknown as HandlerDeps));
   t.after(async () => {
     remoteDashboard.close();
     server.close();
@@ -48,11 +48,15 @@ test('only a local signed-in owner can opt in, and only with consent and a linke
     assert.equal((await send(csrf)).status, 401);
     assert.equal((await send({ authorization: 'Bearer ' + auth.apiKey })).status, 403);
     assert.equal((await send({ cookie })).status, 403);
-    assert.equal((await send({ ...owner, 'x-forwarded-host': 'example.test' })).status, 403);
   }
   assert.equal((await fetch(connect)).status, 401);
   assert.equal((await fetch(connect, { headers: { authorization: 'Bearer ' + auth.apiKey } })).status, 403);
-  assert.equal((await fetch(connect, { headers: { cookie, 'x-real-ip': '192.0.2.1' } })).status, 403);
+  assert.equal((await fetch(connect, { headers: { cookie, 'x-forwarded-for': '192.0.2.1', 'x-forwarded-proto': 'https' } })).status, 200);
+  // Turning it on needs the account's approval, which comes back to the address it was asked from.
+  const away = { ...owner, 'x-forwarded-for': '192.0.2.1' }, host = new URL(url).host;
+  const ask = async (origin: string) => { const r = await fetch(connect + '/sign-in', { method: 'POST', body: '{"scope":"manage"}', headers: { ...away, ...(origin ? { origin } : {}) } }); return [r.status, (await r.json()).url]; };
+  assert.deepEqual(await ask('https://' + host), [200, 'https://' + host + '/approve']);
+  for (const origin of ['https://evil.example', 'https://' + host + '.evil.example', '']) assert.equal((await ask(origin))[0], 403, origin);
   const state = await fetch(connect, { headers: { cookie } });
   assert.equal(state.status, 200);
   assert.equal((await state.json()).connected, false);
@@ -61,7 +65,6 @@ test('only a local signed-in owner can opt in, and only with consent and a linke
   await auth.linkShebang({ sub: 'one' });
   assert.equal(await post(owner), 403);
   consent = true;
-  assert.equal(await post({ ...owner, 'x-forwarded-for': '192.0.2.1' }), 403);
   const page = await fetch(url, { headers: owner });
   assert.equal(page.status, 200);
   const html = await page.text();

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { oneEach, type Machine, type Place } from '../web/agents-map.js';
+import { oneEach, opens, type Machine, type Place } from '../web/machines.js';
 
 const machine = (id: string, name: string, more: Partial<Machine> = {}): Machine =>
   ({ id, name, user: 'braven', os: 'linux', kind: 'server', root: false, docker: false, sshd: true, waiting: false, ...more });
@@ -35,4 +35,14 @@ it('shows a machine once when several lists have it', () => {
 it('keeps a fleet member with this instance’s name apart, and this instance first', () => {
   assert.deepEqual(seen([machine('1', 'macbook')], [{ kind: 'here', name: 'studio' }, { kind: 'member', member: 'm', name: 'studio' }]),
     [['studio', 'here', true], ['macbook', undefined, false], ['studio', 'member', true]]);
+});
+
+it('says in a few words what an agent opens', () => {
+  const all = ['a', 'b', 'c'].map((id) => ({ id, name: id, user: 'u', os: 'linux', kind: 'server', root: id === 'c', docker: false, sshd: true, waiting: false }));
+  const says = (access: Record<string, { ssh: boolean; sudo: boolean }>) => opens({ id: 'x', name: 'x', machine: 'a', state: 'on', access }, all);
+  assert.equal(says({}), 'No SSH access');
+  assert.equal(says({ b: { ssh: true, sudo: false } }), 'SSH to 1 machine');
+  assert.equal(says({ b: { ssh: true, sudo: true } }), 'SSH to 1 machine with sudo');
+  // Root is sudo by another name.
+  assert.equal(says({ b: { ssh: true, sudo: false }, c: { ssh: true, sudo: false } }), 'SSH to 2 machines, sudo on 1');
 });

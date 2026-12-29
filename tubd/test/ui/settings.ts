@@ -179,12 +179,14 @@ try {
   await page.locator('.rules .rule').first().waitFor({ state: 'attached' });
   assert.equal(await page.locator('.rules input[type=checkbox]').count(), 7);
   assert.equal(await page.locator('.rules input:checked').count(), 6);
-  // The row says who, what they may do and when they last did; the rest is asked for with Revoke.
+  // The popup says what an agent may do and when it last did; the rest is asked for with Revoke.
   assert.equal(await page.locator('.agents-box .agent-meta').count(), 0);
-  await page.locator('.am-foot').getByText('Revoke').click();
+  await page.locator('.mc-open').first().click();
+  await page.locator('.mc-dialog').getByText('Revoke').click();
   const metadata = page.locator('dialog .agent-meta');
   await metadata.waitFor();
   assert.deepEqual(await metadata.locator('dt').allTextContents(), ['Signed in', 'Last used', 'Key']);
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   assert.equal(codes, 0);
   await page.click('.agent-setup');
