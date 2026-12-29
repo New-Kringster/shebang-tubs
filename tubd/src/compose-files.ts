@@ -9,6 +9,7 @@ import path from 'node:path';
 import { parseAllDocuments, visit } from 'yaml';
 import { COMPOSE_NAMES } from './compose-import.ts';
 import { leavesTub, OUTSIDE, PROVIDER, type LintIssue } from './lint.ts';
+import { MESH_SERVICE } from './override.ts';
 
 type Values = Record<string, unknown>;
 /** Where a value was found: the file, the folder its paths start from, and whether an include on the way there has an env file of its own. */
@@ -149,7 +150,11 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
         const ownEnv = from.ownEnv || envFiles.some((f) => f !== path.join(tubDir, '.env'));
         for (const file of files) if (file) await checkFile('include', { file, base, ownEnv });
       }
-      for (const [name, svc] of Object.entries(doc.services)) await checkService(svc, from, name);
+      for (const [name, svc] of Object.entries(doc.services)) {
+        // lintTub takes the one of that name for tubd's.
+        if (name === MESH_SERVICE) tell('name', 'has the name of a service shebang tubs adds itself; give it another', name);
+        await checkService(svc, from, name);
+      }
     }
   };
 

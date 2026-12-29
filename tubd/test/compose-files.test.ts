@@ -156,6 +156,12 @@ describe('a tub\'s compose files', () => {
     for (const name of ['tub.yaml', 'compose.yaml', 'docker-compose.yml', 'compose.override.yaml', '.env', '.env.preview', 'deployment.yaml']) assert.deepEqual(await own({ [name]: { link: '../x' } }), [`${name} ${LINKED}`]);
   });
 
+  it('may not take the name of the service tubd adds, which is not the tub\'s to define', async () => {
+    const said = ['tubd-mesh: has the name of a service shebang tubs adds itself; give it another'];
+    assert.deepEqual(await check({ 'compose.yaml': 'services: { tubd-mesh: { image: a } }' }), said);
+    assert.deepEqual(await check({ 'compose.yaml': 'include: [a.yaml]', 'a.yaml': 'services: { tubd-mesh: { image: a, profiles: [p] } }' }), said);
+  });
+
   it('must be there to check', async () => {
     const unreadable = 'include a.yaml can\'t be checked: it is no compose file tubd can read';
     assert.deepEqual(await check({ 'compose.yaml': 'include: [a.yaml]', 'a.yaml': 'services: [' }), [unreadable]);
