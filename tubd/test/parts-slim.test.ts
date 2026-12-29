@@ -264,15 +264,18 @@ test('a failed download is tried again by itself', { timeout: 60_000 }, async (t
   await parts.image('sites');
 });
 
-test('an image that is removed later comes back, and the others work meanwhile', async (t) => {
+test('an image that is removed later comes back, and the others work meanwhile', { timeout: 60_000 }, async (t) => {
   const { publish, put, make, docker, server, lists } = await setup(t);
   put(OWN, publish());
   const parts = make();
   await parts.start(10_000);
+  let arrived = 0;
+  parts.arrived(() => arrived++);
   docker.tags.delete('shebang-tubs/gateway:0.70.0');
   await assert.rejects(parts.image('gateway'), { status: 503, message: MESH });
   assert.equal(await parts.image('sites'), 'shebang-tubs/sites:0.70.0');
-  while (!docker.tags.has('shebang-tubs/gateway:0.70.0')) await delay(10);
+  // All of that attempt, not only the image: the next start below uses the same folder.
+  while (!arrived) await delay(10);
   assert.equal(await parts.image('gateway'), 'shebang-tubs/gateway:0.70.0');
   assert.equal(lists().length, 1);
   // Also at a start, after the list expired: what is installed stays so.
