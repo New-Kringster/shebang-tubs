@@ -59,7 +59,7 @@ import type { Onboarding } from './onboarding.ts';
 import { remotePage } from './remote-page.ts';
 import { CALLBACK_PATH, EMBED_TOKENS, type OwnerShebang, type ShebangMode } from './owner-shebang.ts';
 import { SERVICES_CALLBACK, type ShebangServices } from './shebang-services.ts';
-import { GitHubError, type GitHub } from './github.ts';
+import { GitHubError, type CodeHost } from './code-host.ts';
 import { DEPLOY_HOOK_PREFIX, GITHUB_HOOK_PATH, TubError, type TubStore } from './store.ts';
 import type { WebAssets } from './web.ts';
 import type { AgentKeys } from './agents.ts';
@@ -134,8 +134,8 @@ export interface HandlerDeps {
   services?: Pick<ShebangServices, 'status' | 'ownerAvatar' | 'start' | 'finish' | 'disconnect' | 'redeem'>;
   /** The public icon library tubs pick their icon from. */
   icons?: IconLibrary;
-  /** The owner's GitHub account, for tubs that follow a repository. */
-  github?: Pick<GitHub, 'projectStar' | 'status' | 'check' | 'startDevice' | 'cancel' | 'useToken' | 'disconnect' | 'repos' | 'createRepo' | 'branches' | 'verifyHook'>;
+  /** Has the owner's GitHub account, for tubs that follow a repository, while that feature is on. */
+  code?: { readonly account?: Pick<NonNullable<CodeHost['account']>, 'status' | 'check' | 'verifyHook'> };
   /** Agents that signed in with the command line tool, each with its own key. */
   agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry' | 'connectCode' | 'newConnectCode' | 'signIn'>>;
   /** SSH between the machines agents run on. */
@@ -259,7 +259,7 @@ export function createHandler(deps: HandlerDeps) {
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDeps, ctx: Ctx): Promise<void> {
-  const { store, auth, web, downloads, instance, trustedProxy, activity, shebang, services, github, agents, settings, devices, sherlockTokens } = deps;
+  const { store, auth, web, downloads, instance, trustedProxy, activity, shebang, services, code, agents, settings, devices, sherlockTokens } = deps;
   const url = new URL(req.url ?? '/', 'http://tubd');
   const p = url.pathname;
   const method = req.method ?? 'GET';
@@ -385,6 +385,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     }
     // GitHub reporting a push: no session or key, so before the CSRF check; the signature is the check.
     if (p === GITHUB_HOOK_PATH && method === 'POST') {
+      const github = code?.account;
       if (!github) return send(res, 404, { error: 'not_found' });
       const body = await readRaw(req, 25 * 1024 * 1024);
       if (!github.verifyHook(body, header(req, 'x-hub-signature-256'))) return send(res, 401, { error: 'bad signature' });

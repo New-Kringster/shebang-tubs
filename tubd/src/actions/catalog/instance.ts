@@ -19,7 +19,6 @@ import { flowCookie, ICON_HEADERS, json, need, readAll, setupLink, text } from '
 import { throughTunnel } from '../../ways-in.ts';
 import { termsVersion } from '../../../web/services-terms.js';
 
-const NO_GITHUB = 'this tubd was started without GitHub support';
 const NO_SERVICES = 'shebang services are not set up on this instance';
 const NO_AGENTS = 'agent sign-in is not set up on this instance';
 const NO_DEVICES = 'the mobile API is not set up on this instance';
@@ -760,73 +759,6 @@ export const instanceActions: Action[] = [
       if (!code || code.length > 64) throw new TubError(400, 'enter the access code you were given');
       return services.redeem(code);
     },
-  }),
-
-  // --- GitHub --------------------------------------------------------------------
-  action({
-    id: 'github.star', method: 'GET', path: '/v1/github/star', group: 'owner',
-    title: 'Check the project star', doc: 'Whether the connected GitHub account stars New-Kringster/shebang-tubs. Read only.',
-    input: {}, run: (_i, _c, d) => need(d.github, NO_GITHUB).projectStar(),
-  }),
-  action({
-    id: 'github.get', method: 'GET', path: '/v1/github', group: 'read',
-    title: 'Show GitHub', doc: 'The GitHub connection: {connected, login?, refused?, device, pending?, error?}. `refused` means GitHub no longer accepts the account: the owner connects it again.',
-    input: {},
-    run: async (_i, _c, d) => {
-      const gh = need(d.github, NO_GITHUB);
-      await gh.check();
-      return gh.status();
-    },
-  }),
-  action({
-    id: 'github.connect', method: 'POST', path: '/v1/github/connect', group: 'settings',
-    title: 'Connect GitHub', done: 'Started connecting GitHub', doc: 'One-click GitHub: -> {pending: {userCode, verificationUri}} for a person; connects by itself once approved.',
-    input: {},
-    run: (_i, _c, d) => need(d.github, NO_GITHUB).startDevice(),
-  }),
-  action({
-    id: 'github.connect.cancel', method: 'DELETE', path: '/v1/github/connect', group: 'settings',
-    title: 'Stop connecting GitHub', done: 'Stopped connecting GitHub', doc: 'Stops waiting for the one-click approval.',
-    input: {},
-    run: (_i, _c, d) => {
-      const gh = need(d.github, NO_GITHUB);
-      gh.cancel();
-      return gh.status();
-    },
-  }),
-  action({
-    id: 'github.token', method: 'PUT', path: '/v1/github/token', group: 'settings',
-    title: 'Connect GitHub with a token', done: 'Connected GitHub with a token', doc: 'Connects GitHub with a personal access token instead.',
-    input: { token: s.str('a GitHub token') },
-    run: (i, _c, d) => need(d.github, NO_GITHUB).useToken(i.token),
-  }),
-  action({
-    id: 'github.disconnect', method: 'DELETE', path: '/v1/github', group: 'settings', destructive: true,
-    title: 'Disconnect GitHub', done: 'Disconnected GitHub', doc: 'Disconnects GitHub (tubs keep their code and stop following).',
-    input: {},
-    run: (_i, _c, d) => need(d.github, NO_GITHUB).disconnect(),
-  }),
-  action({
-    id: 'github.repos', method: 'GET', path: '/v1/github/repos', group: 'builds',
-    title: 'List GitHub repositories', doc: 'The owner\'s repositories, filtered by q.',
-    input: { q: s.opt(s.str('filter')) },
-    run: (i, _c, d) => need(d.github, NO_GITHUB).repos(i.q ?? ''),
-  }),
-  action({
-    id: 'github.repo.create', method: 'POST', path: '/v1/github/repos', group: 'builds',
-    title: 'Create a GitHub repository', done: 'Created a GitHub repository', doc: 'Creates one (private unless private: false).',
-    input: { name: s.str('the new repository\'s name'), private: s.opt(s.bool('private, default true')), description: s.opt(s.str('a description')), org: s.opt(s.str('an organisation')) },
-    run: (i, _c, d) => {
-      const gh = need(d.github, NO_GITHUB);
-      if (!i.name.trim()) throw new TubError(400, 'name is required: the new repository\'s name');
-      return gh.createRepo(i.name.trim(), { private: i.private !== false, description: i.description || undefined, org: i.org || undefined });
-    },
-  }),
-  action({
-    id: 'github.branches', method: 'GET', path: '/v1/github/repos/:owner/:repo/branches', group: 'builds',
-    title: 'List branches of {owner}/{repo}', doc: 'A repository\'s branches.',
-    input: { owner: s.str('the owner'), repo: s.str('the repository') },
-    run: (i, _c, d) => need(d.github, NO_GITHUB).branches(`${i.owner}/${i.repo}`),
   }),
 
   // --- snapshots, the machine -------------------------------------------------------

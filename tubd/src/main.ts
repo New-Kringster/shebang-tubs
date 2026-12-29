@@ -60,7 +60,7 @@ import { AgentKeys } from './agents.ts';
 import { Summons } from './summon.ts';
 import { DEFAULT_MOBILE_CLIENT, Devices, SherlockTokens } from './devices.ts';
 import { InstanceSettings } from './instance.ts';
-import { DEFAULT_GITHUB_CLIENT, GitHub } from './github.ts';
+import { CodeHost } from './code-host.ts';
 import { Templates } from './templates.ts';
 import { SharedKeys } from './keys.ts';
 import { AlertDesk } from './alert-desk.ts';
@@ -141,9 +141,8 @@ const services = servicesEnv === 'off' ? undefined : new ShebangServices(path.jo
   clientName: `shebang tubs on ${hostAddress}`,
 });
 const icons = await IconLibrary.load();
-const ghEnv = process.env.TUBD_GITHUB_CLIENT_ID?.trim();
-const github = new GitHub(path.join(dir, '.tubd'), { clientId: ghEnv === 'off' ? '' : ghEnv || DEFAULT_GITHUB_CLIENT });
-await github.init();
+// The owner's GitHub account, while that feature is on.
+const code = new CodeHost({ following: () => store.following() });
 const activity = new Activity(path.join(dir, '.tubd'));
 await activity.init();
 const agents = new AgentKeys(path.join(dir, '.tubd'));
@@ -171,7 +170,7 @@ const parts = build && new SlimParts(build, new PartStore(path.join(dir, '.tubd'
 const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), holds, parts, id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) }) : undefined;
 const store = new TubStore({
   siteLoopback: process.env.TUBD_DESKTOP === '1' && process.env.TUBD_SITE_LOOPBACK === '1',
-  sitesBin: parts ?? process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), gatewayImage: parts && (() => parts.image('gateway')), alerts, agents, templates, holds, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
+  sitesBin: parts ?? process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), gatewayImage: parts && (() => parts.image('gateway')), alerts, agents, templates, holds, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, get github() { return code.account; }, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
 // The dashboard doesn't wait for a slow download: that goes on in the background.
 await parts?.start(20_000);
 await store.init();
@@ -234,12 +233,15 @@ const cdnPort = inDocker ? 7072 : Number(process.env.TUBD_CDN_PORT || 7072);
 let addressesUp!: () => void;
 const cdnPlace = cdnAddress({ edge, publish: () => store.publishCdn(), ready: new Promise((ok) => { addressesUp = ok; }),
   local: inDocker ? '' : 'http://127.0.0.1:' + cdnPort, fixed: process.env.TUBD_CDN_ORIGIN?.trim().replace(/\/+$/, '') });
+const githubEnv = process.env.TUBD_GITHUB_CLIENT_ID?.trim();
 const modules = new ModuleHost({ stateDir: store.stateDir, registry, services: {
   // The config that the docker and compose commands run from here read.
   'docker-login': { run: (args: string[], input: string) => run('docker', args, { input }), config: path.join(process.env.DOCKER_CONFIG ?? path.join(os.homedir(), '.docker'), 'config.json') },
   'alert-desk': alerts,
   snapshots: store.shelf,
   agents: agents.roster,
+  'code-host': code,
+  'github-app': { clientId: githubEnv === 'off' ? '' : githubEnv || undefined },
   visits,
   // This machine and the fleet's workers, to know them among the machines agents run on.
   'tubs-places': () => [{ id: 'here', host: hostAddress }, ...fleet.status().workers.map(({ id, url }) => ({ id, host: new URL(url).hostname.replace(/^\[|\]$/g, '') }))],
@@ -331,7 +333,7 @@ const handler = createHandler({
   shebang: new OwnerShebang(store.stateDir, { issuer: sherlockIssuer, embed: sherlockEmbed }),
   services,
   icons,
-  github,
+  code,
   agents,
   summons: new Summons(),
   settings: instanceSettings,
@@ -346,7 +348,10 @@ await store.syncDashboard().catch((e: Error) => console.error(`dashboard not pub
 addressesUp();
 await cdnPlace.settled();
 await store.syncRoutes().catch((e: Error) => console.error(`routes not updated: ${e.message}`));
-await store.syncHooks().catch((e: Error) => console.error(`webhooks not updated: ${e.message}`));
+const syncHooks = () => store.syncHooks().catch((e: Error) => console.error(`webhooks not updated: ${e.message}`));
+await syncHooks();
+// GitHub turned on: the dashboard's address may have changed meanwhile, and pushes were missed.
+code.attached = () => void syncHooks().then(() => store.pollSources(Infinity)).catch((e: Error) => console.error(`GitHub check: ${e.message}`));
 // Mobile connect back up, when it is on.
 void store.startMobile().catch((e: Error) => console.error(`mobile connect: ${e.message}`));
 // Disks first: a tub's data/ must be its disk before anything uses it.

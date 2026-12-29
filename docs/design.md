@@ -1128,6 +1128,12 @@ commit tubd last saw, so nobody's push is overwritten. Following an empty
 branch (a new repository) publishes the tub's current version to it first;
 agents can create private repositories through the API.
 
+The account is a feature that can be turned off (`src/modules/github/`): it
+puts the account in `src/code-host.ts` while it runs, and `store.ts` follows
+repositories with whatever is there. Off, tubs keep running what they have
+and the account stays saved; turned on, every tub that follows a repository
+is checked at once, since pushes may have been missed.
+
 Connect GitHub opens one popup: the code, copied, for three seconds, then
 GitHub's page in a window of its own, then it closes once tubd hears the
 approval. Browsers only open a window soon after a press, so when one refuses,

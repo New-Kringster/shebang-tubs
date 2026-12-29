@@ -43,8 +43,8 @@ export const CARDS: Record<string, Card> = {
     title: 'GitHub', about: 'connect GitHub, or connect it again after it signed out', does: ['github.connect', 'github.disconnect'],
     person: 'the owner approves it on GitHub',
     settled: async (d) => {
-      await d.github?.check();
-      const s = d.github?.status();
+      await d.code?.account?.check();
+      const s = d.code?.account?.status();
       return !!s?.connected && !s.refused;
     },
   },

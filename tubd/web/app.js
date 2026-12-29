@@ -8336,7 +8336,7 @@ function analyticsPanel(name) {
 
   /** Nobody is counted for any tub. @param {NonNullable<Awaited<ReturnType<typeof stoppedFeature>>>} feature */
   const drawStoppedVisits = (feature) => {
-    const why = feature.failed ? feature.reason ?? '' : `${feature.title} is off`;
+    const why = offWords(feature);
     f.status(feature.failed ? 'Failed' : 'Off', feature.failed ? 'bad' : 'off');
     counting.body.replaceChildren(identityCard(null, 'Count visits', why, startFeature(feature, load)));
     swap(body, besidePicture('periscope', false, h('strong', {}, why), h('p', { class: 'muted' }, feature.about ?? ''), h('div', {}, startFeature(feature, load))));
@@ -9181,7 +9181,8 @@ function sourceRow(name, after) {
   let tub;
   const drawSource = () => {
     const src = tub?.source;
-    const key = JSON.stringify([src, tub?.activity]);
+    const off = !featureRuns('github');
+    const key = JSON.stringify([src, tub?.activity, off]);
     if (key === drawnSource) return;
     drawnSource = key;
     if (!src) {
@@ -9198,8 +9199,8 @@ function sourceRow(name, after) {
     }
     const deploying = tub?.activity === 'deploying' || tub?.activity === 'checking';
     const failed = src.failed && src.failed.sha !== src.sha ? src.failed : undefined;
-    const tone = src.error || src.pending ? 'warn' : failed ? 'bad' : 'ok';
-    const state = deploying
+    const tone = off || src.error || src.pending ? 'warn' : failed ? 'bad' : 'ok';
+    const state = off ? [h('span', { class: 'dot' }), 'GitHub is off'] : deploying
       ? [icon('loader', 14), 'Checking GitHub']
       : src.error
         ? [h('span', { class: 'dot' }), src.error]
@@ -9217,6 +9218,8 @@ function sourceRow(name, after) {
       }
       await after();
     };
+    const turnOn = h('div');
+    if (off) void stoppedFeature('github').then((f) => f && turnOn.replaceChildren(startFeature(f, async () => { drawSource(); await after(); })), () => undefined);
     source.replaceChildren(
       h(
         'div',
@@ -9236,7 +9239,7 @@ function sourceRow(name, after) {
             'span',
             { class: 'source-state', dataset: { tone } },
             ...state,
-            hint(
+            off ? '' : hint(
               h('span', { class: 'muted' }, src.webhook ? ' · instant' : ' · every minute'),
               noteBody(
                 src.webhook ? 'GitHub tells tubd' : 'tubd asks GitHub',
@@ -9248,10 +9251,10 @@ function sourceRow(name, after) {
             ),
           ),
         ),
-        btn('refresh', 'Deploy now', { class: 'btn btn-small', disabled: !!tub?.activity, title: 'Ask GitHub now and deploy the newest commit', onclick: () => check(!!failed || !!src.pending) }),
+        off ? turnOn : btn('refresh', 'Deploy now', { class: 'btn btn-small', disabled: !!tub?.activity, title: 'Ask GitHub now and deploy the newest commit', onclick: () => check(!!failed || !!src.pending) }),
         menu('Repository', [
           { icon: 'external', label: 'Open on GitHub', href: src.htmlUrl },
-          { icon: 'refresh', label: 'Deploy the newest commit again', disabled: !!tub?.activity, onclick: () => check(true) },
+          { icon: 'refresh', label: 'Deploy the newest commit again', disabled: off || !!tub?.activity, onclick: () => check(true) },
           { icon: 'gear', label: 'Deploy settings', href: `#/tub/${encodeURIComponent(name)}/previews` },
         ]),
       ),
@@ -10004,12 +10007,12 @@ function deploySettings(name, after, previews, open, toggle) {
   /** @param {Tub} tub */
   const draw = (tub) => {
     latest = tub;
-    const src = tub.source, p = previews(), running = open().length, busy = !!tub.activity;
-    const key = JSON.stringify([src && [src.repo, src.branch, src.htmlUrl, src.autoDeploy, src.onFailure, src.build, src.failed?.sha, src.error], p, running, busy]);
+    const src = tub.source, p = previews(), running = open().length, busy = !!tub.activity, off = !featureRuns('github');
+    const key = JSON.stringify([off, src && [src.repo, src.branch, src.htmlUrl, src.autoDeploy, src.onFailure, src.build, src.failed?.sha, src.error], p, running, busy]);
     if (key === drawn || (drawn && act.querySelector('.menu.open'))) return;
     drawn = key;
     const auto = !!src && src.autoDeploy !== false;
-    pic.set(auto);
+    pic.set(auto && !off);
     switches.hidden = !src;
     if (!src) {
       words.replaceChildren(h('strong', {}, 'No repository'), h('span', {}, 'Deploy automatically on push'),
@@ -10021,7 +10024,8 @@ function deploySettings(name, after, previews, open, toggle) {
     words.replaceChildren(
       out(src.htmlUrl, { class: 'repo-name' }, src.repo.split('/').flatMap((x, i) => (i ? ['/', h('wbr'), x] : [x]))),
       h('span', { class: 'repo-branch' }, icon('branch', 15), src.branch),
-      src.failed || src.error ? h('a', { class: 'repo-bad', href: `#/tub/${encodeURIComponent(name)}/deploys` }, icon('alert', 15), src.failed ? 'The last deploy failed' : 'Can’t check the branch') : '');
+      off ? h('a', { class: 'repo-bad', href: '#/settings/github' }, icon('alert', 15), 'GitHub is off')
+        : src.failed || src.error ? h('a', { class: 'repo-bad', href: `#/tub/${encodeURIComponent(name)}/deploys` }, icon('alert', 15), src.failed ? 'The last deploy failed' : 'Can’t check the branch') : '');
     act.replaceChildren(menu('More for the repository', [
       { icon: 'pencil', label: 'Change repository or branch', disabled: busy, onclick: () => sourceDialog(name, src, after) },
       { icon: 'gear', label: 'Build settings', onclick: () => buildSettingsDialog(name, src, after) },
@@ -11936,7 +11940,14 @@ function limitsDialog(name, l, after) {
 function sourceDialog(name, src, after) {
   dialog((close) => {
     const body = h('div', {}, h('p', { class: 'loading' }, 'Asking GitHub'));
-    (async () => {
+    const lead = h('p', { class: 'lead' }, 'Each push to this branch deploys automatically.');
+    const load = async () => {
+      const off = await stoppedFeature('github');
+      lead.hidden = !!off;
+      if (off) {
+        body.replaceChildren(h('p', { class: 'lead' }, offWords(off)), h('div', { class: 'actions' }, startFeature(off, load)));
+        return;
+      }
       /** @type {GitHubStatus} */
       const gh = await api('GET', '/v1/github');
       if (!gh?.connected) {
@@ -12032,10 +12043,11 @@ function sourceDialog(name, src, after) {
       );
       if(name&&src)saveOnEdit(form,submit);
       body.replaceChildren(form);
-    })().catch((err) => body.replaceChildren(errorBox(err)));
+    };
+    load().catch((err) => body.replaceChildren(errorBox(err)));
     return [
       headline(name ? [src ? 'GitHub settings for' : 'Connect to GitHub', name] : 'Deploy from GitHub'),
-      h('p', { class: 'lead' }, 'Each push to this branch deploys automatically.'),
+      lead,
       body,
     ];
   });
@@ -12260,6 +12272,11 @@ function githubStep() {
   let timer;
   const draw = async () => {
     clearTimeout(timer);
+    const off = await stoppedFeature('github');
+    if (off) {
+      action.replaceChildren(h('p', { class: 'muted' }, offWords(off)), h('div', { class: 'gh-start' }, startFeature(off, draw)));
+      return;
+    }
     /** @type {GitHubStatus} */
     const gh = await api('GET', '/v1/github');
     if (!gh) return;
@@ -12310,6 +12327,7 @@ function ghAvatar(src, size) {
  * the same popup. Connected, the agent's request moves on by itself.
  */
 async function githubAsk() {
+  if (await stoppedFeature('github')) return { el: await settingsCard('github'), wide: true };
   /** @type {GitHubStatus} */
   const gh = await api('GET', '/v1/github');
   // Connected already, or a code waiting on GitHub: Settings' own row shows it, and what can be done about it.
@@ -12348,8 +12366,19 @@ function githubCard(open) {
   /** @type {number | undefined} */
   let timer;
   let shown = '';
+  const again = () => draw().catch((err) => s.body.replaceChildren(errorBox(err)));
+  featureCards.set('github', () => { if (s.el.isConnected) void again(); });
   const draw = async () => {
     clearTimeout(timer);
+    const off = await stoppedFeature('github');
+    if (off) {
+      shown = '';
+      s.status(off.failed ? 'Failed' : off.moving ? '' : 'Off', off.failed ? 'bad' : 'off');
+      const row = identityCard(null, off.failed ? 'GitHub isn’t running' : 'GitHub is off', (off.failed ? off.reason : off.about) ?? '', startFeature(off, again));
+      row.classList.add('github-row');
+      s.body.replaceChildren(row);
+      return;
+    }
     /** @type {[GitHubStatus, Tunnel | undefined]} */
     const [gh, t] = await Promise.all([api('GET', '/v1/github'), api('GET', '/v1/tunnel').catch(() => undefined)]);
     if (!gh) return;
@@ -13498,6 +13527,9 @@ async function stoppedFeature(id) {
   return f.state === 'on' ? undefined : { ...f, failed: f.on && f.state === 'failed', moving: f.state === 'starting' || f.state === 'stopping' };
 }
 
+/** Why a feature isn't running, in a line. @param {Feature & { failed: boolean }} f */
+const offWords = (f) => (f.failed ? f.reason ?? '' : `${f.title} is off`);
+
 /** The button that starts a feature that isn't running. `after` draws what it is on again. @param {Feature & { failed: boolean, moving: boolean }} f @param {() => Promise<void>} after */
 function startFeature(f, after) {
   const start = btn(f.failed ? 'refresh' : 'power', f.failed ? 'Try again' : 'Turn on', { class: 'btn btn-small', disabled: f.moving, onclick: async () => {
@@ -14263,7 +14295,7 @@ async function settingsSections(redraw, o = {}) {
   source.body.append(star);
   let checking = false;
   async function checkStar() {
-    if (checking || !star.offsetParent) return;
+    if (checking || !star.offsetParent || !featureRuns('github')) return;
     checking = true;
     try {
       const result = await api('GET', '/v1/github/star');

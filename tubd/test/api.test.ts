@@ -18,6 +18,7 @@ import { Auth } from '../src/auth.ts';
 import { Downloads } from '../src/downloads.ts';
 import { AgentKeys } from '../src/agents.ts';
 import { InstanceSettings } from '../src/instance.ts';
+import type { ModuleHost } from '../src/modules/host.ts';
 import { TubError } from '../src/store.ts';
 import { WebAssets } from '../src/web.ts';
 import { DatabaseSync } from 'node:sqlite';
@@ -294,7 +295,8 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
       instance: { version: 'test', hostAddress: 'localhost', portRange: [20000, 20999] },
       onboarding: { get done() { return onboarded; }, finish: async () => void (onboarded = true) },
       icons: await IconLibrary.load(),
-      github: gh,
+      code: { account: gh },
+      modules: { list: () => [], off: () => undefined, call: async (_m: unknown, fn: (self: object) => unknown) => fn({ github: gh, following: 0 }) } as unknown as ModuleHost,
     });
     server = http.createServer(handler);
     const upgrade = createUpgradeHandler({ store, auth, agents, settings });
@@ -406,7 +408,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
   });
 
   it('the owner session works, and changes need the CSRF header', async () => {
-    assert.deepEqual(await (await req('GET', '/v1/session', { headers: owner(false) })).json(), { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, access: 'scoped' });
+    assert.deepEqual(await (await req('GET', '/v1/session', { headers: owner(false) })).json(), { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, access: 'scoped', modules: {} });
     assert.equal((await req('GET', '/v1/tubs', { headers: owner(false) })).status, 200, 'reads need no header');
     assert.equal((await req('POST', '/v1/tubs/notes/stop', { headers: owner(false) })).status, 403);
     assert.equal((await req('DELETE', '/v1/tubs/notes?confirm=notes', { headers: owner(false) })).status, 403);

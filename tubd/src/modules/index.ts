@@ -2,9 +2,10 @@
 import alerts from './alerts/module.ts';
 import analytics from './analytics/module.ts';
 import cdn from './cdn/module.ts';
+import github from './github/module.ts';
 import offsite from './offsite/module.ts';
 import registries from './registries/module.ts';
 import ssh from './ssh/module.ts';
 import type { AnyModule } from './host.ts';
 
-export const builtIn: readonly AnyModule[] = [cdn, analytics, alerts, registries, ssh, offsite];
+export const builtIn: readonly AnyModule[] = [cdn, github, analytics, alerts, registries, ssh, offsite];

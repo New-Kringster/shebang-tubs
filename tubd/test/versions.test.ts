@@ -7,11 +7,11 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { GitHub } from '../src/github.ts';
+import { GitHub } from '../src/modules/github/github.ts';
 import { History } from '../src/history.ts';
 import { Snapshots } from '../src/snapshots.ts';
 import { sourceDir } from '../src/store.ts';
-import { fakeGitHub } from './fakes.ts';
+import { at, fakeGitHub } from './fakes.ts';
 
 let root: string;
 before(async () => {
@@ -182,7 +182,7 @@ describe('GitHub connection', () => {
   it('connects with the device flow once the owner approves the code, and keeps the token private', async () => {
     const fake = fakeGitHub(root);
     const dir = await mkdtemp(path.join(root, 'gh-'));
-    const gh = new GitHub(dir, { clientId: 'Iv1.test', api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
+    const gh = new GitHub(at(dir), { clientId: 'Iv1.test', api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
     await gh.init();
     const st = await gh.startDevice();
     assert.equal(st.pending?.userCode, 'WDJB-MJHT');
@@ -200,20 +200,20 @@ describe('GitHub connection', () => {
     const env = gh.gitEnv();
     assert.equal(env.GIT_CONFIG_KEY_0, 'http.https://github.test/.extraheader');
     assert.equal(env.GIT_CONFIG_VALUE_0, `Authorization: Basic ${Buffer.from(`x-access-token:${fake.s.token}`).toString('base64')}`);
-    const again = new GitHub(dir, { clientId: 'Iv1.test', api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
+    const again = new GitHub(at(dir), { clientId: 'Iv1.test', api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
     await again.init();
     assert.equal(again.connected, true);
   });
 
   it('reports a cancelled approval, and refuses the device flow without an OAuth app', async () => {
     const fake = fakeGitHub(root);
-    const gh = new GitHub(await mkdtemp(path.join(root, 'gh-')), { clientId: 'Iv1.test', api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
+    const gh = new GitHub(at(await mkdtemp(path.join(root, 'gh-'))), { clientId: 'Iv1.test', api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
     await gh.init();
     await gh.startDevice();
     fake.s.denied = true;
     assert.equal(await gh.pollOnce(), 'failed');
     assert.equal(gh.status().error, 'you cancelled on GitHub');
-    const none = new GitHub(await mkdtemp(path.join(root, 'gh-')), { clientId: '', fetch: fake.fetchFn as typeof fetch });
+    const none = new GitHub(at(await mkdtemp(path.join(root, 'gh-'))), { clientId: '', fetch: fake.fetchFn as typeof fetch });
     assert.equal(none.status().device, false);
     await assert.rejects(none.startDevice(), /connect with a token instead/);
   });
@@ -222,7 +222,7 @@ describe('GitHub connection', () => {
     const fake = fakeGitHub(root);
     const dir = await mkdtemp(path.join(root, 'gh-'));
     const make = async () => {
-      const g = new GitHub(dir, { clientId: 'Iv1.test', api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
+      const g = new GitHub(at(dir), { clientId: 'Iv1.test', api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
       await g.init();
       return g;
     };
@@ -257,7 +257,7 @@ describe('GitHub connection', () => {
     const fake = fakeGitHub(root);
     const dir = await mkdtemp(path.join(root, 'gh-'));
     const opts = { clientId: 'Iv1.test', api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch };
-    const gh = new GitHub(dir, opts);
+    const gh = new GitHub(at(dir), opts);
     await gh.init();
     const old = fake.s.token;
     await gh.useToken(old);
@@ -302,7 +302,7 @@ describe('GitHub connection', () => {
     const fake = fakeGitHub(root);
     let asked = 0;
     let hang = false;
-    const gh = new GitHub(await mkdtemp(path.join(root, 'gh-')), { api: fake.api, web: fake.web, fetch: (async (u: string, i: RequestInit) => {
+    const gh = new GitHub(at(await mkdtemp(path.join(root, 'gh-'))), { api: fake.api, web: fake.web, fetch: (async (u: string, i: RequestInit) => {
       asked++;
       if (hang) return new Promise(() => undefined);
       return fake.fetchFn(u, i);
@@ -325,7 +325,7 @@ describe('GitHub connection', () => {
 
   it('connects with a token, creates private repos, and checks webhook signatures', async () => {
     const fake = fakeGitHub(root);
-    const gh = new GitHub(await mkdtemp(path.join(root, 'gh-')), { api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
+    const gh = new GitHub(at(await mkdtemp(path.join(root, 'gh-'))), { api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
     await gh.init();
     await assert.rejects(gh.useToken('not a token!'), /does not look like/);
     await assert.rejects(gh.useToken('ghp_wrongwrongwrongwrong'), /refused the token/);

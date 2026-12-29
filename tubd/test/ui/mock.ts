@@ -32,6 +32,7 @@
 //   btrfs       as (none), with the tubs folder on btrfs: subvolumes
 //   signin-embed-down  as signin, but shebang's embedded sign-in can't start (the old button comes back)
 //   analytics-off      as (none), with analytics off for the instance
+//   github-off         as (none), with the GitHub feature off (Settings > Features)
 //   visits-off         as (none), with the whole feature off (Settings > Features)
 //   analytics-empty    as (none), counting, but no visit counted yet
 //   traffic-off        as (none), with traffic analytics (tubd's Caddy in front) off; analytics-off has it off too
@@ -703,6 +704,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   const featureOn = new Map<string, boolean>();
   const features = (mode: string) => [
     { id: 'cdn', title: 'CDN & Functions', about: 'Public links for files, pages and small functions', losing: '6 links', without: 'will stop working, even in apps, but you’ll keep your files.' },
+    { id: 'github', title: 'GitHub', about: 'Deploy apps when you push code to GitHub', losing: '2 apps', without: 'will keep running, but pushes won’t deploy them. GitHub will stay connected.' },
     { id: 'analytics', title: 'Visitor analytics', about: 'Track visitors, popular pages and events on your own machine', losing: '5 apps', without: 'will stop collecting new data, but you’ll keep past results.' },
     { id: 'alerts', title: 'Alerts', about: 'Get notified when something goes wrong with your apps or server', losing: '2 channels', without: 'and your settings will stay saved, but you’ll stop getting alerts, even in the phone app.' },
     { id: 'registries', title: 'Private registry access', about: 'Use saved logins to download private images for your apps', losing: '2 logins', without: 'will stay saved, but apps that need to download private images won’t deploy or update.' },
@@ -935,6 +937,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         { id:'7', kind:'page', path:'index.html', folder:'', bytes:5310, refs:['guide/index.html'] },
         { id:'8', kind:'file', path:'robots.txt', folder:'', bytes:64, refs:[] },
       ].map(item => ({ ...item, url:'https://cdn-demo.example.com/' + item.path })) });
+      if (/^\/v1\/github(\/|$)/.test(p) && features(mode).find((f) => f.id === 'github')!.state !== 'on') return json(409, { error: 'GitHub is off. Turn it on in Settings or with module.set.' });
       if (p === '/v1/github/star') return json(200, { connected: true, login: 'braven', starred: mode === 'starred' });
       if (p === '/v1/telemetry') {
         if (req.method === 'PUT') usageChoice.set(mode, (await body()).enabled === true);

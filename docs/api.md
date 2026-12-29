@@ -105,10 +105,6 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `services.usage`: The owner's allowance and what is used.
 
-### `GET /v1/github`
-
-`github.get`: The GitHub connection: {connected, login?, refused?, device, pending?, error?}. `refused` means GitHub no longer accepts the account: the owner connects it again.
-
 ### `GET /v1/snapshots/defaults`
 
 `snapshots.defaults`: The limits every tub keeps unless it sets its own.
@@ -422,6 +418,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 `ui.request.cancel`: Takes back your own request; the popup closes.
 
 - `id` (string, path): the request
+
+### `GET /v1/github`
+
+`github.get`: The GitHub connection: {connected, login?, refused?, device, pending?, error?}. `refused` means GitHub no longer accepts the account: the owner connects it again.
 
 ### `GET /v1/analytics`
 
@@ -979,28 +979,6 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 GitHub, build packs, pull-request previews.
 
-### `GET /v1/github/repos`
-
-`github.repos`: The owner's repositories, filtered by q.
-
-- `q` (string, query, optional): filter
-
-### `POST /v1/github/repos`
-
-`github.repo.create`: Creates one (private unless private: false).
-
-- `name` (string, body): the new repository's name
-- `private` (boolean, body, optional): private, default true
-- `description` (string, body, optional): a description
-- `org` (string, body, optional): an organisation
-
-### `GET /v1/github/repos/:owner/:repo/branches`
-
-`github.branches`: A repository's branches.
-
-- `owner` (string, path): the owner
-- `repo` (string, path): the repository
-
 ### `PUT /v1/tubs/:name/source`
 
 `tub.source.set`: Follows a GitHub repository: a new commit on the branch deploys. A new tub is deployed from it. A folder with no compose file is built with a build pack; give pack and the rest to choose, pack auto alone to go back to guessing, nothing to keep what was set.
@@ -1086,6 +1064,28 @@ GitHub, build packs, pull-request previews.
 
 - `name` (string, path): the tub
 - `pr` (integer, path): the pull request number
+
+### `GET /v1/github/repos`
+
+`github.repos`: The owner's repositories, filtered by q.
+
+- `q` (string, query, optional): filter
+
+### `POST /v1/github/repos`
+
+`github.repo.create`: Creates one (private unless private: false).
+
+- `name` (string, body): the new repository's name
+- `private` (boolean, body, optional): private, default true
+- `description` (string, body, optional): a description
+- `org` (string, body, optional): an organisation
+
+### `GET /v1/github/repos/:owner/:repo/branches`
+
+`github.branches`: A repository's branches.
+
+- `owner` (string, path): the owner
+- `repo` (string, path): the repository
 
 ## Instance settings and integrations (`settings`)
 
@@ -1246,24 +1246,6 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 - `enabled` (string list, body, optional): providers tubs may use
 - `default` (string, body, optional): the default provider
 - `clerk` (object, body, optional): {publishableKey, secretKey, shared?}
-
-### `POST /v1/github/connect`
-
-`github.connect`: One-click GitHub: -> {pending: {userCode, verificationUri}} for a person; connects by itself once approved.
-
-### `DELETE /v1/github/connect`
-
-`github.connect.cancel`: Stops waiting for the one-click approval.
-
-### `PUT /v1/github/token`
-
-`github.token`: Connects GitHub with a personal access token instead.
-
-- `token` (string, body): a GitHub token
-
-### `DELETE /v1/github`
-
-`github.disconnect` (destructive): Disconnects GitHub (tubs keep their code and stop following).
 
 ### `PUT /v1/snapshots/defaults`
 
@@ -1527,6 +1509,24 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 `tub.clerk.claim`: Takes the tub's Clerk app into the owner's Clerk account: {claimed, claimUrl?}.
 
 - `name` (string, path): the tub
+
+### `POST /v1/github/connect`
+
+`github.connect`: One-click GitHub: -> {pending: {userCode, verificationUri}} for a person; connects by itself once approved.
+
+### `DELETE /v1/github/connect`
+
+`github.connect.cancel`: Stops waiting for the one-click approval.
+
+### `PUT /v1/github/token`
+
+`github.token`: Connects GitHub with a personal access token instead.
+
+- `token` (string, body): a GitHub token
+
+### `DELETE /v1/github`
+
+`github.disconnect` (destructive): Disconnects GitHub (tubs keep their code and stop following).
 
 ### `PUT /v1/analytics`
 
@@ -1879,10 +1879,6 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `code` (string, body): the access code
 
-### `GET /v1/github/star`
-
-`github.star`: Whether the connected GitHub account stars New-Kringster/shebang-tubs. Read only.
-
 ### `GET /v1/telemetry`
 
 `telemetry.get`: Whether telemetry is enabled, blocked by the server and reporting, the last report and the public news feed.
@@ -2205,3 +2201,7 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 `cdn.delete` (destructive): Remove the file, page or function and stop serving it.
 
 - `id` (string, path): Resource ID
+
+### `GET /v1/github/star`
+
+`github.star`: Whether the connected GitHub account stars New-Kringster/shebang-tubs. Read only.

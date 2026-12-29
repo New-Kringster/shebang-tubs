@@ -68,7 +68,7 @@ try {
 
   // One with a switch of its own elsewhere is listed only while it isn't running.
   const names = (p: Awaited<ReturnType<typeof open>>) => p.locator('.features strong').allTextContents();
-  assert.deepEqual(await names(page), ['CDN & Functions', 'Visitor analytics', 'Alerts', 'Private registry access', 'SSH for agents']);
+  assert.deepEqual(await names(page), ['CDN & Functions', 'GitHub', 'Visitor analytics', 'Alerts', 'Private registry access', 'SSH for agents']);
   const away = await open('#/settings/features', 'offsite-off');
   const copies = away.locator('.features .switch[aria-label="Off-site copies"]');
   await copies.waitFor();
@@ -100,6 +100,25 @@ try {
   assert.equal(await visits.locator('.form-error').count(), 0);
   await people.getByRole('button', { name: 'Turn on' }).click();
   await people.locator('.an-figures').first().waitFor();
+
+  // GitHub off: its card, an app that follows a repository and the repository picker say so, and each turns it on.
+  const hub = await open('#/settings/github', 'github-off-card');
+  const hubCard = hub.locator('.fold[data-title="GitHub"]');
+  await hubCard.getByText('GitHub is off').waitFor();
+  assert.equal(await hubCard.locator('.fold-status').textContent(), 'Off');
+  await hubCard.getByRole('button', { name: 'Turn on' }).click();
+  await hubCard.getByRole('button', { name: 'Disconnect' }).waitFor();
+  assert.ok(await hub.locator('.features .switch[aria-label="GitHub"]').isChecked());
+  const app = await open('#/tub/notes/deploys', 'github-off-app');
+  await app.locator('.source-state', { hasText: 'GitHub is off' }).waitFor();
+  assert.equal(await app.locator('.source-card').getByRole('button', { name: 'Deploy now' }).count(), 0);
+  await app.locator('.source-card').getByRole('button', { name: 'Turn on' }).click();
+  await app.locator('.source-card').getByRole('button', { name: 'Deploy now' }).waitFor();
+  assert.doesNotMatch(await app.locator('.source-state').innerText(), /is off/);
+  const pick = await open('#/tubs', 'github-off-pick');
+  await pick.locator('.page-head .btn', { hasText: 'From GitHub' }).click();
+  await pick.locator('dialog[open]').getByRole('button', { name: 'Turn on' }).click();
+  await pick.locator('dialog[open] select').first().waitFor();
 
   // The rows take the space that was kept for them.
   const slow = await open('#/settings/features', 'features-late');
