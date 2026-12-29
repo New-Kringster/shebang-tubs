@@ -324,6 +324,20 @@ test('a line for the relay alone in ops/rebuild.json says that the core needs on
   assert.deepEqual(PARTS.filter((part) => list.parts[part].version === '0.71.0'), ['core', 'relay']);
 });
 
+test('both machines can make the clients with one Go image, which their Dockerfile only names by a tag', async (t) => {
+  const repo = await repository(t), tmp = await scratch(t), digest = '@sha256:' + sha('go');
+  const [, image] = /^FROM (\S+) AS meshclient$/m.exec(await readFile(path.join(repo.dir, 'tubd/Dockerfile'), 'utf8'));
+  const build = async (go) => {
+    const docker = machine(), out = path.join(tmp, String(go).replaceAll('/', '_'));
+    await buildUpdate({ channel: 'stable', base: '0.70.0', out, go }, { repo: repo.dir, keys: KEYS, sh: docker.sh, now: NOW, say: quiet });
+    return Object.fromEntries(docker.built.map((b) => [b.name, b.build?.additional_contexts]));
+  };
+  const none = { core: undefined, gateway: undefined, head: undefined, sites: undefined, sitesbin: undefined };
+  assert.deepEqual(await build(image + digest), { ...none, meshclient: { [image]: `docker-image://${image}${digest}` } });
+  assert.deepEqual(await build(), { ...none, meshclient: undefined });
+  for (const go of [image, 'golang:1.0-alpine' + digest, image + digest + 'x', image + '@sha256:x', digest]) await assert.rejects(build(go), /--go takes golang:/, go);
+});
+
 test('a core that says it is another version is not shipped', async (t) => {
   const repo = await repository(t), out = path.join(await scratch(t), 'out'), docker = machine();
   for (const says of [{ version: '0.69.0', channel: 'stable' }, { version: '0.70.0', channel: 'nightly' }]) {

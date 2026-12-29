@@ -166,6 +166,13 @@ function stage(root, name) {
   return [...args, text].join('\n');
 }
 
+/** The image the mesh's clients are built in, by the name it has in the Dockerfile. */
+export function goImage(root) {
+  const from = /^FROM (golang:[\w.-]+) AS meshclient$/m.exec(read(root, DOCKERFILE));
+  if (!from) throw Error(`the meshclient stage of ${DOCKERFILE} is not from a golang image`);
+  return from[1];
+}
+
 export async function partHash(root, part) {
   const entries = [];
   for (const file of await partFiles(root, part)) entries.push([file, content(root, file)]);

@@ -33,9 +33,10 @@ async function pack(sh, dir, file, names) {
 
 /**
  * Builds `parts` into the folder `out` and returns the artifacts of each. `core` is the tree the core is made from and
- * `head` the one for everything else; `work` is a folder for what is only needed meanwhile.
+ * `head` the one for everything else; `work` is a folder for what is only needed meanwhile. `go` is the Go image with its
+ * digest, or left out for the newest.
  */
-export async function buildArtifacts(sh, { parts, head, core, work, out, version, channel, revision, arch }) {
+export async function buildArtifacts(sh, { parts, head, core, work, out, version, channel, revision, arch, go }) {
   const docker = (...args) => sh('docker', args);
   const labels = { 'org.opencontainers.image.version': version, 'org.opencontainers.image.revision': revision, 'pro.shebang.tubs.channel': channel };
   const stage = (name) => `tubs-update-build/${name}:${randomBytes(6).toString('hex')}`;
@@ -44,7 +45,8 @@ export async function buildArtifacts(sh, { parts, head, core, work, out, version
   const from = (tree, build) => ({ extends: { file: path.join(tree, 'compose.yaml'), service: 'tubd' }, build });
   const services = {
     core: { ...from(core, { target: 'slim', labels }), image: tagOf('core') },
-    meshclient: { ...from(head, { target: 'meshclient' }), image: stage('meshclient') },
+    // With the image of that digest wherever the Dockerfile has its name.
+    meshclient: { ...from(head, { target: 'meshclient', ...(go ? { additional_contexts: { [go.split('@')[0]]: 'docker-image://' + go } } : {}) }), image: stage('meshclient') },
     sitesbin: { ...from(head, { target: 'sitesbin' }), image: stage('sitesbin') },
   };
   // The others are built as tubd itself builds them. Compose would label them as its project's, and so every container

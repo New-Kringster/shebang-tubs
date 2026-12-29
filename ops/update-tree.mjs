@@ -3,6 +3,12 @@ import { cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { CORE_WEB, content, partFiles } from './parts.mjs';
 
+/** The commit a checkout is at. Throws when it has changes beside it. */
+export async function committed(sh, repo) {
+  if ((await sh('git', ['-C', repo, 'status', '--porcelain'])).trim()) throw Error('the checkout has changes that are not committed');
+  return (await sh('git', ['-C', repo, 'rev-parse', 'HEAD'])).trim();
+}
+
 /** The files of a commit, in the new folder `to`. */
 export async function checkout(sh, repo, revision, to) {
   await mkdir(to, { recursive: true });

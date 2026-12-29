@@ -94,47 +94,90 @@ version change, repeat suppression and rollback.
 
 ## Publishing an update in parts
 
-Each update on this repository's GitHub releases includes a signed list, `tubs.signed.json`, and one file for each part that changed. Keep using the steps above for the external updater until it is retired. Its files go to Shebang Telemetry only. All steps below are manual.
+Each update on this repository's GitHub releases includes a signed list, `tubs.signed.json`, and one file for each part that changed. Keep using the steps above for the external updater until it is retired. Its files go to Shebang Telemetry only.
 
-To publish a stable version, here 0.69.0:
+The `Update` workflow (`.github/workflows/update.yml`) builds updates on GitHub, always from `main`. Review changes to it as carefully as changes to `tubd/src/parts/keys.ts`.
 
-1. Merge and push everything. Use two Linux machines, one amd64 and one arm64, both with Docker and Node 22.19 or later. Check out the same commit on both machines with no uncommitted changes. Keep the folders below outside the checkout.
-2. On both machines, download the currently published list. Skip this step for the very first update.
+### Nightly
+
+The workflow runs every night at 18:00 UTC, 02:00 in Singapore. It builds the parts that changed since the last nightly, runs the tests and the lab, then signs and publishes. It stops early when nothing changed. A nightly list lasts 14 days. With less than 7 left, the workflow publishes a fresh list with the same parts.
+
+To run it now, add `-f parts=dashboard,core` if you want only some of the changed parts:
+
+```bash
+gh workflow run update.yml --repo New-Kringster/shebang-tubs -f channel=nightly
+```
+
+A nightly gets its version from `tubd/package.json`, with the next minor number and the time of the run. If a run fails, start a new one. GitHub stops running a schedule after 60 days without activity in the repository. Turn it on again under Actions.
+
+### Stable
+
+The workflow builds a stable version and stops at a draft. Only you can sign and publish it. Here the version is 0.69.0.
+
+1. Merge everything into `main`, then start the build. Add `-f parts=dashboard,core` to build only those parts and keep the published versions of all others.
 
    ```bash
-   gh release download --repo New-Kringster/shebang-tubs --pattern tubs.signed.json --dir ../previous
+   gh workflow run update.yml --repo New-Kringster/shebang-tubs -f channel=stable -f version=0.69.0
+   gh run list --repo New-Kringster/shebang-tubs --workflow update.yml --limit 5
    ```
-3. Run the build on both machines. It runs the tests of tubd and the mesh and builds the parts that changed for each machine's architecture. Omit `--previous` for the very first update. `--parts dashboard,core` builds only the listed parts that changed and keeps the published versions of all other parts.
+2. When the run has finished, get the commit and the hash of the unsigned list from its log. Use the ID of the run you started.
 
    ```bash
-   node ops/build-update.mjs stable 0.69.0 ../build --previous ../previous/tubs.signed.json
+   gh run view RUN_ID --repo New-Kringster/shebang-tubs --log | grep '^join.*tubs.json of 0.69.0'
    ```
-4. Copy both `build` folders to the machine with the signing key, next to its own checkout of that commit. Name them `amd64` and `arm64`, then combine them. If only the dashboard or the addresses changed, one build is enough. Sign its folder.
+3. Go to the machine with the stable key. Use a checkout without uncommitted changes and a folder `../update` that doesn't exist yet. Put in the commit and the hash from step 2. Stop if any command fails. If you chose parts in step 1, add the same `--parts dashboard,core` to `check-update.mjs`.
 
    ```bash
-   node ops/join-update.mjs ../update ../amd64 ../arm64
-   ```
-5. Sign the update. The command hashes and reopens every file before signing.
-
-   ```bash
+   git fetch origin
+   git checkout --detach COMMIT
+   gh release download v0.69.0 --repo New-Kringster/shebang-tubs --dir ../update
+   echo "HASH  ../update/tubs.json" | sha256sum --check
+   node ops/check-update.mjs ../update 0.69.0
    node ops/sign-update.mjs ../update PATH_TO_KEY
    ```
-6. Publish the update. Without the version, the command only shows what it would publish.
+
+   The hash shows that the draft is what the run made. The list holds the hashes of all other files, and signing checks them.
+4. Publish the update. Without the version, the command only shows what it would publish.
 
    ```bash
    node ops/publish-update.mjs ../update
    node ops/publish-update.mjs ../update 0.69.0
    ```
 
+If you don't want a draft, delete it on the website.
+
+### By hand
+
+Use this when GitHub Actions is down. You need two Linux machines, one amd64 and one arm64, both with Docker and Node 22.19 or later, and a checkout of the same commit on both without uncommitted changes. Keep the folders outside the checkout.
+
+1. On both machines, download the published list and build. For the very first update, skip the download and omit `--previous`. `--parts dashboard,core` works as above.
+
+   ```bash
+   gh release download --repo New-Kringster/shebang-tubs --pattern tubs.signed.json --dir ../previous
+   node ops/build-update.mjs stable 0.69.0 ../build --previous ../previous/tubs.signed.json
+   ```
+2. Copy both `build` folders to the machine with the key, as `amd64` and `arm64`, and join them. If `gateway-clients.tar.gz` is not the same in both, the machines had different Go images. Get the digest with `docker buildx imagetools inspect golang:1.27-alpine`, then build again on both with `--go golang:1.27-alpine@sha256:DIGEST`.
+
+   ```bash
+   node ops/join-update.mjs ../update ../amd64 ../arm64
+   ```
+3. Sign and publish as in steps 3 and 4 above, from `check-update.mjs` on.
+
+For a nightly, use `nightly` instead of `stable`, `gh release download nightly`, and the same `--stamp YYYYMMDDHHMMSS` in UTC on both machines. `check-update.mjs` takes the full version, such as `0.70.0-nightly.20270104180000`. Publish without a version. GitHub holds the only copy of the nightly key, so this works only with a new key.
+
+### Good to know
+
 If publishing stops halfway, run the command again. It resumes from the draft. You can't publish a public version again. Use the next version number.
 
-Run one publish at a time, on one machine. Before each upload, the command checks that the release is still a draft. It checks that no newer release has come out before it makes the release public and again before it moves the nightly list. A second publish can still get through between a check and the `gh` command that follows it. It could replace a file in a release that just went public or put an older version ahead of a newer one. If this happens, publish again with the next version number.
+The workflow runs one update at a time for each channel. By hand, run one publish at a time, on one machine, and none while the workflow runs. Before each upload, the command checks that the release is still a draft. It checks that no newer release has come out before it makes the release public and again before it moves the nightly list. A second publish can still get through between a check and the `gh` command that follows it. It could replace a file in a release that just went public or put an older version ahead of a newer one. If this happens, publish again with the next version number.
 
 If the current release has no list, the command compares the update with the newest public release that has one. If no release in the channel has a list, nothing is published until you remove those releases or turn them into drafts. If only the `nightly` release lacks a list, publish the newest nightly again to restore it.
 
 **What stays on Braven's machine:** the private stable key. Nobody else has it. Run `node ops/make-key.mjs stable FILE` once to create the key in a file only its owner can read. The command prints the public key for `tubd/src/parts/keys.ts`. Keep a copy of the private key offline. Never put the private file in the repository, on GitHub, on an instance or in a chat. Only `sign-update.mjs` reads it.
 
-Follow the same steps for a nightly build, using `nightly` and its own key. In step 2, use `gh release download nightly`. A nightly lasts 14 days instead of 90. Use the same `--stamp YYYYMMDDHHMMSS` in UTC on both machines. Publish the nightly without specifying its version. After publishing, the command removes nightlies older than 14 days unless the current list still points to them.
+**What stays on GitHub:** the private nightly key, as the secret `NIGHTLY_KEY` of the environment `nightly`. Only the job `nightly` of the `Update` workflow can read it, and only on `main`. Never save it as a secret of the repository, which every workflow on every branch can read.
+
+A stable list lasts 90 days. After publishing a nightly, the command removes nightlies older than 14 days unless the current list still points to them.
 
 Three files in `ops/` control the build:
 
@@ -156,19 +199,34 @@ Instances trust only the public key their core was built with. The current list 
 
 **Nightly, after a leak.** Anyone with the key and access to the releases can replace a file, the list on `nightly` and the list on that version's release together. Comparing the copies proves nothing. Instances check every five minutes. Remove the list before you rebuild anything, in this order.
 
-1. Stop the nightly job and cancel its runs. Delete its signing key from GitHub's secrets. Revoke every token and key that could change releases.
-2. Save what's there now. You need it for steps 5, 6 and 9, and step 3 deletes it. If you start again later, use a new folder. These commands record every release, the time and hash of each file, and the list on `nightly`.
+1. Stop the `Update` workflow. Cancel each of its runs that hasn't finished. Delete the secret `NIGHTLY_KEY`, which its job `nightly` signs with. Revoke every token and key that could change releases.
 
    ```bash
-   mkdir ../leak
-   gh release list --repo New-Kringster/shebang-tubs --limit 1000 --json tagName --jq '.[].tagName' | while read -r tag; do
-     gh release view "$tag" --repo New-Kringster/shebang-tubs --json tagName,isDraft,isPrerelease,author,createdAt,publishedAt,assets >> ../leak/releases.json
-   done
+   gh workflow disable update.yml --repo New-Kringster/shebang-tubs
+   gh run list --workflow update.yml --repo New-Kringster/shebang-tubs
+   gh run cancel RUN_ID --repo New-Kringster/shebang-tubs
+   gh secret delete NIGHTLY_KEY --env nightly --repo New-Kringster/shebang-tubs
+   ```
+2. Save what's there now. You need it for steps 5, 6 and 9, and step 3 deletes it. These commands record every release, drafts too, with the time and hash of each file. If `../leak` exists or anything can't be saved, they stop. Then stop too: use a new folder or try again, and don't go on to step 3.
+
+   ```bash
+   (
+     set -euo pipefail
+     mkdir ../leak
+     gh api --paginate 'repos/New-Kringster/shebang-tubs/releases?per_page=100' --jq '.[]' > ../leak/releases.json
+     echo "Saved: $(wc -l < ../leak/releases.json)"
+     echo "On GitHub: $(gh release list --repo New-Kringster/shebang-tubs --limit 1000 | wc -l)"
+   )
+   ```
+
+   Go on only if both numbers are the same. Then save the list on `nightly`. If GitHub says that the release or the file isn't there, `nightly` has no list, and you can go on. After any other error, try again.
+
+   ```bash
    gh release download nightly --repo New-Kringster/shebang-tubs --pattern tubs.signed.json --dir ../leak
    ```
 
    Note which nightlies you built. Note which came out or changed after the key could have leaked.
-3. Delete `nightly`, every release with `-nightly.` in its tag, and every other release you didn't make. Include drafts. Never publish a draft you didn't make.
+3. Delete `nightly`, every release with `-nightly.` in its tag, and every other release you didn't make. Include drafts. Never publish a draft you didn't make. If a draft has the same tag as a good release, delete it on the website: `gh` could delete the good one.
 
    ```bash
    gh release delete TAG --repo New-Kringster/shebang-tubs --yes --cleanup-tag
@@ -177,17 +235,30 @@ Instances trust only the public key their core was built with. The current list 
 
    Even if the first command reports an error, use the second command to check. Continue when none of those releases appear on the list.
 4. Check recent commits on `main` and the files in `.github/workflows`. A token that can change releases can often push commits too. Build only from commits you know.
-5. Check the stable releases in `releases.json`. Stable instances reject a changed file because the stable key signed its hash. If a file changed, build a new stable version with every part, without `--previous`. Delete the changed release, then publish the new version.
+5. Check each stable release. Compare the `digest` of its files in `releases.json` with the `sha256` in its signed list. This does it for you:
+
+   ```bash
+   gh release download v0.69.0 --repo New-Kringster/shebang-tubs --dir ../leak/v0.69.0
+   node ops/publish-update.mjs ../leak/v0.69.0
+   ```
+
+   If it names that version and ends with `nothing was published`, every file is as you signed it. If it says that the list expired, compare them yourself. Any other message means that a file changed. Stable instances reject a changed file because the stable key signed its hash. Delete that release. "Latest" points to an older version until a new one is out. Build the new stable version after step 6, never before, so that it brings the new nightly key. Build every part by hand, without `--previous`.
 6. Make a new key with `node ops/make-key.mjs nightly FILE`. Commit the new public key and the entry in `old-keys.json`. Include the hash of `../leak/tubs.signed.json` and `"leaked": true` in the entry. If `nightly` had no list, leave the entry out.
-7. Build every part on both machines. Omit `--previous` and `--parts`. Join and sign with the new key.
-8. List the releases again. If a nightly you didn't make is there, someone still has access: start again at step 1. If not, publish. If the command refuses because a release or list is already on GitHub, go back to step 3, whatever the message says. Then publish again. Never make a `nightly` draft public that you didn't make, even if the message suggests it.
+7. Build every part by hand, on both machines. Omit `--previous` and `--parts`. Join and sign with the new key.
+8. List the releases again. If a nightly you didn't make is there, someone still has access: start again at step 1. If not, publish. If the command refuses because a release or list is already on GitHub, start again at step 1, whatever the message says, unless that release is your own. If it is yours, delete it and publish again. Never make a `nightly` draft public that you didn't make, even if the message suggests it.
 9. Tell everyone with a nightly. Their instance still trusts the leaked key and rejects new nightlies. They must install the new nightly or a stable version by hand. Someone can swap a file and put it back. A release that looks right proves nothing. If an instance installed any nightly after the key could have leaked, someone else's code may have run there. Treat that machine as compromised. Replace the passwords and keys on it.
-10. Give the nightly job the new key and start it again.
+10. Give the job `nightly` the new key, start the workflow again and delete the file.
+
+    ```bash
+    gh secret set NIGHTLY_KEY --env nightly --repo New-Kringster/shebang-tubs < FILE
+    gh workflow enable update.yml --repo New-Kringster/shebang-tubs
+    rm FILE
+    ```
 
 **Stable, planned.** Instances can update only if you sign the update that brings the new public key with the old key.
 
-1. Make the new key. Commit the new public key and the entry in `old-keys.json` with the hash of the current list and `"leaked": false`. Build this version, here 0.70.0, from that commit.
-2. Check out the preceding commit. From that checkout, sign and publish 0.70.0 with the old key. Only that checkout still accepts the old key.
+1. Make the new key. Commit the new public key and the entry in `old-keys.json` with the hash of the current list and `"leaked": false`. Build this version, here 0.70.0, from that commit with the workflow.
+2. Download the draft and check it from the commit of the run, up to `check-update.mjs`. Then check out the preceding commit. From that checkout, sign and publish 0.70.0 with the old key. Only that checkout still accepts the old key.
 3. Wait until your instances have 0.70.0. A new installation of 0.70.0 can't open its own list, so its sites and mesh wait for the next version.
 4. Put the hash of the 0.70.0 list in `old-keys.json`. Build, sign and publish the next version as usual with the new key.
 

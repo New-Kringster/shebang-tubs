@@ -105,9 +105,14 @@ const volumes = () => labelled('Name', 'volume', 'ls');
 
 /** Removes what runs that have ended left, and throws when one still runs, or may. */
 async function removeDead() {
-  for (const [list, remove] of [[containers, ['rm', '-f', '-v']], [volumes, ['volume', 'rm']]]) {
+  for (const [what, list, remove] of [['container', containers, ['rm', '-f', '-v']], ['volume', volumes, ['volume', 'rm']]]) {
     for (const [id, of = ''] of await list()) {
-      if (!hasEnded(of)) throw Error(`another lab runs on this machine, or may: ${id}. There is room for one at a time`);
+      const ended = hasEnded(of);
+      if (ended === undefined) {
+        throw Error(`the ${what} ${id} is another lab's, started where this one can't see whether it still runs. ` +
+          `If no lab runs, remove it: docker ${remove.join(' ')} ${id}`);
+      }
+      if (!ended) throw Error(`another lab runs on this machine, in the ${what} ${id}. There is room for one at a time`);
       const gone = async () => !(await list()).some(([other]) => other === id);
       // It ends by itself, and another run may be removing it too.
       if (await until(`${id} is gone`, 15, gone, 1000).catch(() => false)) continue;

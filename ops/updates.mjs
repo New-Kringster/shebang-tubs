@@ -86,6 +86,16 @@ export async function sha256(file) {
   return hash.digest('hex');
 }
 
+/** What a release has to hold, by name: the files the update brings, as its list has them, and `more` files of `dir` as they are. */
+export async function filesOf(dir, list, more) {
+  const files = new Map([...newFiles(list)].map(([name, { bytes, sha256 }]) => [name, { path: path.join(dir, name), bytes, sha256 }]));
+  for (const name of more) {
+    const file = path.join(dir, name);
+    files.set(name, { path: file, bytes: (await stat(file)).size, sha256: await sha256(file) });
+  }
+  return files;
+}
+
 /** Throws unless each file the update brings is in `dir` with the size and hash its list says. */
 export async function hashFiles(dir, list) {
   for (const [name, a] of newFiles(list)) {
