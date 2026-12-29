@@ -1,6 +1,5 @@
-// Putting a snapshot back with the code it was taken with, and a deploy that
-// goes back by itself: what the tub runs, and on which data, when that fails
-// halfway. A real store, history and snapshots, with a stand-in for Compose.
+// What a tub runs, and on which data, when a deploy or a restore is refused or
+// fails halfway. A real store, history and snapshots, with a stand-in for Compose.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -64,11 +63,11 @@ async function setup() {
     };
   };
   const files = (code: string, more: Files = {}): Files => ({ 'tub.yaml': 'name: notes\n', 'compose.yaml': 'services: { web: { image: a } }\n', code, ...more });
-  const deploy = async (code: string, more?: Files) => {
+  const deploy = async (code: string, more?: Files, opts: object = {}) => {
     const staging = path.join(root, `next-${code}`);
     await fill(staging, files(code, more));
     try {
-      return (await priv.deployStaged('notes', staging, { message: `Deployed ${code}`, snapshot: false })).version!;
+      return (await priv.deployStaged('notes', staging, { message: `Deployed ${code}`, snapshot: false, ...opts })).version!;
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
@@ -99,6 +98,22 @@ async function setup() {
   const left = async () => (await readdir(path.join(store.stateDir, 'staging'))).filter((f) => f.startsWith('notes'));
   return { store, priv, now, alerts, released, live, read, deploy, recorded, snapshot, one, two, all, failed, left };
 }
+
+describe('a deploy', () => {
+  it('minds only the links it uses', async () => {
+    const t = await setup();
+    const link = { link: '../../x' };
+    await t.deploy('three', { Dockerfile: link, '.dockerignore': link, 'wrangler.json': link, 'images/logo.png': link, '.env.preview': link });
+    assert.equal(await t.read('code'), 'three');
+    const leaves = 'is a link out of the tub folder, so it would not travel with the tub';
+    let err = await t.failed(t.deploy('four', { 'images/web.tar': link }));
+    assert.deepEqual(err.issues!.map((i) => i.message), [`images/web.tar ${leaves}`]);
+    await writeFile(path.join(t.live, '..', '..', 'preview.env'), 'A=1\n');
+    err = await t.failed(t.deploy('four', { '.env.preview': { link: '../preview.env' } }, { preview: { of: 'app', branch: 'b' } }));
+    assert.deepEqual(err.issues!.map((i) => i.message), [`.env.preview ${leaves}`]);
+    assert.equal(await t.read('code'), 'three');
+  });
+});
 
 describe('restoring a snapshot with its code', () => {
   it('leaves the tub running on its data when that version is refused', async () => {

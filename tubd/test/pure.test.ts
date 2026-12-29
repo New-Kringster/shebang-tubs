@@ -155,6 +155,12 @@ describe('lintTub', () => {
         `app: bind mount out/x ${outside}`,
         `two: build context out ${outside}`,
       ]);
+      // What a build leaves out counts when something is built there.
+      mkdirSync(path.join(tubDir, 'app'));
+      symlinkSync('../../other', path.join(tubDir, 'app', '.dockerignore'));
+      const one = (app: ComposeConfig['services'][string]) => lintTub({ tubDir, takenPorts: new Map(), meta: parseMeta('name: notes\n'), config: { services: { app } } }).map((i) => i.message);
+      assert.deepEqual(one({ image: 'a' }), []);
+      assert.deepEqual(one({ build: { context: `${tubDir}/app` } }), [`ignore file app/.dockerignore ${outside}`]);
     } finally {
       rmSync(tubDir, { recursive: true });
     }

@@ -109,7 +109,8 @@ while they are off.
 A link counts for what it leads to, here and in mounts, the icon and the files
 tubd itself opens (`tub.yaml`, `.env`, `data/` and the like). One that is
 absolute or climbs out of the tub folder is refused, whether or not anything is
-there; one that stays inside works.
+there; one that stays inside works. The files of a build, a site, a preview or
+`images/` count only in a deploy that uses them.
 
 Everything else is at most a warning.
 

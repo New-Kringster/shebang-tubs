@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { lintFiles, lintOwnFiles } from '../src/compose-files.ts';
+import type { TubError } from '../src/errors.ts';
+import { checkOwnFiles, lintFiles } from '../src/compose-files.ts';
 
 let root: string;
 let n = 0;
@@ -151,9 +152,24 @@ describe('a tub\'s compose files', () => {
   });
 
   it('and the others tubd reads by itself may not be links out of its folder', async () => {
-    const own = async (files: Files) => lintOwnFiles(await tub(files)).map((i) => i.message);
-    assert.deepEqual(await own({ 'compose.yaml': '', 'tub.yaml': { link: 'conf/tub.yaml' }, '.env': { link: 'data/env' }, 'images/web.tar': '', 'images/b.tar': { link: 'web.tar' }, 'notes.md': { link: '../notes.md' } }), []);
-    for (const name of ['tub.yaml', 'compose.yaml', 'docker-compose.yml', 'compose.override.yaml', '.env', '.env.preview', 'deployment.yaml', 'images/web.tar']) assert.deepEqual(await own({ [name]: { link: '../../x' } }), [`${name} ${LINKED}`]);
+    const own = async (files: Files) => {
+      const dir = await tub(files);
+      try {
+        checkOwnFiles(dir);
+        return [];
+      } catch (err) {
+        return (err as TubError).issues!.map((i) => i.message);
+      }
+    };
+    assert.deepEqual(await own({ 'compose.yaml': '', 'tub.yaml': { link: 'conf/tub.yaml' }, '.env': { link: 'data/env' }, 'notes.md': { link: '../notes.md' } }), []);
+    for (const name of ['tub.yaml', 'compose.yaml', 'compose.override.yaml', '.env', 'deployment.yaml', 'data', 'restore']) assert.deepEqual(await own({ [name]: { link: '../../x' } }), [`${name} ${LINKED}`]);
+    // Under another name, the compose file counts when it is the one tubd takes.
+    await writeFile(path.join(root, 'other.yml'), '');
+    const linked = { 'docker-compose.yml': { link: '../other.yml' } };
+    assert.deepEqual(await own(linked), [`docker-compose.yml ${LINKED}`]);
+    assert.deepEqual(await own({ 'compose.yaml': '', ...linked }), []);
+    // What is for a build, a site or a preview is checked by what uses it.
+    for (const name of ['Dockerfile', '.dockerignore', 'railpack-plan.json', 'wrangler.json', '.assetsignore', '.env.preview', 'images/logo.png']) assert.deepEqual(await own({ 'compose.yaml': '', [name]: { link: '../../x' } }), [], name);
   });
 
   it('may not take the name of the service tubd adds, which is not the tub\'s to define', async () => {

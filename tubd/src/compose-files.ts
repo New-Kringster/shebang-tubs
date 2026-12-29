@@ -3,12 +3,12 @@
 // of `include`, `extends`, `env_file` and `label_file`, but not which files
 // they named, nor a service whose profile is off. So those are looked up here,
 // from file to file as Compose does it, before Compose reads any of them.
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseAllDocuments, visit } from 'yaml';
 import { COMPOSE_NAMES } from './compose-import.ts';
-import { leavesTub, OUTSIDE, PROVIDER, type LintIssue } from './lint.ts';
+import { checkOwn, leavesTub, OUTSIDE, PROVIDER, type LintIssue } from './lint.ts';
 import { MESH_SERVICE } from './override.ts';
 
 type Values = Record<string, unknown>;
@@ -22,20 +22,14 @@ interface Place {
 /** What Compose fetches instead of looking in the folder, also when a file there has that name. */
 const FETCHED = /^github\.com\/|^[^/]*@[^/]*:|:\/\//;
 
-/** What tubd, a build pack or Compose reads or writes in a tub by itself, besides what compose.yaml and tub.yaml name. */
-const OWN_FILES = [
-  'tub.yaml', ...COMPOSE_NAMES, 'compose.override.yaml', '.env', '.env.preview', 'deployment.yaml', 'images', 'data', 'restore',
-  'Dockerfile', '.dockerignore', 'railpack-plan.json', 'railpack-info.json', 'wrangler.json', 'wrangler.jsonc', '.assetsignore',
-];
+/** What tubd or Compose reads or writes in every tub by itself. What is for a build, a site or a preview is checked by what uses it. */
+const OWN_FILES = ['tub.yaml', 'compose.yaml', 'compose.override.yaml', '.env', 'deployment.yaml', 'data', 'restore'];
 
 /** Checks that those are the tub's own: to do before any of them is opened. */
-export function lintOwnFiles(tubDir: string): LintIssue[] {
-  const images = path.join(tubDir, 'images');
-  const saved = !leavesTub(tubDir, images) && existsSync(images) && statSync(images).isDirectory() ? readdirSync(images).map((f) => `images/${f}`) : [];
-  return [...OWN_FILES, ...saved].flatMap((name) => {
-    const why = leavesTub(tubDir, path.join(tubDir, name));
-    return why ? [{ level: 'error' as const, message: `${name} ${why}` }] : [];
-  });
+export function checkOwnFiles(tubDir: string): void {
+  // The compose file may have another name still (adoptCompose).
+  const found = COMPOSE_NAMES.find((n) => existsSync(path.join(tubDir, n)));
+  checkOwn(tubDir, [...OWN_FILES, ...(found && !OWN_FILES.includes(found) ? [found] : [])]);
 }
 
 const listOf = (v: unknown): unknown[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);

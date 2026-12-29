@@ -280,6 +280,10 @@ try {
   };
   await link('app.env', 'conf/app.env');
   await link('pages', 'conf/html');
+  // Nothing uses these here.
+  await mkdir(path.join(links, 'images'));
+  for (const name of ['Dockerfile', '.dockerignore', 'wrangler.json']) await link(name, `../../${name}`);
+  await link('images/logo.png', '../../logo.png');
   await pushLinks();
   const linked = await store.setSource('ghlinks', { repo: 'braven/site', dir: 'apps/links' }, 'agent');
   assert.equal(await page(linked.deploy!.port!), 'linked');
@@ -296,6 +300,9 @@ try {
   assert.deepEqual(await refused(), [`web: env_file app.env ${leaves}`]);
   await link('.env', '../site/tub.yaml');
   assert.deepEqual(await refused(), [`.env ${leaves}`]);
+  await rm(path.join(links, '.env'));
+  await link('images/web.tar', '../../web.tar');
+  assert.deepEqual(await refused(), [`images/web.tar ${leaves}`]);
   assert.equal(await page(linked.deploy!.port!), 'linked');
   await store.remove('ghlinks');
 

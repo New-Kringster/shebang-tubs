@@ -9,7 +9,7 @@ import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
 import { extractTubZip, OUTSIDE_MARK, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
 import { TubCompose, type ServiceStatus } from './compose.ts';
-import { lintFiles, lintOwnFiles } from './compose-files.ts';
+import { checkOwnFiles, lintFiles } from './compose-files.ts';
 import { ImageScans } from './scans.ts';
 import { databaseTransfer } from './database.ts';
 import { dockerExec, dockerRun, SHELL, type ExecOptions, type ExecResult, type ExecSession } from './terminal.ts';
@@ -24,7 +24,7 @@ import { runGuide } from './guide.ts';
 import { ICON_COLOR, ICON_MAX_BYTES, ICON_NAME, ICON_TYPES, isIconFile, UPLOADED_ICON, type IconLibrary } from './icons.ts';
 import { TubError } from './errors.ts';
 import { listDir, readText as readTubFile, writeText as writeTubFile, type FileListing, type FileText } from './files.ts';
-import { fixedHostPorts, leavesTub, lintTub, type LintIssue } from './lint.ts';
+import { checkOwn, fixedHostPorts, leavesTub, lintTub, type LintIssue } from './lint.ts';
 import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
 import { Organizer, type Arrangement, type PageOrder } from './organize.ts';
 import { BLOCK_BITS, overlaps, parseCidr, SubnetError, Subnets, planNetworks, type NetworkPlan } from './subnets.ts';
@@ -2906,8 +2906,7 @@ export class TubStore {
     let newApp: (() => Promise<void>) | undefined;
     try {
       await rm(path.join(staging, '.git'), { recursive: true, force: true });
-      const notOwn = lintOwnFiles(staging);
-      if (notOwn.length) throw new TubError(422, 'the tub did not pass checks', notOwn);
+      checkOwnFiles(staging);
       // No compose file at all: a build pack writes one (and what it builds from) into the tub.
       const packed = await applyPack(staging, name, opts.build ?? {}, { onOutput: log.output });
       if (packed) {
@@ -2929,7 +2928,7 @@ export class TubStore {
       }
       if (existing) await this.keepLook(live, staging, meta);
       log.step(`Checking ${name}: ${meta.publics.length ? `public on ${meta.publics.map((p) => `${p.service}:${p.port}`).join(', ')}` : 'private'}`);
-      const loaded = await loadImages(path.join(staging, 'images'));
+      const loaded = await loadImages(staging);
       const kept = new Set<string>();
       for (const [svc, ref] of opts.images ?? []) {
         if (!loaded.has(svc)) {
@@ -2962,6 +2961,7 @@ export class TubStore {
         await run(meta.init[0], meta.init.slice(1), { cwd: staging });
       }
       if (opts.preview && existsSync(path.join(staging, '.env.preview'))) {
+        checkOwn(staging, ['.env.preview']);
         const laid = overlayEnv(await readText(path.join(staging, '.env')), await readText(path.join(staging, '.env.preview')));
         await rm(path.join(staging, '.env'), { force: true });
         await writeFile(path.join(staging, '.env'), laid, { mode: 0o600 });
@@ -6980,11 +6980,15 @@ async function saveImages(tub: string, dir: string, meta: TubMeta, out: string, 
   }
 }
 
-/** Loads images/*.tar; returns service name -> loaded image for <service>.tar files. */
-async function loadImages(dir: string): Promise<Map<string, string>> {
+/** Loads the tub's images/*.tar; returns service name -> loaded image for <service>.tar files. */
+async function loadImages(tubDir: string): Promise<Map<string, string>> {
   const loaded = new Map<string, string>();
+  const dir = path.join(tubDir, 'images');
   if (!existsSync(dir)) return loaded;
-  for (const f of (await readdir(dir)).filter((f) => f.endsWith('.tar')).sort()) {
+  checkOwn(tubDir, ['images']);
+  const saved = (await readdir(dir)).filter((f) => f.endsWith('.tar')).sort();
+  checkOwn(tubDir, saved.map((f) => `images/${f}`));
+  for (const f of saved) {
     const out = await run('docker', ['load', '-i', path.join(dir, f)]);
     const ref = /Loaded image(?: ID)?: (\S+)/.exec(out)?.[1];
     if (ref && !f.startsWith('pulled-')) loaded.set(f.slice(0, -4), ref);

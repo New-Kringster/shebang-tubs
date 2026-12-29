@@ -2,6 +2,7 @@
 // breaks moving the tub or collides with another tub; the rest is advice.
 import { readlinkSync } from 'node:fs';
 import path from 'node:path';
+import { TubError } from './errors.ts';
 import { isIconFile } from './icons.ts';
 import { MESH_SERVICE } from './override.ts';
 import type { TubMeta } from './meta.ts';
@@ -75,6 +76,15 @@ export function leavesTub(tubDir: string, file: string): string | undefined {
   return undefined;
 }
 
+/** Refuses the tub in `tubDir` when one of these files of it leaves its folder: to do before tubd opens them. */
+export function checkOwn(tubDir: string, files: readonly string[]): void {
+  const issues = files.flatMap((name) => {
+    const why = leavesTub(tubDir, path.join(tubDir, name));
+    return why ? [{ level: 'error' as const, message: `${name} ${why}` }] : [];
+  });
+  if (issues.length) throw new TubError(422, 'the tub did not pass checks', issues);
+}
+
 /** What is said of a file that leaves the tub. A link is shown by its place in the tub. */
 function leaving(tubDir: string, what: string, file: string): string | undefined {
   const at = path.resolve(tubDir, file);
@@ -98,6 +108,7 @@ function filesOf(svc: ComposeService, tubDir: string): [what: string, file: stri
   const local = path.isAbsolute(context);
   if (local && leavesTub(tubDir, context)) out.push(['build context', context]);
   else if (dockerfile && (local || path.isAbsolute(dockerfile))) out.push(['dockerfile', path.resolve(context, dockerfile)]);
+  if (local && !leavesTub(tubDir, context)) out.push(['ignore file', path.join(context, '.dockerignore')]);
   for (const at of Object.values(additional_contexts ?? {})) {
     const layout = /^oci-layout:\/\/(.*)$/.exec(at)?.[1];
     if (layout !== undefined || path.isAbsolute(at)) out.push(['build context', layout ?? at]);
