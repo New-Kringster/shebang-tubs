@@ -12625,6 +12625,19 @@ function confirmDialog(o) {
 }
 
 /**
+ * confirmDialog for a change that the page shows. Closed before that is done,
+ * it still waits for it, and says it when it fails.
+ * @param {Parameters<typeof confirmDialog>[0] & { run: () => Promise<void> }} o
+ */
+async function confirmChange(o) {
+  /** @type {Promise<void> | undefined} */
+  let going;
+  const yes = await confirmDialog({ ...o, run: () => (going = o.run().finally(() => { going = undefined; })) });
+  if (yes || !going) return yes;
+  return going.then(() => true, (err) => { toast(err instanceof Error ? err.message : String(err), 'bad'); return false; });
+}
+
+/**
  * What hangs over the dustbin: how to find the thing on the page, and a
  * drawing for when it is not on it.
  * @typedef {{ piece: HTMLElement, from?: () => Element | null | undefined }} Binned
@@ -15457,18 +15470,13 @@ async function changeApp(host, tubs, onto, redraw) {
     } }) : null;
     return h('div', { class: 'app-picks' }, search, h('fieldset', {}, h('legend', { class: 'sr-only' }, 'Apps'), ...rows, none));
   };
-  const picking = !to, drawn = () => redraw().catch((err) => void toast(err instanceof Error ? err.message : String(err), 'bad'));
-  let closed = false;
-  const changed = await confirmDialog({
+  const picking = !to;
+  const changed = await confirmChange({
     title: ['Change what opens at', host], act: 'Change app', words: [words], ...picking ? { body: list() } : {},
     ready: (set) => { ready = set; say(); },
-    run: async () => {
-      if (to) await api('POST', `/v1/tubs/${encodeURIComponent(from.tub)}/addresses/${encodeURIComponent(host)}/move`, { to: to.tub, service: to.service });
-      if (closed) await drawn(); // before this was done
-    },
+    run: async () => { if (to) await api('POST', `/v1/tubs/${encodeURIComponent(from.tub)}/addresses/${encodeURIComponent(host)}/move`, { to: to.tub, service: to.service }); },
   });
-  closed = true;
-  if (changed) await drawn();
+  if (changed) await redraw().catch((err) => void toast(err instanceof Error ? err.message : String(err), 'bad'));
   return changed;
 }
 
@@ -15531,14 +15539,9 @@ function tunnelSwitch(x, t, known, redraw) {
       busy = false;
       return;
     }
-    const after = async () => { if (here && to) showOff(name, to); else await drawn(); };
-    let closed = false;
-    const gone = await confirmDialog({ title: ['Turn off', name], words, act: here ? 'Turn off and continue' : 'Turn off', run: async () => {
-      await off();
-      if (closed) await after(); // before this was done
-    } });
-    closed = true;
-    if (gone) await after();
+    if (!await confirmChange({ title: ['Turn off', name], words, act: here ? 'Turn off and continue' : 'Turn off', run: off })) return;
+    if (here && to) return showOff(name, to);
+    await drawn();
   } });
   return sw;
 }

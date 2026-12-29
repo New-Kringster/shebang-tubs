@@ -170,6 +170,28 @@ const names: [string, () => Promise<void>][] = [
     await page.keyboard.press('Escape');
     await popup(page).waitFor({ state: 'detached' });
     await page.locator('.tn-box[data-domain="ocrelo.com"][data-state=off]').waitFor();
+    // A line that was pulled stays where it was put until then.
+    const other = (await open()).page;
+    await other.route('**/move', slow);
+    await pull(other, 'flashdeck.ocrelo.com', await centre(other, tubNode(other, 'jellyfin')));
+    await other.mouse.up();
+    await popup(other).getByRole('button', { name: 'Change app' }).click();
+    await other.keyboard.press('Escape');
+    await popup(other).waitFor({ state: 'detached' });
+    assert.equal(await other.locator('.tn-pull').count(), 1);
+    await other.locator('.tn-pull').waitFor({ state: 'detached' });
+    assert.equal(await leads(other, 'flashdeck.ocrelo.com'), 'jellyfin');
+  }],
+  ['what failed after its popup was closed is still said, once', async () => {
+    const { page } = await open();
+    await page.route('**/v1/tunnel/pause', async (r) => { await new Promise((done) => setTimeout(done, 900)); await r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Docker did not answer"}' }); });
+    await toggle(page, 'ocrelo.com').click();
+    await popup(page).getByRole('button', { name: 'Turn off' }).click();
+    await page.keyboard.press('Escape');
+    await popup(page).waitFor({ state: 'detached' });
+    await page.locator('.toast').getByText('Docker did not answer').waitFor();
+    assert.equal(await page.locator('.toast').getByText('Docker did not answer').count(), 1);
+    assert.equal(await toggle(page, 'ocrelo.com').isChecked(), true);
   }],
   ['a row that has the focus keeps it when the page draws itself again', async () => {
     const { page } = await open('tunnel-off');
@@ -188,6 +210,7 @@ const names: [string, () => Promise<void>][] = [
     await popup(page).getByText('Docker did not answer').waitFor();
     await page.keyboard.press('Escape');
     await popup(page).waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.toast').getByText('Docker did not answer').count(), 0, 'the popup said so already');
     assert.equal(await toggle(page, 'ocrelo.com').isChecked(), true);
     // Without a popup it is a message, and the switch goes back.
     await toggle(page, 'shebang.pro').click();
