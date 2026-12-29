@@ -13491,7 +13491,7 @@ async function drawStopped(id, s, pic, draw) {
   if (f.state === 'on') return false;
   const failed = f.on && f.state === 'failed', moving = f.state === 'starting' || f.state === 'stopping';
   pic.set(false);
-  s.status(failed ? 'Failed to start' : moving ? '' : 'Off', failed ? 'bad' : 'off');
+  s.status(failed ? 'Failed' : moving ? '' : 'Off', failed ? 'bad' : 'off');
   const start = btn(failed ? 'refresh' : 'power', failed ? 'Try again' : 'Turn on', { class: 'btn btn-small', disabled: moving, onclick: async () => {
     start.disabled = true;
     start.setAttribute('aria-busy', 'true');
