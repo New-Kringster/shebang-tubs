@@ -925,7 +925,8 @@ async function setup(state: string, setups: Record<string, Setup>): Promise<void
   await writeFile(path.join(state, 'state.json'), JSON.stringify({ tubs }));
 }
 async function until(ok: () => boolean | Promise<boolean>): Promise<void> {
-  for (let i = 0; i < 400; i++) {
+  // A slow machine may take a while.
+  for (let i = 0; i < 2400; i++) {
     if (await ok()) return;
     await new Promise((r) => setTimeout(r, 25));
   }

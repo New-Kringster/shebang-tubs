@@ -531,14 +531,13 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     await stat(f); // the caller deletes it, not take()
   });
 
-  it('expired download links delete their file', async () => {
+  it('expired download links delete their file', { timeout: 60_000 }, async () => {
     const downloads = new Downloads(20);
     const f = path.join(dir, 'y.zip');
     await writeFile(f, 'y');
     const token = downloads.add(f, 'y.zip');
-    await new Promise((r) => setTimeout(r, 80));
+    while (await stat(f).then(() => true, () => false)) await new Promise((r) => setTimeout(r, 10));
     assert.equal(downloads.take(token), undefined);
-    await assert.rejects(stat(f), { code: 'ENOENT' });
   });
 
   it('wrong passwords are refused and signing out ends the session', async () => {

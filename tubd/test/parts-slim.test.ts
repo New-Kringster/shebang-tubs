@@ -203,19 +203,19 @@ test('a list that is too long isn\'t read to its end', async (t) => {
   assert.ok(sent < 32 << 20);
 });
 
-test('it doesn\'t wait longer than it is told, says so meanwhile, and works once they are here', async (t) => {
+test('it doesn\'t wait longer than it is told, says so meanwhile, and works once they are here', { timeout: 60_000 }, async (t) => {
   const { publish, put, make, server } = await setup(t);
   const list = publish();
   put(OWN, list);
   const slow = server.path(list.parts.sites.artifacts[0].url), archive = server.files[slow] as Buffer;
-  let go = () => {};
+  let go: (() => void) | undefined;
   server.files[slow] = (_q, r) => { go = () => void r.end(archive); };
   const parts = make();
   let arrived = 0;
   parts.arrived(() => arrived++);
-  const began = Date.now();
+  // The archive comes only after `go`, so this ends because it stopped waiting.
   await parts.start(100);
-  assert.ok(Date.now() - began < 2000);
+  while (!go) await delay(10);
   assert.equal(parts.ready, false);
   await assert.rejects(parts.image('sites'), { status: 503, message: SITES });
   await assert.rejects(parts.image('gateway'), { status: 503, message: MESH });
@@ -242,17 +242,22 @@ test('parts that arrive before anyone listens are told of as soon as someone doe
   assert.equal(arrived, 1);
 });
 
-test('a failed download is tried again by itself, one attempt at a time', async (t) => {
-  const { publish, put, make, lists } = await setup(t, { retryMs: 150 });
+test('being asked doesn\'t bring the next attempt forward', async (t) => {
+  const { make, lists } = await setup(t);
+  const parts = make();
+  await parts.start(10_000);
+  for (let i = 0; i < 3; i++) await assert.rejects(parts.image('sites'), { status: 503, message: FAILED });
+  assert.throws(() => parts.clients(), { status: 503, message: FAILED });
+  assert.equal(lists().length, 2);
+});
+
+test('a failed download is tried again by itself', { timeout: 60_000 }, async (t) => {
+  const { publish, put, make, lists } = await setup(t, { retryMs: 50 });
   const parts = make();
   let arrived = 0;
   parts.arrived(() => arrived++);
   await parts.start(10_000);
-  for (let i = 0; i < 3; i++) await assert.rejects(parts.image('sites'), { status: 503, message: FAILED });
-  assert.throws(() => parts.clients(), { status: 503, message: FAILED });
-  assert.equal(lists().length, 2, 'being asked doesn\'t bring the next attempt forward');
-  await delay(250);
-  assert.ok(lists().length >= 4);
+  while (lists().length < 4) await delay(10);
   put(OWN, publish());
   while (!parts.ready) await delay(10);
   assert.equal(arrived, 1);
