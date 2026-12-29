@@ -114,6 +114,8 @@ interface TunnelConfig {
    * key, `relay-<name>`, and tunnelToken is empty).
    */
   relay?: { name: string };
+  /** Switched off by the owner: its connector doesn't run, and nothing but the owner starts it again. */
+  paused?: true;
   zone: Zone;
   tunnelId: string;
   tunnelName: string;
@@ -126,6 +128,8 @@ export interface TunnelSummary {
   /** How it was connected: Connect Cloudflare, an OAuth sign-in, a hand-made API token, or Shebang services (tubs.dev). */
   via: 'login' | 'sign-in' | 'token' | 'relay';
   tunnelName: string;
+  /** Switched off: nobody gets in through it, and it keeps its addresses. It has no status then. */
+  paused?: true;
   /** Cloudflare's view of the tunnel: healthy, degraded, down or inactive. */
   status?: string;
   connections?: number;
@@ -559,7 +563,8 @@ export class Edge {
 
   private async summary(cfg: TunnelConfig): Promise<TunnelSummary> {
     const via = cfg.relay ? 'relay' : cfg.grant ? 'sign-in' : cfg.login ? 'login' : 'token';
-    const out: TunnelSummary = { domain: cfg.zone.name, via, tunnelName: cfg.tunnelName };
+    const out: TunnelSummary = { domain: cfg.zone.name, via, tunnelName: cfg.tunnelName, ...(cfg.paused ? { paused: true } : {}) };
+    if (cfg.paused) return out;
     out.connector = await this.docker(['inspect', '-f', '{{.State.Status}}', this.container(cfg)])
       .then((s) => s.trim())
       .catch(() => 'missing');
@@ -686,7 +691,7 @@ export class Edge {
     if (have && have.relay!.name !== name) throw new TubError(409, `${RELAY_DOMAIN} is already connected as ${have.relay!.name}`);
     if (!have) this.notYet(RELAY_DOMAIN);
     const r = await api.create(name, this.id);
-    const cfg: TunnelConfig = { key: RELAY_KEY, relay: { name: r.name }, zone: { id: '', name: r.domain, accountId: '' }, tunnelId: `relay-${r.name}`, tunnelName: `tubsdev-${r.name}`, tunnelToken: '' };
+    const cfg: TunnelConfig = { key: RELAY_KEY, relay: { name: r.name }, ...(have?.paused ? { paused: true } : {}), zone: { id: '', name: r.domain, accountId: '' }, tunnelId: `relay-${r.name}`, tunnelName: `tubsdev-${r.name}`, tunnelToken: '' };
     await this.save([...this.cfgs.filter((c) => !c.relay), cfg]);
     await this.ensureConnector(cfg);
     return this.status();
@@ -763,6 +768,52 @@ export class Edge {
     }
   }
 
+  /**
+   * Switches a domain's tunnel off, or on again. Off, its connector is gone
+   * and nobody gets in; the tunnel, its DNS records and every address stay,
+   * and their routes are kept up to date. It is saved with the domain, so a
+   * restart, an update or a changed address doesn't start it again.
+   */
+  async pause(domain: string, paused: boolean): Promise<void> {
+    if (this.proxies.some((p) => p.domain === domain)) throw new TubError(409, `${domain} has no tunnel: a reverse proxy serves it. Pause its addresses instead.`);
+    await this.refreshing.get(this.byDomain(domain).tunnelId)?.catch(() => undefined);
+    // Changed in place: a sign-in being refreshed finds its tunnel by this very object.
+    const cfg = this.byDomain(domain);
+    if (!!cfg.paused === paused) return;
+    if (paused) {
+      cfg.paused = true;
+      try {
+        await this.save(this.cfgs);
+        await this.removeConnector(cfg);
+      } catch (err) {
+        delete cfg.paused;
+        await this.save(this.cfgs);
+        throw err;
+      }
+      return;
+    }
+    delete cfg.paused;
+    try {
+      // On tubs.dev its configuration comes first: without one, the name may no longer be this machine's.
+      if (cfg.relay) await this.ensureNetwork().then(() => this.ensureFrpc(cfg, true));
+      else await this.ensureConnector(cfg);
+      await this.save(this.cfgs);
+    } catch (err) {
+      cfg.paused = true;
+      await this.removeConnector(cfg).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  /** A stopped container could be started again by Docker or by hand, so none is left. */
+  private async removeConnector(cfg: TunnelConfig): Promise<void> {
+    const name = this.container(cfg);
+    const [found] = await this.inspect(name, '{{.State.Running}}');
+    if (found) await this.docker(['rm', '-f', name]);
+    this.connectorIps.delete(name);
+    this.imageFor(name, undefined, cfg.relay ? this.frpcImage : this.image);
+  }
+
   /** Removes the edge network once no tub uses it. */
   async removeNetwork(): Promise<void> {
     await this.docker(['network', 'rm', this.network]).catch(() => undefined);
@@ -792,8 +843,9 @@ export class Edge {
     return out.trim().split(' ');
   }
 
-  /** Starts a tunnel's connector (the main one's, by default), replacing a container that runs another image (unless it is held). */
+  /** Starts a tunnel's connector (the main one's, by default), replacing a container that runs another image (unless it is held). One that is switched off has none. */
   async ensureConnector(cfg: TunnelConfig = this.main()): Promise<void> {
+    if (cfg.paused) return this.removeConnector(cfg);
     const name = this.container(cfg);
     await this.ensureNetwork().catch((err: Error) => {
       this.unclear.add(name); // not looked at
@@ -825,6 +877,7 @@ export class Edge {
    * connected it starts with the configuration it last had.
    */
   private async ensureFrpc(cfg: TunnelConfig, strict = false): Promise<void> {
+    if (cfg.paused) return;
     const config = await this.newFrpcConfig(cfg).catch((err: Error) => {
       if (strict) throw err;
       console.error(`tubs.dev: frpc's configuration not fetched, using the last one: ${err.message}`);
@@ -1118,7 +1171,7 @@ export class Edge {
     const out: string[] = [];
     // tubd's Caddy sets CF-Connecting-IP itself, to the visitor it saw.
     const caddy = this.proxies.some((p) => p.kind === 'direct') || this.fronts() ? [this.caddyName] : [];
-    for (const name of [...this.cfgs.map((c) => this.container(c)), ...caddy]) {
+    for (const name of [...this.cfgs.filter((c) => !c.paused).map((c) => this.container(c)), ...caddy]) {
       let ip = this.connectorIps.get(name);
       if (!ip) {
         ip = (await this.docker(['inspect', '-f', `{{(index .NetworkSettings.Networks "${this.network}").IPAddress}}`, name]).catch(() => '')).trim();
@@ -1510,7 +1563,7 @@ export class Edge {
    * the images they should run).
    */
   async heldTraffic(): Promise<{ tubs: string[]; elsewhere: boolean; direct: boolean; unclear?: string[] }> {
-    const wanted = new Map(this.cfgs.map((c) => [this.container(c), c.relay ? this.frpcImage : this.image]));
+    const wanted = new Map(this.cfgs.filter((c) => !c.paused).map((c) => [this.container(c), c.relay ? this.frpcImage : this.image]));
     if (this.fronts() || this.proxies.some((p) => p.kind === 'direct')) wanted.set(this.caddyName, this.caddyImage);
     const unclear: string[] = [];
     for (const [name, want] of wanted) {

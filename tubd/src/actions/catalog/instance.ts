@@ -17,6 +17,7 @@ import { action, type Action } from '../registry.ts';
 import { OWNER, type MeshHead } from '../../mesh-head.ts';
 import { s } from '../schema.ts';
 import { flowCookie, ICON_HEADERS, json, need, readAll, setupLink, text } from '../util.ts';
+import { throughTunnel } from '../../ways-in.ts';
 import { termsVersion } from '../../../web/services-terms.js';
 
 const NO_GITHUB = 'this tubd was started without GitHub support';
@@ -526,9 +527,13 @@ export const instanceActions: Action[] = [
   // --- web addresses ---------------------------------------------------------------
   action({
     id: 'tunnel.get', method: 'GET', path: '/v1/tunnel', group: 'read',
-    title: 'Show web addresses', doc: 'Public address setup (Cloudflare Tunnel, tubs.dev, direct, your own proxy) and its health.',
+    title: 'Show web addresses', doc: 'Public address setup (Cloudflare Tunnel, tubs.dev, direct, your own proxy) and its health. through: the tunnel this request came through, and the ways in that work without it.',
     input: {},
-    run: (_i, _c, d) => d.store.tunnelStatus(),
+    run: async (_i, c, d) => {
+      const st = await d.store.tunnelStatus();
+      const through = await throughTunnel(st, c, d);
+      return { ...st, ...(through ? { through } : {}) };
+    },
   }),
   action({
     id: 'tunnel.connect', method: 'PUT', path: '/v1/tunnel', group: 'settings', sensitive: false,
@@ -543,6 +548,17 @@ export const instanceActions: Action[] = [
     doc: 'Disconnects that domain (its addresses go down); without domain, every one.',
     input: { domain: s.opt(s.str('one domain')) },
     run: (i, _c, d) => d.store.disableTunnel(i.domain || undefined),
+  }),
+  action({
+    id: 'tunnel.pause', method: 'PUT', path: '/v1/tunnel/pause', group: 'settings',
+    title: 'Turn {domain} {paused?off:on}', done: 'Turned {domain} {paused?off:on}',
+    doc: 'Off: nobody gets in through that domain\'s tunnel, also after a restart or an update. The tunnel, its DNS records and every address stay, and on brings them back. A domain behind your own proxy has no tunnel: pause its addresses.',
+    input: { domain: s.str('a connected domain'), paused: s.bool('true turns it off, false on') },
+    run: async (i, c, d) => {
+      const through = i.paused ? await throughTunnel(await d.store.tunnelStatus(), c, d) : undefined;
+      if (through?.domain === i.domain && !through.ways.length) throw new TubError(409, `You are connected through ${i.domain}, and no other way in works right now. Open Tubs on its own network, or turn on remote control, then try again.`);
+      return d.store.pauseTunnel(i.domain, i.paused);
+    },
   }),
   action({
     id: 'tunnel.main', method: 'PUT', path: '/v1/tunnel/main', group: 'settings',

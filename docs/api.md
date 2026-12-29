@@ -79,7 +79,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/tunnel`
 
-`tunnel.get`: Public address setup (Cloudflare Tunnel, tubs.dev, direct, your own proxy) and its health.
+`tunnel.get`: Public address setup (Cloudflare Tunnel, tubs.dev, direct, your own proxy) and its health. through: the tunnel this request came through, and the ways in that work without it.
 
 ### `GET /v1/proxies/:domain/config`
 
@@ -1145,6 +1145,13 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 `tunnel.disconnect` (destructive): Disconnects that domain (its addresses go down); without domain, every one.
 
 - `domain` (string, query, optional): one domain
+
+### `PUT /v1/tunnel/pause`
+
+`tunnel.pause`: Off: nobody gets in through that domain's tunnel, also after a restart or an update. The tunnel, its DNS records and every address stay, and on brings them back. A domain behind your own proxy has no tunnel: pause its addresses.
+
+- `domain` (string, body): a connected domain
+- `paused` (boolean, body): true turns it off, false on
 
 ### `PUT /v1/tunnel/main`
 

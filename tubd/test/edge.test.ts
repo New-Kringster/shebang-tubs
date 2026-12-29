@@ -761,6 +761,30 @@ describe('tubs.dev through Shebang services', () => {
     assert.equal(edge.relayDashboardHost, undefined);
   });
 
+  it('switched off, tubs.dev keeps the name and learns of new addresses; on again it asks for its configuration first', async () => {
+    const edge = make();
+    await edge.init();
+    const container = `tubd-${edge.instanceId}-tunnel-tubsdev`;
+    const routes = ['notes', 'wiki'].map((tub) => ({ tub, hostname: `${tub}-sunny-tubs.tubs.dev`, port: 3000 }));
+    await edge.pause('tubs.dev', true);
+    await edge.setRoutes(routes);
+    await edge.reloadRelay();
+    await edge.enableRelay('sunny-tubs');
+    assert.ok(!dk.containers.has(container));
+    assert.ok(!r.s.calls.includes('remove sunny-tubs'));
+    assert.deepEqual(r.s.relays.get('sunny-tubs')!.routes.map((x) => x.hostname), routes.map((x) => x.hostname));
+    // The name is no longer this machine's, or nobody can say: it stays off.
+    const { frpcConfig } = r.api;
+    r.api.frpcConfig = async () => { throw new TubError(403, 'sunny-tubs.tubs.dev belongs to another machine.'); };
+    await rejectsWith(edge.pause('tubs.dev', false), 403, /another machine/);
+    assert.ok(!dk.containers.has(container));
+    assert.equal((await edge.status()).tunnels!.find((x) => x.via === 'relay')!.paused, true);
+    r.api.frpcConfig = frpcConfig;
+    await edge.pause('tubs.dev', false);
+    assert.ok(dk.containers.has(container));
+    assert.match(await readFile(path.join(dir, 'frpc', 'frpc.toml'), 'utf8'), /customDomains = \["wiki-sunny-tubs\.tubs\.dev"\]/);
+  });
+
   it('disconnecting tubs.dev hands the name back to shebang services', async () => {
     const edge = make();
     await edge.init();
@@ -807,6 +831,111 @@ describe('tubs.dev through Shebang services', () => {
     await edge.reloadRelay();
     assert.equal(dk.containers.get(container), 'frpc:new');
     await edge.disable('tubs.dev');
+  });
+});
+
+describe('a tunnel switched off', () => {
+  const TOKEN = 'cf-good-token';
+  const notes = { tub: 'notes', hostname: 'notes.example.com', port: 3000 };
+  const wiki = { tub: 'wiki', hostname: 'wiki.example.com', port: 80 };
+
+  async function connected(t: { after: (fn: () => Promise<void>) => void }) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-off-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const cf = fakeCloudflare(TOKEN), dk = fakeDocker();
+    const make = (opts: EdgeOptions = {}) => new Edge(dir, { cloudflare: (x) => new Cloudflare(x, cf.fetchFn), docker: dk.docker, image: 'cloudflared:test', ...opts });
+    const edge = make();
+    await edge.init();
+    await edge.enable('example.com', TOKEN);
+    await edge.enable('example.org', TOKEN);
+    await edge.addRecord('notes', notes.hostname);
+    await edge.setRoutes([notes]);
+    const connector = `tubd-${edge.instanceId}-tunnel`;
+    const routed = () => [...cf.s.ingress.values()].flat().map((r) => r.hostname).filter(Boolean).sort();
+    return { dir, cf, dk, make, edge, connector, routed, running: () => [...dk.containers.keys()].filter((c) => c.startsWith(connector) && !dk.stopped.has(c)).length };
+  }
+
+  it('stops its connector, and keeps the tunnel, its records and the other domain', async (t) => {
+    const { cf, dk, edge, connector, routed, running } = await connected(t);
+    assert.equal(running(), 2);
+    const [records, tunnels] = [JSON.stringify([...cf.s.records]), JSON.stringify([...cf.s.tunnels])];
+    await edge.pause('example.com', true);
+    assert.ok(!dk.containers.has(connector), 'nothing is left that Docker could start again');
+    assert.equal(running(), 1);
+    assert.equal(JSON.stringify([...cf.s.records]), records);
+    assert.equal(JSON.stringify([...cf.s.tunnels]), tunnels);
+    assert.deepEqual(routed(), ['notes.example.com']);
+    const st = await edge.status();
+    assert.deepEqual(st.tunnels!.map((x) => [x.domain, x.paused, x.status]), [['example.com', true, undefined], ['example.org', undefined, 'healthy']]);
+    assert.deepEqual(edge.domains, ['example.com', 'example.org'], 'it is still the main domain');
+    assert.equal(edge.hostname('x'), 'x.example.com');
+  });
+
+  it('stays off over a restart, an update and a changed address, and learns of the change', async (t) => {
+    const { cf, dk, make, edge, connector, routed } = await connected(t);
+    await edge.pause('example.com', true);
+    const next = make({ image: 'cloudflared:new', front: () => true, caddyImage: 'caddy:test' });
+    await next.init();
+    await next.addRecord('wiki', wiki.hostname);
+    await next.setRoutes([notes, wiki]);
+    await next.finishHeld();
+    await next.ensureConnector();
+    assert.ok(!dk.containers.has(connector));
+    assert.deepEqual(routed(), ['notes.example.com', 'wiki.example.com']);
+    assert.equal((await next.connectorAddresses()).length, 2, 'the other connector and Caddy: a request from anywhere else names no visitor');
+    await next.pause('example.com', false);
+    assert.equal(dk.containers.get(connector), 'cloudflared:new');
+    assert.equal((await next.status()).tunnels![0]!.paused, undefined);
+    assert.equal([...cf.s.tunnels.values()].filter((x) => !x.deleted).length, 2, 'the same tunnels');
+    const again = make({ image: 'cloudflared:new' });
+    await again.init();
+    assert.ok(dk.containers.has(connector));
+  });
+
+  it('is off after a crash halfway, and on again only when its connector started', async (t) => {
+    const { dir, dk, make, edge, connector } = await connected(t);
+    await edge.pause('example.com', true);
+    dk.containers.set(connector, 'cloudflared:test'); // tubd stopped between the choice and the connector
+    const next = make();
+    await next.init();
+    assert.ok(!dk.containers.has(connector));
+    dk.failRun.add('cloudflared:test');
+    await assert.rejects(next.pause('example.com', false));
+    assert.equal((await next.status()).tunnels![0]!.paused, true);
+    assert.equal(JSON.parse(await readFile(path.join(dir, 'tunnel.json'), 'utf8')).tunnels[0].paused, true);
+    dk.failRun.clear();
+    await next.pause('example.com', false);
+    assert.ok(dk.containers.has(connector));
+  });
+
+  it('stays on when Docker gives no clear answer', async (t) => {
+    const { dir, dk, edge, connector } = await connected(t);
+    dk.unclear.add(connector);
+    await rejectsWith(edge.pause('example.com', true), 502);
+    dk.unclear.clear();
+    assert.ok(dk.containers.has(connector));
+    assert.equal((await edge.status()).tunnels![0]!.paused, undefined);
+    assert.equal(JSON.parse(await readFile(path.join(dir, 'tunnel.json'), 'utf8')).tunnels[0].paused, undefined);
+  });
+
+  it('waits for no agreement to an update, and can be disconnected', async (t) => {
+    const { dir, cf, dk, make, edge, connector } = await connected(t);
+    const holds = new Holds(dir);
+    const next = make({ image: 'cloudflared:new', holds });
+    await next.init();
+    await next.setRoutes([notes]);
+    assert.ok(holds.list().some((x) => x.container === connector));
+    assert.deepEqual((await next.heldTraffic()).tubs, ['notes']);
+    await next.pause('example.com', true);
+    assert.ok(!holds.list().some((x) => x.container === connector), 'it carries nothing');
+    assert.deepEqual((await next.heldTraffic()).tubs, []);
+    await next.disable('example.com');
+    assert.deepEqual(next.domains, ['example.org']);
+    assert.equal([...cf.s.tunnels.values()].filter((x) => !x.deleted).length, 1);
+    assert.equal(dk.containers.has(connector), false);
+    await rejectsWith(edge.pause('nowhere.example', true), 400);
+    await next.addProxy({ domain: 'home.example', kind: 'direct', email: 'a@home.example' });
+    await rejectsWith(next.pause('home.example', true), 409, /reverse proxy/);
   });
 });
 
