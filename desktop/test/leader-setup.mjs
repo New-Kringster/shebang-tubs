@@ -76,7 +76,7 @@ async function prepare(name) {
 }
 async function finish(desktop, expected, source, sync = false) {
   const { machine, page, profile } = desktop;
-  const checked = page.locator('#setup-create input[name=role]:checked, #setup-create input[name=role][type=hidden]');
+  const checked = page.locator('#setup-create input[name=role]');
   assert.equal(await checked.inputValue(), expected);
   if (sync) await page.locator('#setup-create input[name=syncDefaults]').check();
   await page.locator('#setup-create button.primary').click();
@@ -121,7 +121,7 @@ try {
   await until(async () => (await members())?.length === 2, 'Missing directory replica');
   for (const row of await members()) assert.deepEqual(row.profile, look);
   assert.deepEqual((await members()).map(m => m.name).sort(), ['studio', 'workshop']);
-  assert.equal((await second.machine.remote.connection()).enabled, false);
+  assert.equal((await second.machine.remote.connection()).enabled, true, 'remote control starts on');
   // An independent direct fleet with its own one-use invitation. Its TLS
   // certificate and DNS override exist only for the life of this test.
   const privateHost = await f.machine('greenhouse', true, { coordinated: true });
@@ -149,7 +149,6 @@ try {
     await d.page.locator('#setup-create').waitFor();
     assert.equal(await d.page.locator('input[value=leader]').count(), standby ? 1 : 0);
     assert((await d.page.locator('.leader-preview').innerText()).includes('leader.example.test'));
-    if (standby) await d.page.locator('input[value=leader]').check();
     await d.shot(standby ? 'backup' : 'direct-node');
     await finish(d, standby ? 'leader' : 'node', 'direct', !standby);
     assert.equal((await d.machine.remote.connection()).connected, false);

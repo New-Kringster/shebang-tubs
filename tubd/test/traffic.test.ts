@@ -252,3 +252,83 @@ test('turning one tub on where nothing is counted starts no other, and tubs Sheb
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('totals since counting began outlive the 90 days of detail and the tubs they came from', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-totals-'));
+  try {
+    const log = path.join(dir, 'access.log');
+    const DAY = 86_400_000;
+    let names = ['notes', 'api'];
+    const make = async () => {
+      const a = new TubAnalytics({
+        stateDir: dir, clientAddress: async () => '203.0.113.9', trafficLog: log,
+        tubs: async () => names.map((name) => ({ name, hostnames: [`${name}.example.com`] })),
+      });
+      await a.init();
+      return a;
+    };
+    let a = await make();
+    assert.deepEqual(await a.totals(T0), { since: null, bytesOut: 0, visitors: 0, days: [] }, 'counting, with nothing yet');
+
+    // Two people one day, one of them again the next: a visitor counts once a day.
+    await writeFile(log, [line({}), line({}), line({ ip: '203.0.113.10' }), line({ host: 'api.example.com', html: false }), line({ t: T0 + DAY })].join('\n') + '\n');
+    assert.equal(await a.ingest(), 5);
+    const first = { since: '2026-12-07', bytesOut: 5000, visitors: 4, days: [{ day: '2026-12-07', bytesOut: 4000, visitors: 3 }, { day: '2026-12-08', bytesOut: 1000, visitors: 1 }] };
+    assert.deepEqual(await a.totals(T0 + DAY), first);
+
+    // Finished days are added up once, however often this runs.
+    await a.tidy(T0 + 5 * DAY);
+    await a.tidy(T0 + 5 * DAY);
+    assert.deepEqual(await a.totals(T0 + 5 * DAY), first);
+
+    // A deleted tub leaves its figures, even those from today.
+    await appendFile(log, line({ t: T0 + 5 * DAY, host: 'api.example.com' }) + '\n');
+    await a.ingest();
+    names = ['notes'];
+    await a.tidy(T0 + 5 * DAY);
+    await a.tidy(T0 + 5 * DAY);
+    const later = await a.totals(T0 + 5 * DAY);
+    assert.deepEqual([later.bytesOut, later.visitors, later.days.at(-1)], [6000, 5, { day: '2026-12-12', bytesOut: 1000, visitors: 1 }]);
+
+    // And so do days whose detail is gone. Only the last 30 are listed.
+    await a.tidy(T0 + 200 * DAY);
+    a.close();
+    a = await make();
+    assert.deepEqual(await a.totals(T0 + 200 * DAY), { since: '2026-12-07', bytesOut: 6000, visitors: 5, days: [] });
+    a.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('totals take a day\'s visitors from the tag where the tub carries it, and say so when nothing is counted', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-totals-'));
+  try {
+    const log = path.join(dir, 'access.log');
+    const a = new TubAnalytics({
+      stateDir: dir, memory: true, clientAddress: async () => '203.0.113.9', trafficLog: log,
+      tubs: async () => [{ name: 'notes', hostnames: ['notes.example.com'] }],
+    });
+    await a.init();
+    await a.setTraffic(false);
+    assert.equal((await a.totals()).bytesOut, null, 'not counted is not zero');
+    assert.equal((await a.totals()).visitors, 0, 'the tag still counts');
+    await a.setMode('off');
+    assert.equal((await a.totals()).visitors, null);
+    await a.setMode('local');
+    await a.setTraffic(true);
+
+    const now = Date.now();
+    await writeFile(log, [line({ t: now }), line({ t: now, ip: '203.0.113.10' }), line({ t: now, ip: '203.0.113.11' })].join('\n') + '\n');
+    await a.ingest();
+    assert.equal((await a.totals()).visitors, 3);
+    const { Readable } = await import('node:stream');
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify({ k: 'pageview', u: '/', h: 'notes.example.com' }))]), { headers: { host: 'notes.example.com', 'user-agent': SAFARI }, socket: {} });
+    const res = { writeHead() { return this; }, end() {} };
+    await a.route(req as never, res as never, '/_shebang/analytics/e', 'POST');
+    assert.deepEqual([(await a.totals()).visitors, (await a.totals()).bytesOut], [1, 3000], 'as the tub\'s own page counts them');
+    a.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

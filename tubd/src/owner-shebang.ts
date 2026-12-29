@@ -17,7 +17,7 @@ import { identityFrom, type ShebangIdentity } from './auth.ts';
 import { TubError } from './errors.ts';
 
 export type ShebangMode = 'setup' | 'login' | 'link' | 'fleet';
-type FleetChoice = { role?: 'leader' | 'node'; scope: 'show' | 'manage'; agree: boolean; terms?: string; session: string; view?: boolean };
+type FleetChoice = { role?: 'leader' | 'node'; scope: 'show' | 'manage'; agree: boolean; terms?: string; session: string; view?: boolean; back?: string };
 export const CALLBACK_PATH = '/v1/owner/shebang/callback';
 const PENDING_MS = 10 * 60_000;
 
@@ -110,6 +110,12 @@ export class OwnerShebang {
       return { url: `${this.embedOrigin}/embed/signin?${q}`, browser };
     }
     return { url: `${d.authorization_endpoint}?${q}`, browser };
+  }
+
+  /** What a sign-in still under way in this browser is for, also when Shebang sends it back declined. */
+  flow(state: string, browser: string | undefined): { mode: ShebangMode; fleet?: FleetChoice } | undefined {
+    const p = this.pending.get(state);
+    return p && browser && browser === p.browser ? p : undefined;
   }
 
   /** Exchanges the code and asks sherlock who signed in. Each state works once, in the browser that started it. */

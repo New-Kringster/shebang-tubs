@@ -291,6 +291,7 @@ const remoteDashboard = remoteEnabled && directory
       bind: (sub, session) => auth.bindFleet(sub, session), agree: async terms => { await store.setServicesConsent(true, terms); },
       name: () => instanceSettings.name, profile: () => instanceSettings.profile,
       allowFleet: role => fleetLeader?.allowConnect(role), setRole: role => instanceSettings.setRole(role),
+      pickRole: () => fleetLeader?.pickRole(),
       changed: () => void fleetLeader?.changed().catch(() => {}), store, activity, desktop, view: viewSource(store, activity) }) : undefined;
 auth.remoteControl = () => remoteDashboard?.controlled ?? false;
 // Remote access must never prevent local startup.

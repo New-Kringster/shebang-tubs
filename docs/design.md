@@ -312,6 +312,13 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    proxy (NPM, Caddy, Traefik) are not. Not done: Coolify's per-path p95,
    its 395-day daily totals, an IP mode and GeoIP for tubs.dev and direct
    addresses.
+
+   Totals since counting began (Braven, 2026-12-29, for the picture in
+   Settings › General). The detail goes after 90 days and with its tub, so
+   `tidy` first adds each finished UTC day, every tub together, to `tr_days`
+   in traffic.db, which is kept for good and names no tub or visitor.
+   Yesterday stays open for log lines that come late. A visitor's hash lasts
+   a day, so someone who comes back another day counts again.
 6. **tubs mesh** (built 2026-11-27, Braven's call: per tub, no sign-in;
    since 0.25.0 one switch for the instance, Braven: "mesh should
    automatically enable per container as long as mesh is enabled"). With it
@@ -1445,11 +1452,21 @@ owner's own session (never an agent's key), the CSRF header and, to turn
 Connect on, the Shebang account's approval, which returns to the same address
 and the same session.
 
-Connect has one switch, "Control this machine remotely". It was
+Connect has one switch, "Allow remote control". It was
 two, visible in Fleet and remote control, which Braven saw as the same thing.
 On asks for the `manage` scope and off sends `hide`. The server and Tubs
 Desktop still know `show` and `revoke`, so a machine linked with visibility
 only stays that way, shown as off, until someone turns the switch on.
+
+**Remote control in a new setup.** The switch starts on in the wizard's first
+step. It cannot be on without an approval from the owner's Shebang account and
+the services terms, so leaving the step goes to Shebang once
+(`POST /v1/connect/sign-in` with `back`, either `#/` or `#/welcome/2`).
+Finishing setup is saved first. A declined or failed approval lands on the same
+page with a note that remote control is off. Plain HTTP addresses cannot finish
+a Shebang sign-in, so the step points to Connect there. `onboarded` decides
+what is new: an existing machine is never offered the switch already on.
+Run `node test/ui/remote-setup.ts` from `tubd/`.
 Open setup forms in dialogs and fetch the agent code only when setup opens.
 Keep the dashboard login and the services connection separate. Alerts had a
 section here until Braven took it out; `GET` and `PUT /v1/alerts`,
@@ -2227,6 +2244,16 @@ coordinates membership, shared defaults and available services. A **node**
 can host the same apps. A role has no bearing on SSH, sudo, app control,
 whether a dashboard is public or whether an app should start. The separate
 Pods proposal below concerns distributing an app.
+
+Nobody picks a role. `FleetLeader.pickRole` gives one when a machine joins
+through Connect: a machine that stays on can lead and host shared services, a
+laptop follows, and a role from before is kept. Several servers are all
+leaders, and Connect elects one. A machine whose tubs are already on an older
+account's Mesh gets no role, because following a leader would change their
+addresses. Creating a direct invitation makes a machine the leader, and the
+invitation says whether the other one may take over. `POST /v1/leader` still
+takes `action: role`. Extra public addresses through a leader's proxy are
+under **Fleet → Network**, once a leader offers one.
 
 - **Connect.** Approved controllers open an outbound coordination channel
   separate from remote control. The account service keeps the directory

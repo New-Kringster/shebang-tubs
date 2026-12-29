@@ -1,6 +1,6 @@
 import { FleetProxy } from './fleet-proxy.ts';
 import type { Edge } from './edge.ts';
-import type { InstanceSettings } from './instance.ts';
+import type { FleetRole, InstanceSettings } from './instance.ts';
 import type { RemoteDashboard } from './remote-dashboard.ts';
 import type { MeshHead } from './mesh-head.ts';
 import type { TubStore } from './store.ts';
@@ -141,6 +141,16 @@ export class FleetLeader {
     this.direct.close();
     this.connect.close();
   }
+  /** A machine that stays on can lead and host shared services. A laptop follows.
+   * Shebang Connect elects one leader among them, so a second server is a backup. */
+  pickRole(): FleetRole | undefined {
+    const { settings, steady } = this.opts;
+    if (settings.role) return settings.role;
+    // A role lets Mesh follow the fleet's leaders. Never move tubs that are
+    // already on an older account's Mesh, which would change their addresses.
+    if (settings.mesh && (!settings.meshHead || settings.meshHead.kind === 'shebang')) return;
+    return steady?.() ?? true ? 'leader' : 'node';
+  }
   allowConnect(role?: string) {
     requireFleet(role !== 'node' || !this.direct.hasPeers, 'Disconnect devices from this leader first.', 409);
     requireFleet(!this.direct.joined, 'Disconnect the direct leader before joining another fleet.', 409);
@@ -168,9 +178,6 @@ export class FleetLeader {
       online: source === 'direct' ? direct.online : source === 'connect' ? this.connect.connected : true,
       active: leader?.name ?? (settings.role === 'leader' && source === 'local' ? settings.name : undefined),
       mesh: store.meshOn && store.usesFleetMesh ? mesh?.name : undefined,
-      meshReady: !store.meshOn && store.usesFleetMesh && mesh ? mesh.name : undefined,
-      hostMesh: settings.role === 'leader' && this.opts.mesh && (!settings.meshHead || settings.meshHead.kind === 'shebang') && direct.address
-        ? direct.address : undefined,
       proxy: this.routing.routes.proxy?.name, web: await this.proxy?.status(), direct,
     };
   }
@@ -198,6 +205,8 @@ export class FleetLeader {
         await settings.setRole(role);
         break;
       case 'invite':
+        // Inviting a device is what makes this machine its leader.
+        if (settings.role !== 'leader' && !this.direct.joined && !await remote?.fleetCredentials()) await settings.setRole('leader');
         return this.direct.invite(input.address, input.standby === true);
       case 'join':
         requireFleet(!await remote?.fleetCredentials(), 'Disconnect from the existing fleet before joining a direct leader.', 409);

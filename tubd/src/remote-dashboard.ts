@@ -31,6 +31,8 @@ type Options = {
   profile?(): unknown;
   allowFleet?(role?: FleetRole): void;
   setRole?(role: FleetRole): Promise<void>;
+  /** The role this machine takes when it joins a fleet. Nobody is asked. */
+  pickRole?(): FleetRole | undefined;
   changed?(): void;
   store: Machine;
   /** The owner's own Tubs Desktop: the dashboard, files and terminals. */
@@ -191,15 +193,17 @@ export class RemoteDashboard {
     const current = await this.connection();
     const id = current.subject === sub ? current.id : undefined;
     if (current.connected && !current.id) throw new TubError(409, 'Wait for this machine to reconnect to Fleet.');
+    // A machine that has a role in this fleet keeps it.
+    const role = input.role ?? (current.role ? undefined : this.opts.pickRole?.());
     const r = await fetch(this.base + '/v1/fleet/approvals', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
       headers: { authorization: 'Bearer ' + accessToken, 'content-type': 'application/json' },
-      body: JSON.stringify({ scope: input.scope, instance: id ?? null, recover: true, role: input.role }),
+      body: JSON.stringify({ scope: input.scope, instance: id ?? null, recover: true, role }),
     }).catch(() => { throw new TubError(503, 'Could not reach Shebang Connect.'); });
     if (!r.ok) throw new TubError(403, 'Sign in with the linked Shebang account.');
     const result = await r.json();
     if (!sub || result.sub !== sub) throw new TubError(403, 'Check the Shebang account.');
-    await this.connect({ scope: input.scope, agree: input.agree, code: result.code, sub, role: input.role, view: input.view,
+    await this.connect({ scope: input.scope, agree: input.agree, code: result.code, sub, role, view: input.view,
       ...(input.terms ? { terms: input.terms } : {}) }, input.session);
   }
 

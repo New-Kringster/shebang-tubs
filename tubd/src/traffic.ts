@@ -7,7 +7,8 @@
 // edgeCaddyConfig), which writes one JSON line per request to
 // .tubd/caddy/logs/access.log. tubd reads the new lines every few seconds
 // (LogTail), adds them up by tub and hour (TrafficStore) in
-// .tubd/traffic.db, and keeps them 90 days, like the tag's events.
+// .tubd/traffic.db, and keeps them 90 days, like the tag's events. Each
+// finished day's totals, for every tub together, are kept for good (tr_days).
 //
 // Like the tag, it keeps no addresses: a visitor is a hash of the day's
 // random salt, the tub, the address and the user agent, and old salts are
@@ -155,10 +156,11 @@ CREATE TABLE IF NOT EXISTS tr_visitors (
   PRIMARY KEY (tub, day, visitor)
 );
 CREATE TABLE IF NOT EXISTS tr_salts (day TEXT PRIMARY KEY, salt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tr_days (day TEXT PRIMARY KEY, bytes_out INTEGER NOT NULL DEFAULT 0, visitors INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS tr_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `;
 
-const utcDay = (t: number): string => new Date(t).toISOString().slice(0, 10);
+export const utcDay = (t: number): string => new Date(t).toISOString().slice(0, 10);
 const statusClass = (s: number): 's2' | 's3' | 's4' | 's5' | undefined => (s >= 200 && s < 300 ? 's2' : s >= 300 && s < 400 ? 's3' : s >= 400 && s < 500 ? 's4' : s >= 500 && s < 600 ? 's5' : undefined);
 const bucketOf = (ms: number): number => LATENCY_EDGES.findIndex((e) => ms <= e);
 
@@ -248,6 +250,13 @@ interface TopAgg {
   errors: number;
   bytesOut: number;
   ms: number;
+}
+
+/** One UTC day of every tub together. */
+export interface DayTotal {
+  day: string;
+  bytesOut: number;
+  visitors: number;
 }
 
 export class TrafficStore {
@@ -582,7 +591,43 @@ export class TrafficStore {
     return (this.db.prepare('SELECT DISTINCT tub FROM tr_hours UNION SELECT DISTINCT tub FROM tr_visitors').all() as { tub: string }[]).map((r) => r.tub);
   }
 
-  /** Deletes everything kept about a tub. */
+  /** Each tub's days after `day` (all of them without one), from the detail. */
+  tubDays(day = ''): (DayTotal & { tub: string })[] {
+    const out = new Map<string, DayTotal & { tub: string }>();
+    const at = (tub: string, d: string) => {
+      const k = `${tub} ${d}`;
+      let row = out.get(k);
+      if (!row) out.set(k, (row = { tub, day: d, bytesOut: 0, visitors: 0 }));
+      return row;
+    };
+    const from = day ? Date.parse(day + 'T00:00:00Z') + DAY : 0;
+    for (const r of this.db.prepare("SELECT tub, date(hour / 1000, 'unixepoch') day, SUM(bytes_out) n FROM tr_hours WHERE hour >= ? GROUP BY 1, 2").all(from) as { tub: string; day: string; n: number }[]) at(r.tub, r.day).bytesOut = r.n;
+    for (const r of this.db.prepare('SELECT tub, day, COUNT(*) n FROM tr_visitors WHERE day > ? GROUP BY tub, day').all(day) as { tub: string; day: string; n: number }[]) at(r.tub, r.day).visitors = r.n;
+    return [...out.values()];
+  }
+
+  /** The totals kept for good, and the last day whose detail is all in them ('' before the first). */
+  kept(): { through: string; days: DayTotal[] } {
+    const row = this.db.prepare("SELECT v FROM tr_meta WHERE k = 'days'").get() as { v: string } | undefined;
+    return { through: row?.v ?? '', days: this.db.prepare('SELECT day, bytes_out bytesOut, visitors FROM tr_days ORDER BY day').all() as unknown as DayTotal[] };
+  }
+
+  /** Adds days to the totals kept for good, and in the same transaction marks them as in there (`through`) or deletes the tub they came from. */
+  keep(days: readonly DayTotal[], done: { through: string } | { forget: string }): void {
+    this.db.exec('BEGIN');
+    try {
+      const q = this.db.prepare('INSERT INTO tr_days (day, bytes_out, visitors) VALUES (?, ?, ?) ON CONFLICT (day) DO UPDATE SET bytes_out = bytes_out + excluded.bytes_out, visitors = visitors + excluded.visitors');
+      for (const d of days) q.run(d.day, d.bytesOut, d.visitors);
+      if ('forget' in done) this.forget(done.forget);
+      else this.db.prepare("INSERT INTO tr_meta (k, v) VALUES ('days', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").run(done.through);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  /** Deletes everything kept about a tub. What it added to the totals names no tub, and stays. */
   forget(tub: string): void {
     for (const t of ['tr_hours', 'tr_top', 'tr_visitors']) this.db.prepare(`DELETE FROM ${t} WHERE tub = ?`).run(tub);
     this.recent.delete(tub);

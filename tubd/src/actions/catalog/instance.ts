@@ -870,6 +870,13 @@ export const instanceActions: Action[] = [
     run: (_i, _c, d) => need(d.analytics, NO_ANALYTICS).fleetTraffic(),
   }),
   action({
+    id: 'analytics.totals', method: 'GET', path: '/v1/analytics/totals', group: 'read',
+    title: 'Show total traffic and visitors',
+    doc: 'Every tub together, deleted ones too, since this instance began counting: {since (first day, or null), bytesOut, visitors (null when nothing counts them), days: [{day, bytesOut, visitors}] for the last 30 days, UTC}. A visitor counts once a day for each tub.',
+    input: {},
+    run: (_i, _c, d) => need(d.analytics, NO_ANALYTICS).totals(),
+  }),
+  action({
     id: 'stats.get', method: 'GET', path: '/v1/stats', group: 'read',
     title: 'Show usage', doc: 'The machine (CPU, memory, disk, load), each tub, and Docker\'s own disk use.',
     input: { machine: s.opt(s.str('1 to return only host readings and history', { enum: ['1'] })) },
