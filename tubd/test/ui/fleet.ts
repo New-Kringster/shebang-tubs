@@ -26,6 +26,10 @@ try {
   await rest();
   assert.deepEqual(await p.locator('.rail a.nav-item').evaluateAll((all) => all.map((a) => (a as HTMLElement).dataset.nav)), ['overview', 'tubs', 'cdn', 'fleet', 'settings']);
   await p.click('[data-nav=fleet]');
+  await p.locator('.fm-card').first().waitFor();
+  assert.deepEqual(await open(), ['overview']);
+  await rest();
+  await tab('machines').click();
   await p.locator('.am-card').first().waitFor();
   assert.equal(await p.locator('.nav-item[aria-current]').getAttribute('data-nav'), 'fleet');
   assert.deepEqual(await open(), ['agents', 'connect', 'rules', 'key'], 'only the tab showing is open');
@@ -67,15 +71,15 @@ try {
   assert.equal(hash(), '#/settings/network', 'Settings keeps its own Network page');
 
   // Tubs Desktop answers Connect's buttons only at this address.
-  await p.goto(mock.url + '/#/fleet');
+  await p.goto(mock.url + '/#/fleet/machines');
   await p.locator('[data-section=connect] .fold-body :is(button, a, input, summary)').first().focus();
   assert.equal(hash(), '#/fleet/connect');
 
   // Every tab is on screen at every width, and nothing scrolls sideways.
   for (const width of [1440, 1050, 861, 860, 440, 390, 320]) {
     await p.setViewportSize({ width, height: 800 });
-    for (const id of ['machines', 'network', 'sharing']) {
-      assert.equal(await p.locator('.set-link:visible').count(), 3, `tabs at ${width}px`);
+    for (const id of ['overview', 'machines', 'network', 'sharing']) {
+      assert.equal(await p.locator('.set-link:visible').count(), 4, `tabs at ${width}px`);
       await tab(id).click();
       await p.locator(`.set-page[data-page=${id}]:not([hidden])`).waitFor();
       if (id === 'network') await editor.locator('.router').first().waitFor();

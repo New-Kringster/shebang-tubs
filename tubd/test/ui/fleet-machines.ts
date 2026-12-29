@@ -16,7 +16,7 @@ const open = async (mode: string, video = false) => {
   await ctx.addCookies([{ name: 'mock', value: mode, url: mock.url }]);
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(e.message));
-  await p.goto(mock.url + '/#/fleet');
+  await p.goto(mock.url + '/#/fleet/machines');
   await p.locator('.am-foot .agent-row').waitFor();
   return p;
 };
