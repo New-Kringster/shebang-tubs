@@ -3844,7 +3844,7 @@ function projectHosts(project) {
 /** @type {IconLook | undefined} */
 let homeProfile;
 let homeName = '';
-/** @typedef {{id?:string, name:string, profile?:IconLook, tubs?:{name:string,mesh?:string}[]}} ProfilePeer */
+/** @typedef {{id?:string, name:string, url?:string, online?:boolean, version?:string, profile?:IconLook, tubs?:{name:string,mesh?:string}[]}} ProfilePeer */
 /** @typedef {{instances?:ProfilePeer[], workers?:ProfilePeer[]}} ProjectFleet */
 
 /** Load portraits independently so an unreachable worker never holds up the page. */
@@ -4090,7 +4090,7 @@ const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
 
 /** What Fleet holds, for the search box and for links to where it was before. */
 const FLEET_NAMES = /** @type {[string, string][]} */ ([
-  ['agents', 'Connected agents'], ['connect', 'Connect'], ['rules', 'House rules'], ['key', 'Instance API key'], ['mesh', 'Mesh'], ['sharing', 'Sharing'],
+  ['agents', 'Machines and agents'], ['connect', 'Connect'], ['rules', 'House rules'], ['key', 'Instance API key'], ['mesh', 'Mesh'], ['sharing', 'Sharing'],
 ]);
 
 /** @typedef {{ label: string, sub?: string, ic: string, words: string, go: () => void, rank: number, tool?: string }} GoItem */
@@ -13474,11 +13474,26 @@ function fleetRoles(current) {
  * meshReady?: string, hostMesh?: string,
  * web?: { domain?: string, apps: {name:string, enabled:boolean, available:boolean, url?:string}[] },
  * direct: {joined: boolean, pending: boolean, conflict: boolean, address?: string,
- * members: {id:string, name:string, role?:string}[]} }} Leadership */
+ * members: {id:string, name:string, role?:string, profile?:IconLook}[]} }} Leadership */
+
+/** What Connect knows of the fleet, for the map above it.
+ * @typedef {{ show?: (st: FleetConnection, leader: Leadership | undefined, refresh: () => void) => void }} FleetLink */
+
+/** Only the leader of a direct fleet takes devices out of it. @param {Leadership} status */
+const canDisconnect = ({ direct, role }) => !!direct.members.length && role === 'leader' && !direct.joined;
+
+/** @param {{ id: string, name: string }} member @param {() => void} after */
+async function disconnectMember(member, after) {
+  if (!await confirmDialog({ title: ['Disconnect', member.name],
+    preview: connectRoute('This leader', false, false, true, member.name), words: 'Its apps will keep running.',
+    act: 'Disconnect', danger: true })) return;
+  if (!await api('POST', '/v1/leader', { action: 'remove', id: member.id, confirm: true })) throw Error('Check your connection and try again.');
+  after();
+}
 
 /** @param {Leadership} status @param {FleetConnection} st @param {boolean} native
- * @param {() => void} refresh */
-function leadershipPanel(status, st, native, refresh) {
+ * @param {() => void} refresh @param {boolean} [mapped] the map shows the other devices */
+function leadershipPanel(status, st, native, refresh, mapped) {
   const { direct, role } = status;
   const group = h('div', { class: 'leader-controls' });
   const err = h('div');
@@ -13642,16 +13657,11 @@ function leadershipPanel(status, st, native, refresh) {
     }
     group.append(addresses);
   }
-  if (direct.members.length && lead && !direct.joined) {
+  if (!mapped && canDisconnect(status)) {
     group.append(h('details', { class: 'connect-manual' }, h('summary', {}, 'Direct devices · ' + direct.members.length),
       direct.members.map(member => identityCard(icon('server', 18), member.name,
         member.role === 'leader' ? 'Backup leader' : 'Node',
-        iconBtn('x', 'Disconnect ' + member.name, { onclick: async () => {
-          if (!await confirmDialog({ title: ['Disconnect', member.name],
-            preview: connectRoute('This leader', false, false, true, member.name), words: 'Its apps will keep running.',
-            act: 'Disconnect', danger: true })) return;
-          try { await change({ action: 'remove', id: member.id, confirm: true }); refresh(); } catch (e) { report(e); }
-        } })))));
+        iconBtn('x', 'Disconnect ' + member.name, { onclick: () => disconnectMember(member, refresh).catch(report) })))));
   }
   if (direct.joined) {
     if (lead) {
@@ -13682,8 +13692,8 @@ function leadershipPanel(status, st, native, refresh) {
 /** The owner's fleet choices: one switch, for being in Fleet and usable from it.
  * Machines linked without control before (or from Desktop) say so, and are never
  * widened without a press. Only device names and roles are shown.
- * @param {Instance} inst @param {boolean} computer */
-function connectCard(inst, computer) {
+ * @param {Instance} inst @param {boolean} computer @param {FleetLink} [link] */
+function connectCard(inst, computer, link) {
   const s = fold('cloud', inst.leaderAvailable ? 'Connect' : 'Shebang Connect');
   const name = inst.name || (computer ? 'This computer' : 'This machine');
   s.body.classList.add('connect-body');
@@ -13713,12 +13723,13 @@ function connectCard(inst, computer) {
   /** @type {Leadership | undefined} */
   let leader;
   const show = (/** @type {FleetConnection} */ st) => {
+    link?.show?.(st, leader, () => { previous = ''; void refresh(); });
     pic.set(!!(leader?.direct.joined ? leader.online : st.connected && st.enabled));
     s.status(st.retiring ? 'Disconnecting' : !st.connected ? '' : !st.enabled
       ? 'Visible only' : st.online ? '' : 'Connecting', st.connected ? 'ok' : 'off');
     const rows = h('div', { class: 'connect-rows' });
     const direct = leader?.direct.joined;
-    const controls = leader && leadershipPanel(leader, st, useDesktop, () => { previous = ''; void refresh(); });
+    const controls = leader && leadershipPanel(leader, st, useDesktop, () => { previous = ''; void refresh(); }, !!link?.show);
     if (direct || !inst.connectAvailable && controls) {
       s.body.replaceChildren(controls || '', error);
       s.status(leader?.online ? 'Direct' : 'Looking for leader', leader?.online ? 'ok' : 'off');
@@ -14008,9 +14019,11 @@ async function settingsSections(redraw, o = {}) {
   const sharedKeys = fold('lock', 'Shared keys');
   if (want('keys')) sharedKeys.body.append(keysCard(sharedKeys.status));
 
-  const agents = fold('bot', 'Connected agents');
+  /** @type {FleetLink} */
+  const link = {};
+  const agents = fold('bot', 'Machines and agents');
   agents.body.append(sectionAct(btn('plus', 'Connect an agent', { class: 'btn btn-small agent-setup', onclick: () =>
-      setupDialog('Connect an agent', () => agentCard({ renew: true })) })), want('agents') ? agentList() : '');
+      setupDialog('Connect an agent', () => agentCard({ renew: true })) })), want('agents') ? agentList(o.fleet && link) : '');
 
   const about = fold('info', 'About this instance');
   about.status(`${inst.name ?? ''} · version ${inst.version}`);
@@ -14103,7 +14116,7 @@ async function settingsSections(redraw, o = {}) {
     // Fleet's: whatever reaches another machine or person.
     { id: 'machines', title: 'Machines', icon: 'server', about: '', secs: [
       ...sec('agents', () => agents.el),
-      ...(inst.leaderAvailable || inst.connectAvailable || o.open === 'connect' || o.only === 'connect' ? sec('connect', () => asFold(connectCard(inst, desktopOwner))) : []),
+      ...(inst.leaderAvailable || inst.connectAvailable || o.open === 'connect' || o.only === 'connect' ? sec('connect', () => asFold(connectCard(inst, desktopOwner, link))) : []),
       ...sec('rules', () => rules.el),
       ...sec('key', () => apiKey.el),
     ] },
@@ -17365,29 +17378,62 @@ function assistantMarks(tools, name) {
   return marks.length ? marks.map((m) => h('img', { class: `am-mark ${m?.[0]}`, src: `/brands/${m?.[0]}.svg`, alt: m?.[1] ?? '', width: 17, height: 17 })) : [icon('bot', 17)];
 }
 
-/** Agents waiting for approval, then the map of the ones signed in: where they run, what they may open. Refreshes while shown. */
-function agentList() {
+/** Agents waiting for approval, then the map of the ones signed in: where they run, what they may open. Refreshes while shown.
+ * @param {FleetLink} [link] in Fleet: every machine Tubs is known to run on is on the map too */
+function agentList(link) {
   /** @type {AgentKey[]} */
   let agents = [];
   /** @type {Instance | undefined} */
   let inst;
   /** @type {ProjectFleet} */
   let fleet = {};
-  let looks = 0;
-  api('GET', '/v1/instance').then((i) => { inst = i; looks++; return draw(); }).catch(() => undefined);
-  api('GET', '/v1/fleet?profiles=true').then((f) => { fleet = f; looks++; return draw(); }).catch(() => undefined);
-  /** The picture chosen in Personalize where Tubs runs on this machine. @param {{ name: string, instance?: string }} m */
-  const lookOf = (m) => {
-    if (m.instance === 'here') return inst?.profile;
-    const peers = m.instance ? fleet.workers?.filter((w) => w.id === m.instance)
-      : [...fleet.workers ?? [], ...fleet.instances ?? []].filter((x) => x.name?.toLowerCase() === m.name.toLowerCase());
-    return peers?.length === 1 ? safeLook(peers[0]?.profile) : undefined;
+  /** @type {FleetConnection | undefined} */
+  let connect;
+  /** @type {Leadership | undefined} */
+  let leader;
+  let reread = () => {};
+  let looked = 0;
+  api('GET', '/v1/instance').then((i) => { inst = i; return draw(); }).catch(() => undefined);
+  // An offline worker takes a while to give up on, so this is asked far less often than the rest.
+  const look = () => {
+    looked = Date.now();
+    return api('GET', '/v1/fleet?profiles=true').then((f) => { fleet = f; return draw(); }).catch(() => undefined);
   };
+  void look();
+  if (link) link.show = (st, lead, again) => { connect = st; leader = lead; reread = again; void draw().catch(() => undefined); };
+  /** @returns {import('./agents-map.js').Place[]} */
+  const places = () => [
+    ...inst ? [{ kind: /** @type {const} */ ('here'), name: inst.name || 'tub', profile: inst.profile }] : [],
+    ...(fleet.workers ?? []).map((w) => ({ kind: /** @type {const} */ ('worker'), id: w.id, name: w.name || bare(w.url ?? '').split(/[:/]/)[0] || 'tub',
+      online: w.online, version: w.version, count: w.tubs?.length, profile: w.profile })),
+    ...(leader?.direct.members ?? []).map((m) => ({ kind: /** @type {const} */ ('member'), member: m.id, name: m.name, role: m.role, profile: m.profile })),
+    ...(fleet.instances ?? []).map((x) => ({ kind: /** @type {const} */ ('other'), name: x.name, profile: x.profile })),
+  ];
+  /** What a machine's card says of the Tubs there. @param {import('./agents-map.js').Place} p */
+  const tubsLine = (p) => {
+    const line = (/** @type {string} */ tone, /** @type {string} */ words, /** @type {Node | null} */ go = null) =>
+      h('div', { class: 'am-tubs' }, h('i', { class: tone }), h('span', {}, words), go);
+    if (p.kind === 'here') return { items: [], line: line('ok', 'Dashboard host', connect && !leader?.direct.joined
+      ? h('a', { class: 'am-remote', href: '#/fleet/connect', onclick: () => document.querySelector('[data-section=connect]')?.scrollIntoView({ block: 'nearest' }) },
+        !connect.connected || connect.retiring ? 'Remote control off' : !connect.enabled ? 'Visible only' : connect.online ? 'Remote control on' : 'Connecting…', icon('chevron', 13)) : null) };
+    const { member } = p;
+    return {
+      items: member && leader && canDisconnect(leader) ? [{ icon: 'x', label: 'Disconnect', danger: true, onclick: () =>
+        disconnectMember({ id: member, name: p.name }, reread).catch((err) => toast(err instanceof Error ? err.message : String(err), 'bad')) }] : [],
+      line: p.kind === 'worker' && !p.online ? line('warn', 'Tubs isn’t responding')
+        : p.role ? line('ok', p.role === 'leader' ? 'Tubs · Backup leader' : 'Tubs · Fleet node')
+        : p.kind === 'worker' ? line('ok', `Tubs${p.version ? ' ' + p.version : ''} · ${p.count ?? 0} ${p.count === 1 ? 'tub' : 'tubs'}`)
+        : line('off', 'Tubs installed'),
+    };
+  };
+  /** The picture chosen in Personalize where Tubs runs on this machine. @param {import('./agents-map.js').Shown} m */
+  const lookOf = (m) => m.tubs?.kind === 'here' ? m.tubs.profile : safeLook(m.tubs?.profile);
   const asks = h('div', { class: 'agent-list', role: 'group', 'aria-label': 'Waiting for you', 'aria-live': 'polite' });
   const map = agentsMap({
     h, api, icon, menu, confirm: confirmDialog,
     tip: (el, title, words) => { hint(el, noteBody(title, words)); return el; },
     look: (m) => { const look = lookOf(m); return look?.icon || look?.iconUrl ? dashboardMark(look) : null; },
+    places, every: !!link, tubs: tubsLine,
     marks: (id, name) => assistantMarks(agents.find((x) => x.id === id)?.tools, name),
     detail: (id) => {
       const k = agents.find((x) => x.id === id);
@@ -17413,7 +17459,7 @@ function agentList() {
     const [waiting, keys, access] = await Promise.all([api('GET', '/v1/agent-login/pending'), api('GET', '/v1/agents'), api('GET', '/v1/access')]);
     accessNow = access;
     agents = keys ?? [];
-    none.hidden = !!waiting?.length || !!agents.length;
+    none.hidden = !!link || !!waiting?.length || !!agents.length;
     const wanting = access.mode === 'full' ? [] : agents.filter((k) => k.asked);
     const next = JSON.stringify([waiting, wanting]);
     if (next !== asked) {
@@ -17430,12 +17476,14 @@ function agentList() {
           h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => answerRequest(k, true, draw) }, 'Give it'))));
     }
     // The minute matters, not the second: the row under the map says when each was last used.
-    await map.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools]), looks]));
+    await map.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools]), connect, leader?.direct]));
   };
   draw().catch((err) => box.replaceChildren(errorBox(err)));
   const timer = setInterval(() => {
     if (!box.isConnected) return clearInterval(timer);
-    if (!document.hidden) draw().catch(() => undefined);
+    if (document.hidden) return;
+    if (Date.now() - looked > 30_000) void look();
+    else draw().catch(() => undefined);
   }, 4000);
   return box;
 }
@@ -17523,7 +17571,7 @@ async function showApprove(code) {
       h('p', { class: 'muted' }, 'Check that this code matches the one your agent shows.'),
       h('div', { class: 'device-code approve-code', 'aria-label': `Code ${it.userCode.split('').join(' ')}` }, it.userCode),
       h('dl', { class: 'kv' }, h('dt', {}, 'Reached at'), h('dd', { class: 'mono' }, it.url), h('dt', {}, 'Asked'), h('dd', {}, ago(it.createdAt))),
-      h('label', { class: 'field' }, h('span', {}, 'Name'), name, h('span', { class: 'hint' }, 'How it shows in Settings and in Activity.')),
+      h('label', { class: 'field' }, h('span', {}, 'Name'), name, h('span', { class: 'hint' }, 'How it shows in Fleet and in Activity.')),
       pick ? pick.el : h('p', { class: 'muted small' }, 'Agents have full access: approved, it can do everything you can here, until you revoke it.'),
       error,
       h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => decide(false) }, 'Deny'), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => decide(true) }, 'Approve')),

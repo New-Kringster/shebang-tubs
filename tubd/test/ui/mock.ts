@@ -668,6 +668,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     return asks.get(mode);
   };
   /** The mesh switch for every tub, per state, until the page is opened again. */
+  const leftFleet = new Set<string>();
   const fleetRoles = new Map<string, string>();
   const fleetLinks = new Map<string, { connected: boolean, enabled: boolean, agreed: boolean }>();
   const meshAll = new Map<string, boolean>();
@@ -797,6 +798,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (req.method === 'POST') {
           const input = await body();
           if (input.action === 'role') fleetRoles.set(mode, String(input.role));
+          if (input.action === 'remove') leftFleet.add(mode + input.id);
           if (input.action === 'invite') return json(200, { invitation: 'https://studio.example.com/#tub-leader=example' });
         }
         const host = mode === 'fleet-host' || mode === 'fleet-capable';
@@ -817,7 +819,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           ] } : undefined,
           direct: { joined, pending: mode === 'fleet-backup', conflict: mode === 'fleet-conflict',
             address: host ? 'https://studio.example.com' : undefined, members: host ? [
-              { name: 'workshop', id: 'one', role: 'leader' }, { name: 'kitchen', id: 'two', role: 'node' }] : [] } });
+              { name: 'workshop', id: 'one', role: 'leader' }, { name: 'kitchen', id: 'two', role: 'node' }].filter(({ id }) => !leftFleet.has(mode + id)) : [] } });
       }
       if (p === '/v1/connect' || p === '/v1/connect/sign-in') {
         const link = fleetLinks.get(mode) ?? { connected: ['connect-show', 'connect-manage', 'connect-starting', 'workspace-linked'].includes(mode),
@@ -1376,7 +1378,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       if (p === '/v1/tubs' && mode === 'healthy') return json(200, [all.jellyfin, all.sonarr]);
       if (p === '/v1/fleet') return json(200, {
-        workers: [{ name: 'office', online: true, id: 'w', profile: { icon: 'building-2', color: '#62b2ff' },
+        workers: [{ name: 'office', online: true, id: 'w', version: '0.67.0', profile: { icon: 'building-2', color: '#62b2ff' },
           tubs: [{ name: 'notes-db', mesh: 'notes-db-office' }, { name: 'notes-print', mesh: 'notes-print-office' }] }],
         instances: [{ name: mode === 'agents-looks' ? 'vault' : 'cabin', profile: { icon: 'trees', color: '#c5a0ff' } }],
       });
