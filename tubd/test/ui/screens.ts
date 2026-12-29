@@ -815,7 +815,7 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'settings-mesh-remote', mode: 'mesh-off', hash: '#/settings/mesh', ready: '.mesh-setup-open', screenOnly: true, then: async p => {
     await p.click('.mesh-setup-open');
-    await p.locator('.mesh-heads .seg-opt').last().click();
+    await p.locator('.mesh-heads .kind').last().click();
     await p.waitForSelector('.mesh-head-form .field:visible');
   } },
   { name: 'settings-mesh-fleet', mode: 'mesh-fleet', hash: '#/settings/mesh', ready: '.mesh-current' },
@@ -1827,13 +1827,13 @@ export const SCREENS: Screen[] = [
   }},
   {name:'sharing-local',mode:'relay-empty',hash:'#/settings/mesh',ready:'[data-section=relay] .svc-inc',screenOnly:true,then:async p=>{
     await p.click('[data-service=mqtt] .service-setup');
-    await p.click('.relay-options [data-kind=own]');
-    await p.waitForSelector('.local-setup-prompt');
+    await p.click('.places [data-kind=own]');
+    await p.getByRole('button',{name:'Copy setup prompt'}).last().waitFor();
   }},
   {name:'sharing-heads',mode:'relay-empty',hash:'#/settings/mesh',ready:'[data-section=relay] .svc-inc',screenOnly:true,then:async p=>{
     await p.click('[data-service=mqtt] .service-setup');
-    await p.click('.relay-options [data-kind=join]');
-    await p.waitForSelector('.hosted-heads');
+    await p.click('.places [data-kind=join]');
+    await p.getByText('Use SSH',{exact:true}).waitFor();
   }},
   {name:'sharing-code',mode:'network-public',hash:'#/settings/sharing',ready:'.sharing-grid .identity-card',screenOnly:true,then:async p=>{
     await p.getByRole('button',{name:'Enter code'}).click();
@@ -1857,6 +1857,7 @@ export const SCREENS: Screen[] = [
   }},
   {name:'relay-direct',mode:'relay-connect',hash:'#/settings/mesh',ready:'[data-section=relay] .svc-inc',screenOnly:true,then:async p=>{
     await p.click('[data-service=mqtt] .service-setup');
+    await p.click('.places [data-kind=join]');
     await p.click('.head-choice');
   }},
   {name:'relay-enable',mode:'relay-directory',hash:'#/settings/services',ready:'.connect-card .switch',screenOnly:true,then:async p=>{
@@ -1869,16 +1870,21 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('.grant-row');
     }
   })),
+  {name:'relay-approve',mode:'relay-host',hash:'#/settings/mesh',ready:'[data-section=relay] .svc-inc',screenOnly:true,then:async p=>{
+    await p.click('[data-service=mqtt] .svc-name');
+    await p.click('.relay-dialog .service-setup');
+    await p.getByRole('button',{name:'Approve'}).waitFor();
+  }},
   {name:'relay-apps',mode:'relay-host',hash:'#/settings/mesh',ready:'[data-section=relay] .svc-inc',screenOnly:true,then:async p=>{
     await p.click('[data-service=mqtt] .svc-name');await p.waitForSelector('.grant-row');
   }},
-  ...['relay-host','relay-approve','relay-directory','relay-wait','relay-ready','relay-join','relay-beta','relay-local'].map(mode=>({
+  ...['relay-host','relay-directory','relay-wait','relay-ready','relay-join','relay-beta','relay-local'].map(mode=>({
     name:mode,mode,hash:'#/settings/mesh',ready:'[data-section=relay] .svc-inc',screenOnly:true,
     then:async (p:import('playwright-core').Page)=>{
       if(mode==='relay-host'||mode==='relay-beta')await p.click('[data-service=ports] .svc-name');
       await p.click(mode==='relay-host'||mode==='relay-beta'?'.relay-dialog .service-setup':'[data-service=mqtt] .service-setup');
-      if(mode==='relay-beta'){await p.click('.relay-options [data-kind=shebang]');await p.waitForSelector('.relay-dialog select');}
-      if(mode==='relay-directory')await p.locator('.head-choice').first().click();
+      if(mode==='relay-beta'){await p.click('.places [data-kind=shebang]');await p.waitForSelector('.relay-dialog select');}
+      if(mode==='relay-directory'){await p.click('.places [data-kind=join]');await p.locator('.head-choice').first().click();}
     }
   })),
   { name:'github-rejected', mode:'github-rejected', hash:'#/tubs', ready:'.tile', screenOnly:true, then:async p=>{

@@ -125,6 +125,36 @@ const SHAPES = {
     ['#ffffff #dce8f8 #93acd4 #5f7cab', 'M-22 -13 L-9 -8 H9 L22 -13 L13 3 H-13Z'],
     ['#7f99c4', 'M-9 -8 H9 L0 -4Z'],
   ],
+  satellite: [
+    ['#c9d3e4 #6d7a92', 'M-10 -1 H10 V1 H-10Z'],
+    ['#a8d8ff #4f95ee #2a55b4 #16306f', 'M-29 -6 H-10 V6 H-29Z M10 -6 H29 V6 H10Z'],
+    ['#d5ecff', 'M-20 -6 H-19 V6 H-20Z M19 -6 H20 V6 H19Z M-29 -0.5 H-10 V0.5 H-29Z M10 -0.5 H29 V0.5 H10Z'],
+    ['#fff3c4 #ffc94d #b5761c #6e4314', 'M-6 -9 H6 V6 H-6Z'],
+    ['#ffffff #dbe4f2 #8796b3', 'M-8 7 Q0 4 8 7 Q5 13 0 13 Q-5 13 -8 7Z'],
+    ['#ff7a5c #f0432f', 'M-1.5 13 H1.5 V16 H-1.5Z'],
+  ],
+  mast: [
+    [SAND, 'M-31 5 Q-18 -7 -2 -6 Q18 -6 31 5Z'],
+    ['#ffffff #d5deeb #8fa0bb', 'M4 -5 L9 -35 H11 L16 -5 H13.6 L10 -29 L6.4 -5Z'],
+    ['#ff7a5c #f0432f #a3231f', 'M6.4 -13 H13.6 V-11 H6.4Z M7.6 -20 H12.4 V-18 H7.6Z M8.6 -27 H11.4 V-25 H8.6Z'],
+    ['#fffbe0 #ffd35c', 'M7.6 -37 a2.4 2.4 0 1 0 4.8 0 a2.4 2.4 0 1 0 -4.8 0'],
+    ['#eaf0fa #a9b8d0 #5d6d8c', 'M-20 -22 H-5 V-4 H-20Z'],
+    ['#2b3446 #141a26', 'M-18 -20 H-7 V-16 H-18Z M-18 -14.5 H-7 V-10.5 H-18Z M-18 -9 H-7 V-5.5 H-18Z'],
+  ],
+  tug: [
+    ['#ffe08a #e8a62f #9a6416', 'M-11 -24 H-6 V-9 H-11Z'],
+    ['#33405a', 'M-11.6 -24 H-5.4 V-21 H-11.6Z'],
+    ['#ffffff #eef3fb #a9bfe0', 'M-4 -20 H9 L11 -8 H-4Z M-5 -22 H10 V-20 H-5Z'],
+    ['#8ad8ff #3a8fd6', 'M-1.6 -17.6 H2.6 V-13.4 H-1.6Z M4.6 -17.6 H8 L8.6 -13.4 H4.6Z'],
+    ['#ff8a63 #e8503a #9c2c2a #5c1a1c', 'M-17 -9 H15 L20 -12 L15 4 H-13Z'],
+    ['#fff4e6', 'M-16.4 -6.6 H16.6 L16 -4.8 H-15.6Z'],
+  ],
+  // A tub, with somebody's bath still in it.
+  tub: [
+    ['#ffffff #dff4ff #a8d4f0', 'M-9 -9 a3.6 3.6 0 1 1 5 -3 a4.2 4.2 0 1 1 7 -0.6 a3.4 3.4 0 1 1 5 3.6Z'],
+    ['#ffffff #eef3fb #b3c4de #6f86ab', 'M-12 -9 H12 Q11.6 4 5 4 H-5 Q-11.6 4 -12 -9Z'],
+    ['#ffffff #cfdcf0', 'M-14 -10.5 H14 V-7.8 H-14Z'],
+  ],
   // GitHub's own mark, as brands/github.svg has it.
   github: [['#ffffff #f4f8ff #cfe0f7 #8fb0dc', 'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12', [1.5, -18, -41]]],
 };
@@ -525,6 +555,49 @@ const PICTURES = {
     g.glow(at.x, at.y - 12 * at.k, g.w * 0.5, g.h * 0.95, DAY, 0.7);
     stars(g, Math.round(g.w / 12), at.time, 0, 0.5);
     afloat(g, 'boat', at);
+    g.water((x) => at.swell(x) + 0.5, SEA);
+  },
+  // Shebang runs it: it is up there already, and answers from there.
+  satellite(g, at) {
+    g.glow(at.x, at.y - 30 * at.k, g.w * 0.55, g.h, NIGHT, 0.7);
+    stars(g, Math.round(g.w / 7), at.time, 0, 0.7);
+    // Its panels are wide, so it keeps clear of the edge, and of words beside it.
+    if (g.w > 150) at = { ...at, k: Math.min(at.k, 1) };
+    const x = Math.min(at.x + 24, g.w - 35 * at.k) + Math.sin(at.time * 0.3) * 2, y = at.y - 29 * at.k + Math.sin(at.time * 0.7) * 1.2, foot = y + 16 * at.k;
+    for (let j = foot; j < at.y + 1; j++) {
+      const p = (j - foot) / Math.max(1, at.y - foot), half = 2 + p * 15 * at.k, wave = 0.42 + 0.4 * Math.sin((p * 2.2 - at.time * 0.9) * 6.283);
+      for (let i = -half; i <= half; i++) g.dither(x + i, j, MINT, wave * (1 - Math.abs(i) / (half * 1.4)));
+    }
+    g.put(stamp('satellite', at.k, -0.16 + Math.sin(at.time * 0.4) * 0.04), x, y);
+    g.water(at.swell, NIGHT_SEA);
+  },
+  // This machine runs it: a mast of its own, on its own island.
+  mast(g, at) {
+    sunset(g, at, 0.85);
+    const x = at.x + 10 * at.k, y = at.y - 37 * at.k;
+    for (let k = 0; k < 3; k++) {
+      const r = ((at.time * 0.36 + k / 3) % 1) * 26 * at.k + 4, fade = 1 - r / (31 * at.k);
+      for (let a = 0; a < 6.283; a += 0.6 / r) if (Math.abs(Math.sin(a)) < 0.66) g.dither(x + Math.cos(a) * r, y + Math.sin(a) * r, color('#fff3c0'), fade * 1.3);
+    }
+    g.put(stamp('mast', at.k), at.x, at.y);
+    for (let k = 0; k < 3; k++) if (Math.sin(at.time * (2.1 + k) + k * 2) > -0.3) for (let i = 0; i < 2; i++) g.mark(at.x - (16 - i) * at.k, at.y - (18 - k * 5.4) * at.k, MINT);
+    g.water(at.swell, SEA);
+  },
+  // Another Tubs runs it: this one is towed.
+  tug(g, at) {
+    g.glow(at.x, at.y - 14 * at.k, g.w * 0.55, g.h, DAY, 0.75);
+    const boat = Math.min(at.x + 10 * at.k, g.w - (g.w > 150 ? 36 : 22) * at.k), tub = boat - 46 * at.k, smoke = color('#dfe9f7'), next = seeded(9);
+    for (let k = 0; k < 6; k++) {
+      const p = (at.time * 0.2 + k / 6) % 1;
+      g.disc(boat - 8.5 * at.k - p * 17 * at.k + next() * 2, at.y - (26 + p * 13) * at.k, (1 + p * 3) * at.k, smoke, 0.8 * (1 - p));
+    }
+    const from = { x: tub + 13 * at.k, y: at.swell(tub) - 8 * at.k }, to = { x: boat - 16 * at.k, y: at.swell(boat) - 7 * at.k };
+    for (let x = from.x; x <= to.x; x++) {
+      const p = (x - from.x) / (to.x - from.x);
+      g.mark(x, from.y + (to.y - from.y) * p + Math.sin(p * Math.PI) * (3 + Math.sin(at.time * 1.1)) * at.k, color('#ffe3b0'));
+    }
+    afloat(g, 'tub', at, 0, tub);
+    afloat(g, 'tug', at, 0, boat);
     g.water((x) => at.swell(x) + 0.5, SEA);
   },
   // Code from GitHub: its mark is the moon, and the tide follows it.

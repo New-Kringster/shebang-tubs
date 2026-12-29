@@ -20,7 +20,7 @@ try {
       await page.locator('.mesh-current .svc-name').click();
       await page.locator('.mesh-configure').click();
     }
-    await page.locator('.mesh-heads .seg-opt').filter({ hasText: name }).click();
+    await page.locator('.mesh-heads .kind').filter({ hasText: name }).click();
   };
   const disable = async () => {
     await page.locator('.mesh-settings .switch').click();
@@ -35,14 +35,15 @@ try {
   const save = page.locator('.mesh-head-form button[type=submit]');
   const limit = page.getByLabel('Maximum devices');
   await setup('This machine');
-  await page.locator('.mesh-heads img[src="/brands/shebang.svg"]').waitFor();
+  await page.locator('.mesh-heads [data-kind=shebang] .picture').waitFor();
   for (const width of [390, 561, 1280]) {
     await page.setViewportSize({ width, height: 860 });
     // Read both boxes in one frame, even while the dialog is animating.
     assert.ok(await limit.evaluate(field => {
       const a = document.querySelector('.mesh-heads')!.getBoundingClientRect();
       const b = field.closest('.field')!.getBoundingClientRect();
-      return Math.abs(a.x - b.x) < 1 && Math.abs(a.width - b.width) < 1;
+      // The fields are a column in the middle of the pictures.
+      return b.x >= a.x && Math.abs(a.x + a.width / 2 - b.x - b.width / 2) < 1;
     }));
   }
   await page.getByLabel('Head address').fill('mesh.example.net');
@@ -62,14 +63,14 @@ try {
   await page.keyboard.press('Escape');
   await page.goto(mock.url + '/#/settings/mesh');
   await disable();
-  await setup('Remote head');
+  await setup('Another Tubs');
   await page.locator('.mesh-head-form summary').click();
   await page.getByLabel('Head address').fill('https://remote.example.net');
   await page.getByLabel('Join code').fill('XXXX-XXXX-XXXX');
   await save.click();
   await page.locator('.mesh-current', { hasText: 'remote.example.net' }).waitFor();
   await disable();
-  await setup('Shebang MESH');
+  await setup('Shebang');
   await save.click();
   await page.locator('.mesh-current', { hasText: 'Shebang MESH' }).waitFor();
   await page.locator('.mesh-current img[src="/brands/shebang.svg"]').waitFor();

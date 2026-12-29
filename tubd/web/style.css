@@ -1080,13 +1080,7 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 .mesh-note { margin: 0; }
 .mesh-head { display: grid; gap: 14px; }
 .mesh-head p { margin: 0; }
-.mesh-setup .mesh-heads { margin-top: 18px; }
 .mesh-setup .mesh-head-form { max-width: none; }
-.mesh-setup .seg-opt { min-width: 0; padding-inline: 6px; }
-.mesh-setup .an-mode-words { margin: 16px 0; font-size: 14px; }
-@media (max-width: 560px) {
-  .mesh-setup .mesh-heads { flex-direction: column; border-radius: 18px; }
-  .mesh-setup .seg-opt { flex: none; }
 }
 
 /* ===========================================================================
