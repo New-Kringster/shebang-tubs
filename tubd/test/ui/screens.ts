@@ -76,26 +76,6 @@ async function openedAtDashboard(p: Page): Promise<void> {
   await p.waitForSelector('.tunnel-row:not(.loading-row)');
 }
 
-// Loopback-only screens can use helpers that the wording editor never loads.
-async function showHostPanel(p: Page) {
-  await p.locator('.agent-host').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-}
-
-async function reviewFullAccess(p: Page) {
-  await p.locator('.host-ssh').click();
-  await p.locator('.host-sudo').click();
-  await p.locator('.host-review').click();
-  await p.locator('.host-approve').click();
-  await p.waitForSelector('.host-accept');
-}
-
-async function approveFullAccess(p: Page) {
-  await reviewFullAccess(p);
-  await p.locator('.host-accept').click();
-  await p.locator('.host-confirm').click();
-  await p.waitForSelector('.host-revoke');
-}
-
 /** Flashdeck's setup, as far as the nth of its steps. */
 async function setupStep(p: Page, n: number): Promise<void> {
   const d = p.locator('dialog.summon');
@@ -406,44 +386,11 @@ export const SCREENS: Screen[] = [
     await p.locator('.wizard .rules .rule').nth(2).click({ force: true });
     await p.waitForSelector('.wizard .rules:not(.folded) ~ .rule-add:not(.stack-hidden)');
   } },
-  { name: 'onboarding-agents', mode: 'fresh', hash: '#/welcome/7', ready: '.wizard .agent-host' },
+  { name: 'onboarding-agents', mode: 'fresh', hash: '#/welcome/7', ready: '.wizard .agent-preview' },
   { name: 'onboarding-agents-preview', mode: 'fresh', hash: '#/welcome/7', ready: '.wizard .agent-preview', then: async p => {
     await p.locator('.agent-preview[aria-expanded=false]').press('Enter');
     await p.waitForSelector('.agent-preview[aria-expanded=true]');
     await p.waitForSelector('.agent-prompt:visible');
-  } },
-  { name: 'onboarding-agents-host', mode: 'agent-host', loopbackOnly: true, hash: '#/welcome/7', ready: '.host-review' },
-  { name: 'onboarding-agents-host-review', mode: 'agent-host', loopbackOnly: true, hash: '#/welcome/7', ready: '.host-review', then: async p => {
-    await p.locator('.host-ssh').click();
-    await p.locator('.host-review').click();
-    await p.waitForSelector('.host-approve');
-  } },
-  { name: 'onboarding-agents-host-full', mode: 'agent-host', loopbackOnly: true, hash: '#/welcome/7', ready: '.host-review', then: async p => {
-    await reviewFullAccess(p);
-  } },
-  { name: 'settings-agents-host-ssh', mode: 'agent-host', loopbackOnly: true, hash: '#/settings/agents', ready: '.host-review', screenOnly: true, then: async p => {
-    await p.locator('.host-ssh').click();
-    await p.locator('.host-review').click();
-    await p.locator('.host-approve').click();
-    await p.waitForSelector('.host-revoke');
-    await showHostPanel(p);
-  } },
-  { name: 'settings-agents-host', mode: 'agent-host', loopbackOnly: true, hash: '#/settings/agents', ready: '.host-review', screenOnly: true, then: async p => {
-    await approveFullAccess(p);
-    await showHostPanel(p);
-  } },
-  { name: 'settings-agents-host-downgraded', mode: 'agent-host', loopbackOnly: true, hash: '#/settings/agents', ready: '.host-review', screenOnly: true, then: async p => {
-    await approveFullAccess(p);
-    await p.locator('.host-sudo').click();
-    await p.locator('.agent-host [role=status]', { hasText: 'SSH only' }).waitFor();
-    await showHostPanel(p);
-  } },
-  { name: 'settings-agents-host-expired', mode: 'agent-host-expired', loopbackOnly: true, hash: '#/settings/agents', ready: '.host-review', screenOnly: true, then: showHostPanel },
-  { name: 'settings-agents-host-revoked', mode: 'agent-host', loopbackOnly: true, hash: '#/settings/agents', ready: '.host-review', screenOnly: true, then: async p => {
-    await approveFullAccess(p);
-    await p.locator('.host-revoke').click();
-    await p.waitForSelector('.host-revoked');
-    await showHostPanel(p);
   } },
   // Fixed overview, including existing bookmarks to the old grid.
   { name: 'overview', hash: '#/', ready: '.stress-word' },
@@ -1189,8 +1136,8 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.env-row, .env-list, .sec-stage');
   } },
   // The one confirmation dialog, here before an agent's key stops working.
-  { name: 'confirm-dialog', hash: '#/settings/agents', ready: '.agent-row', screenOnly: true, then: async (p) => {
-    await p.locator('.agent-list').getByText('Revoke').first().click();
+  { name: 'confirm-dialog', hash: '#/settings/agents', ready: '.am-foot .agent-row', screenOnly: true, then: async (p) => {
+    await p.locator('.am-foot').getByText('Revoke').first().click();
     await p.waitForSelector('dialog[open]');
   } },
   // Environment: values hidden, a needed key empty and marked.
@@ -1594,15 +1541,30 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.rename-error:not(:empty)');
   } },
   { name: 'settings-rules', hash: '#/settings/rules', ready: '.rules-card .rules-own .rule' },
-  { name: 'settings-agents', hash: '#/settings/agents', ready: '.agent-list .agent-row' },
+  // The map: the picked agent's lines lit, sudo in its own colour, nothing to a root account.
+  { name: 'settings-agents', hash: '#/settings/agents', ready: '.am-foot .agent-row' },
+  { name: 'settings-agents-other', hash: '#/settings/agents', ready: '.am-foot .agent-row', then: async (p) => {
+    await p.getByRole('button', { name: 'hatch', exact: true }).click();
+    await p.waitForSelector('.am-line.off');
+  } },
+  { name: 'settings-agents-new', mode: 'agents-new', hash: '#/settings/agents', ready: '.am-allow' },
+  { name: 'settings-agents-allow', mode: 'agents-new', hash: '#/settings/agents', ready: '.am-allow', screenOnly: true, then: async (p) => {
+    await p.locator('.am-allow').click();
+    await p.waitForSelector('dialog[open]');
+  } },
+  { name: 'settings-agents-sudo', hash: '#/settings/agents', ready: '.am-foot .agent-row', screenOnly: true, then: async (p) => {
+    await p.locator('.am-card', { hasText: 'macbook' }).locator('.am-sw.sudo').click();
+    await p.waitForSelector('dialog[open]');
+  } },
+  { name: 'settings-agents-many', mode: 'agents-many', hash: '#/settings/agents', ready: '.am-foot .agent-row' },
   { name: 'settings-agents-ask', mode: 'agent-ask', hash: '#/settings/agents', ready: '.agent-list .agent-row.waiting' },
-  { name: 'settings-agents-full', mode: 'access-full', hash: '#/settings/agents', ready: '.agent-list .agent-row' },
+  { name: 'settings-agents-full', mode: 'access-full', hash: '#/settings/agents', ready: '.am-foot .agent-row' },
   {
     name: 'settings-agents-change',
     hash: '#/settings/agents',
-    ready: '.agent-list .agent-row',
+    ready: '.am-foot .agent-row',
     then: async (p) => {
-      await p.locator('.agent-row', { hasText: 'claude@braven-agents' }).getByRole('button', { name: 'Change' }).click();
+      await p.locator('.am-foot').getByRole('button', { name: 'Change' }).click();
       await p.waitForSelector('dialog[open] .grant-picker');
     },
   },

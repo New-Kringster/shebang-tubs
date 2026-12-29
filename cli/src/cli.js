@@ -22,6 +22,7 @@ import {
 import { accountWarning, packTub, tubName } from './pack.js';
 import { readSite, runSite, SiteError, WRANGLER_NAMES } from './site.js';
 import { STARTERS, StarterError, TUB_NAME, writeStarter } from './starters.js';
+import * as machines from './ssh.js';
 import { ZipTooLarge } from './zip.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -87,6 +88,7 @@ const OPTIONS = /** @type {const} */ ({
   shots: { type: 'string' },
   open: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
+  'no-ssh': { type: 'boolean' },
   'no-cache': { type: 'boolean' },
   'add-env': { type: 'string' },
   'revert-on-failure': { type: 'boolean' },
@@ -355,7 +357,7 @@ async function login(args, flags) {
     const d = r.data;
     if (r.ok && d && typeof d.access_token === 'string') {
       writePending(url, undefined);
-      await finishLogin(url, { name }, d);
+      await finishLogin(url, { name }, d, flags);
       return;
     }
     if (r.status === 404) throw new CliError(`${url} does not take connect codes (HTTP 404): it is older than tubd 0.41. Run ${NPX} login ${url} to sign in with the owner's approval instead.`);
@@ -415,7 +417,7 @@ async function login(args, flags) {
     const d = polled.data;
     if (polled.ok && d && typeof d.access_token === 'string') {
       writePending(url, undefined);
-      await finishLogin(url, pending, d);
+      await finishLogin(url, pending, d, flags);
       return;
     }
     const error = d && typeof d.error === 'string' ? d.error : undefined;
@@ -434,8 +436,8 @@ async function login(args, flags) {
   throw new CliError(`The login code expired before it was approved. Run ${NPX} login ${url} for a new one.`);
 }
 
-/** @param {string} url @param {import('./credentials.js').Pending} pending @param {any} d the token response */
-async function finishLogin(url, pending, d) {
+/** @param {string} url @param {{ name: string, instance?: any }} pending @param {any} d the token response @param {Flags} flags */
+async function finishLogin(url, pending, d, flags) {
   const key = d.access_token;
   const instance = d.instance && typeof d.instance === 'object' ? d.instance : pending.instance ?? {};
   const agentName = typeof d.name === 'string' && d.name ? d.name : pending.name;
@@ -453,9 +455,14 @@ async function finishLogin(url, pending, d) {
     await revoke(url, key);
     throw new CliError(`Approved, but the key could not be saved to ${credentialsPath()}: ${err instanceof Error ? err.message : err}. It was revoked; fix the folder and log in again.`);
   }
+  // Before the old key goes: an agent the owner already allowed keeps its place.
+  machines.dropPasses();
+  const replaced = earlier?.key && earlier.key !== key ? earlier.key : undefined;
+  const ssh = flags['no-ssh'] ? undefined : await setUpSsh({ url, key }, replaced).catch((err) => `SSH between your owner's machines is not set up: ${err instanceof Error ? err.message : err}`);
   // The key this login replaces was only ever in the file, so nothing else can be using it.
-  if (earlier?.key && earlier.key !== key) await revoke(url, earlier.key);
+  if (replaced) await revoke(url, replaced);
   out(`Logged in to ${instance.name ?? new URL(url).host} (${url}) as ${agentName}. Key ${keyPrefix(key)} saved to ${credentialsPath()}.`);
+  if (ssh) out(ssh);
 }
 
 function defaultAgentName() {
@@ -488,6 +495,7 @@ async function logout(args, flags) {
   }
   const result = await revoke(url, saved.key);
   forgetInstance(url);
+  closeSsh(url);
   out(`Logged out of ${saved.instance?.name ?? url} (${url}). Key ${keyPrefix(saved.key)} ${result === 'revoked' ? 'revoked and' : `could not be revoked (${result}) but was`} removed from ${credentialsPath()}.`);
 }
 
@@ -505,6 +513,74 @@ async function status(_args, flags) {
   const others = Object.keys(readCredentials().instances).filter((u) => u !== s.url);
   if (others.length) lines.push(`Also saved: ${others.join(', ')} (pick one with --url)`);
   out(lines.join('\n'));
+}
+
+// --- ssh ---------------------------------------------------------------------
+
+/**
+ * Tells the instance about this machine and lets its certificates in here.
+ * @param {{url: string, key: string}} s @param {string} [previous] the key this login replaces @param {number} [port]
+ * @returns {Promise<string | undefined>} what to say about it
+ */
+async function setUpSsh(s, previous, port) {
+  const body = { publicKey: await machines.publicKey(), machine: await machines.facts(port), ...(previous ? { previous } : {}) };
+  const res = await reach(`${s.url}/v1/ssh/self`, { method: 'POST', headers: { authorization: `Bearer ${s.key}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (res.status === 404) return undefined; // an instance from before this
+  if (!res.ok) throw await failure(res);
+  const { data } = await bodyOf(res);
+  const added = machines.trust(data.authority, data.principal);
+  machines.remember(s.url, data.authority);
+  return [
+    data.state === 'on' ? `SSH: on as ${data.machine}. List machines with: ${NPX} ssh` : 'SSH: waiting for the owner. They press Allow on the Agents page in Settings.',
+    ...(added ? ["Added one line to ~/.ssh/authorized_keys, so the owner's allowed agents can connect to this account. Undo it with: " + `${NPX} ssh off`] : []),
+    ...(body.machine.sshd ? [] : [`Nothing answers on port ${body.machine.port} here, so other machines can't connect to this one yet. Ask the owner before turning on SSH (macOS: Remote Login).`]),
+  ].join('\n');
+}
+
+/** Takes this machine's trust in the instance back. @param {string} url */
+function closeSsh(url) {
+  machines.dropPasses();
+  const authority = machines.trusted()[url];
+  if (!authority) return false;
+  machines.remember(url, undefined);
+  return machines.distrust(authority);
+}
+
+const SSH_USAGE = 'ssh | ssh <machine> [command...] | ssh setup [--port n] | ssh off';
+
+/** Everything after the machine's name belongs to the command there, dashes and all. @param {string[]} argv */
+async function ssh(argv) {
+  let at = 0;
+  while (at < argv.length && argv[at]?.startsWith('-')) at += argv[at] === '--url' ? 2 : 1;
+  const { flags } = parse(argv.slice(0, at));
+  if (flags.help) return out(commandHelp('ssh'));
+  const [machine, ...command] = argv.slice(at);
+  if (machine === 'off') {
+    const s = session({ ...flags, ...parse(command).flags });
+    return out(closeSsh(s.url) ? 'Removed the line from ~/.ssh/authorized_keys. Agents can no longer connect to this account.' : 'This account was not open to agents.');
+  }
+  if (machine === 'setup') {
+    const more = parse(command).flags;
+    const port = more.port === undefined ? undefined : Number(more.port);
+    if (port !== undefined && !(Number.isInteger(port) && port > 0 && port < 65536)) throw usageError('--port is a number from 1 to 65535');
+    const said = await setUpSsh(session({ ...flags, ...more }), undefined, port);
+    return out(said ?? 'This instance is older than SSH between machines. The owner updates Tubs first.');
+  }
+  const s = session(flags);
+  if (machine === undefined) {
+    const { data } = await bodyOf(await call(s, 'GET', '/v1/ssh/self'));
+    if (flags.json) return json(data);
+    if (data.state === 'unknown') return out(`SSH is not set up here. Run: ${NPX} ssh setup`);
+    if (data.state === 'waiting') return out('Waiting for the owner. They press Allow on the Agents page in Settings.');
+    if (!data.machines.length) return out('No other machines yet. One appears when an agent signs in there.');
+    return out(data.machines.map((/** @type {any} */ m) => `${m.name}  ${m.user}, ${m.os}  ${!m.ssh ? 'off' : m.sudo ? 'on, with sudo' : 'on, no sudo'}`).join('\n'));
+  }
+  const pass = await machines.passFor(s.url, machine, async () => (await bodyOf(await call(s, 'POST', '/v1/ssh/self/certificate', { json: { machine } }))).data);
+  try {
+    process.exitCode = await machines.open(pass, command);
+  } catch (err) {
+    throw new CliError(err instanceof Error ? err.message : String(err), 255);
+  }
 }
 
 // --- the guide ---------------------------------------------------------------
@@ -1328,7 +1404,12 @@ function envRequest(a, f) {
  * @type {Record<string, Command>}
  */
 const COMMANDS = {
-  login: { usage: 'login <instance url> [--connect <code>] [--name n] [--no-wait] [--open]', summary: "Signs in and saves this agent's key: at once with the owner's connect code (from their Connect an agent text), or by asking the owner to approve.", run: login },
+  login: { usage: 'login <instance url> [--connect <code>] [--name n] [--no-wait] [--open] [--no-ssh]', summary: "Signs in and saves this agent's key: at once with the owner's connect code (from their Connect an agent text), or by asking the owner to approve. Also sets up SSH between the owner's machines, which waits for the owner; --no-ssh leaves that out.", run: login },
+  ssh: {
+    usage: SSH_USAGE,
+    summary: "Work on the owner's other machines. Alone, lists them. With a name, opens a shell or runs a command there as the owner's account: pipe files through it (`cat f | shebang-tubs ssh mac 'cat > f'`). Sudo works only where the owner turned it on. setup adds this machine, off takes it out.",
+    run: (args) => ssh(args),
+  },
   rules: { usage: 'rules', summary: "The owner's house rules: what you may do without asking, and what not to do.", run: rules },
   logout: { usage: 'logout [url]', summary: 'Revoke the saved key on the instance and forget it.', run: logout },
   status: { usage: 'status', summary: 'Which instance and agent the saved key belongs to; exits 1 if not logged in.', run: status },
@@ -1677,6 +1758,8 @@ function commandHelp(name) {
 }
 
 async function main() {
+  // Before the options are read: a command for another machine keeps its own.
+  if (process.argv[2] === 'ssh') return ssh(process.argv.slice(3));
   const { flags, positionals } = parse(process.argv.slice(2));
   const [command, ...args] = positionals;
   if (flags.version) return out(VERSION);

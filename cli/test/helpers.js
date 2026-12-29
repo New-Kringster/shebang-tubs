@@ -168,7 +168,8 @@ export function tempConfig() {
  * @returns {Promise<{code: number | null, stdout: string, stderr: string}>}
  */
 export function run(args, opts) {
-  const env = { ...process.env, XDG_CONFIG_HOME: opts.config, ...(opts.env ?? {}) };
+  // Its own home too: login writes to ~/.ssh/authorized_keys.
+  const env = { ...process.env, HOME: opts.config, XDG_CONFIG_HOME: opts.config, ...(opts.env ?? {}) };
   delete env.SHEBANG_TUBS_URL;
   delete env.SHEBANG_TUBS_KEY;
   Object.assign(env, opts.env ?? {});
