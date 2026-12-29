@@ -4790,6 +4790,7 @@ body .workspace .set-sec .star-card > .btn > img:first-child { display: block; }
 .place-dialog .grant-list { margin: 0; }
 .place-dialog .grant-list:empty { display: none; }
 .place-dialog .relay-details .relay-form { padding-bottom: 6px; }
+.relay-dialog .relay-form .row > .pending { flex: 1; justify-content: center; min-height: 52px; }
 .place-wait { display: grid; gap: 6px; text-align: center; }
 .place-wait > strong { font-size: 18px; font-weight: 650; overflow-wrap: anywhere; }
 @media (max-width: 700px) {
