@@ -149,6 +149,7 @@ export function parseTasks(raw: unknown): TaskDecl[] {
 export class TaskRuns {
   private readonly dir: string;
   private readonly cache = new Map<string, TaskRun[]>();
+  private chain: Promise<unknown> = Promise.resolve();
   constructor(stateDir: string) {
     this.dir = path.join(stateDir, 'tasks');
   }
@@ -160,7 +161,13 @@ export class TaskRuns {
     }
     return runs;
   }
-  async add(tub: string, run: TaskRun): Promise<void> {
+  /** One at a time: tasks that end together would write over each other. */
+  add(tub: string, run: TaskRun): Promise<void> {
+    const next = this.chain.then(() => this.write(tub, run));
+    this.chain = next.catch(() => undefined);
+    return next;
+  }
+  private async write(tub: string, run: TaskRun): Promise<void> {
     const runs = [run, ...(await this.list(tub))];
     const seen = new Map<string, number>();
     const kept = runs.filter((r) => {
