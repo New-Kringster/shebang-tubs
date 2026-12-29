@@ -6,9 +6,10 @@ import { readFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';
+import { PARTS } from '../tubd/src/parts/list.ts';
 import { localImports } from './imports.mjs';
 
-export const PARTS = ['dashboard', 'core', 'addresses', 'sites', 'gateway', 'head', 'relay'];
+export { PARTS };
 
 /** The files of tubd/web the core reads: the terms the owner agrees to, and what remote-ui.ts copies. */
 export const CORE_WEB = ['services-terms.js', 'style.css', 'tide.css', 'brands/sailor-hat.svg', 'brands/instance-hat.svg',

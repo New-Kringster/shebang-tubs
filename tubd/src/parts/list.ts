@@ -45,7 +45,8 @@ export class Unusable extends Error {}
 /** The list is good, but too old to install from. */
 export class ListExpired extends Unusable {}
 
-const PARTS: readonly Part[] = ['dashboard', 'core', 'addresses', 'sites', 'gateway', 'head', 'relay'];
+/** Every part. Which files make each is in ops/parts.mjs. */
+export const PARTS: readonly Part[] = ['dashboard', 'core', 'addresses', 'sites', 'gateway', 'head', 'relay'];
 /** Where each part's own images live. A container on another repository counts as another program (hold.ts), so these are the names source builds use. */
 export const REPOSITORIES: Partial<Record<Part, string>> = {
   core: 'shebang-tubs/tubd', sites: 'shebang-tubs/sites', gateway: 'shebang-tubs/gateway', head: 'shebang-tubs/mesh-hub',
@@ -153,11 +154,6 @@ export function older(a: string, b: string): boolean {
   const x = numbers(a), y = numbers(b);
   const at = x.findIndex((n, i) => n !== y[i]);
   return at >= 0 && x[at]! < y[at]!;
-}
-
-/** The parts of `next` that aren't the installed ones, by hash; all of them when nothing is installed. */
-export function differing(installed: UpdateList | undefined, next: UpdateList): Part[] {
-  return PARTS.filter((part) => installed?.parts[part].hash !== next.parts[part].hash);
 }
 
 /** What parts of `next` need that won't be there, given the version `will` be there of each part. */

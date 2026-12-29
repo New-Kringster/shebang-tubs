@@ -1,7 +1,7 @@
 // The signed list of parts (src/parts/list.ts): what is refused before anything is downloaded because of it.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { differing, ListExpired, openList, readList, unmet } from '../src/parts/list.ts';
+import { ListExpired, openList, readList, unmet } from '../src/parts/list.ts';
 import { aList, DOWNLOAD, KEYS, SECRETS, sha, signed } from './parts-kit.ts';
 
 const NOW = Date.parse('2026-12-28T00:00:00Z');
@@ -96,17 +96,6 @@ test('what a later version adds is left out', () => {
   list.parts.sites.size = 1;
   list.parts.sites.artifacts[0].mirror = 'https://example.com';
   assert.deepEqual(open(signed(list)), aList());
-});
-
-test('parts differ by their hash alone', () => {
-  const next = aList();
-  next.version = '0.71.0';
-  next.parts.sites.version = '0.71.0';
-  assert.deepEqual(differing(aList(), next), []);
-  next.parts.sites.hash = sha('new');
-  next.parts.dashboard.hash = sha('new too');
-  assert.deepEqual(differing(aList(), next), ['dashboard', 'sites']);
-  assert.deepEqual(differing(undefined, next), ['dashboard', 'core', 'addresses', 'sites', 'gateway', 'head', 'relay']);
 });
 
 test('needs compare with the versions that will be there', () => {
