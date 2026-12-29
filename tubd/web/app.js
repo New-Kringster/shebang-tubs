@@ -274,12 +274,16 @@ function seabed(plants = ['seagrass', 'coral-small', 'eelgrass', 'coral-fan', 's
 function atDoor(on) {
   if (document.body.classList.contains('at-door') === on) return;
   document.body.classList.toggle('at-door', on);
+  showSea();
   repaintSea();
 }
 const sea = /** @type {HTMLCanvasElement} */ (document.getElementById('sea'));
-/** Set to 'on' by the switch in Settings › General. Off until then, and the aquarium rests while it is hidden. */
+/** Set to 'on' by the switch in Settings › General. Off until then, except on the sign-in screens, which always have the aquarium. */
 const AQUARIUM = 'tubs.aquarium';
-sea.hidden = localStorage.getItem(AQUARIUM) !== 'on';
+let swims = localStorage.getItem(AQUARIUM) === 'on';
+/** The aquarium rests while it is hidden. */
+const showSea = () => { sea.hidden = !swims && !document.body.classList.contains('at-door'); };
+showSea();
 const repaintSea = aquarium(sea);
 
 // ---- Icons --------------------------------------------------------------------
@@ -13908,9 +13912,10 @@ async function settingsSections(redraw, o = {}) {
   // This browser's own choice, so it stays out of the card an agent opens. Someone who
   // asked for less transparency or more contrast never sees the aquarium (style.css).
   if (!o.only && !matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches) {
-    const swim = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !sea.hidden, 'aria-label': 'Show aquarium', onchange: () => {
-      sea.hidden = !swim.checked;
-      try { localStorage.setItem(AQUARIUM, swim.checked ? 'on' : 'off'); } catch { /* until the page closes */ }
+    const swim = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: swims, 'aria-label': 'Show aquarium', onchange: () => {
+      swims = swim.checked;
+      showSea();
+      try { localStorage.setItem(AQUARIUM, swims ? 'on' : 'off'); } catch { /* until the page closes */ }
     } });
     profile.body.append(identityCard(null, 'Show aquarium', 'Animated background. Saved on this device only.', swim));
   }

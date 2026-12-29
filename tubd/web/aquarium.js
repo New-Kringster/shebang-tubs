@@ -737,7 +737,7 @@ export function aquarium(canvas, quiet = () => false) {
     requestAnimationFrame(frame);
     const passed = Math.min((now - last) / 1000, 0.1);
     last = now;
-    if (canvas.hidden) return; // switched off in Settings
+    if (canvas.hidden) return; // off behind the dashboard
     step(passed);
     // An LED board's pace: the dots redraw fifteen times a second.
     if (now - drawn > 1000 / 15) {
