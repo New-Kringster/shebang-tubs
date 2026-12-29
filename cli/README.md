@@ -68,7 +68,11 @@ JSON on stdout; errors go to stderr with exit code 1, and usage mistakes exit 2.
 
 | Command | What it does |
 | --- | --- |
-| `login <url> [--connect <code>] [--name n] [--no-wait] [--open]` | Signs in using the owner's connect code or requests approval and saves the agent key. |
+| `login <url> [--connect <code>] [--name n] [--no-wait] [--open] [--no-ssh]` | Signs in using the owner's connect code or requests approval and saves the agent key. Also sets up SSH between the owner's machines, unless `--no-ssh`. |
+| `ssh` | The owner's other machines, and whether this agent may open each. |
+| `ssh <machine> [command...]` | Opens a shell there, or runs a command, as the owner's account. Pipe files through it: `cat f \| … ssh mac 'cat > f'`. |
+| `ssh setup [--port n]` | Adds this machine: one line in `~/.ssh/authorized_keys`. The owner then presses Allow. |
+| `ssh off` | Removes that line, so agents can't open this account. |
 | `logout [url]` | Revokes the saved key on the instance and forgets it. |
 | `status` or `whoami` | Shows the instance, the agent name and the key's first characters. Exits 1 when signed out. |
 | `guide` | How tubs work, in markdown. Read it first. |

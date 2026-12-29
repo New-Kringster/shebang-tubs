@@ -57,6 +57,7 @@ import { Providers, SHERLOCK_ISSUER } from './providers.ts';
 import { BETA_NEEDED, ShebangServices } from './shebang-services.ts';
 import { Activity } from './activity.ts';
 import { AgentKeys } from './agents.ts';
+import { AgentSsh } from './ssh.ts';
 import { Summons } from './summon.ts';
 import { DEFAULT_MOBILE_CLIENT, Devices, SherlockTokens } from './devices.ts';
 import { InstanceSettings } from './instance.ts';
@@ -140,6 +141,8 @@ const activity = new Activity(path.join(dir, '.tubd'));
 await activity.init();
 const agents = new AgentKeys(path.join(dir, '.tubd'));
 await agents.init();
+const ssh = new AgentSsh(path.join(dir, '.tubd'));
+await ssh.init();
 // Phones with the shebang tubs app, and the mobile API they call (src/mobile-api.ts).
 const devices = new Devices(path.join(dir, '.tubd'));
 await devices.init();
@@ -319,6 +322,7 @@ const handler = createHandler({
   icons,
   github,
   agents,
+  ssh,
   summons: new Summons(),
   settings: instanceSettings,
   devices,

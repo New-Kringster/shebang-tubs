@@ -9,7 +9,9 @@
 //   no-services signed in, set up, but Shebang services declined (Sherlock blocked)
 //   public      signed in, set up, the shebang account connected but not in the beta (no access code yet)
 //   connecting  signed in, a domain connected and a second being connected
-//   agent-host  loopback only, disposable owner and SSH simulation
+//   agents-new  as (none), with an agent on a new machine waiting to be allowed, one that signed in
+//               without SSH, and a machine whose SSH server isn't answering
+//   agents-many as (none), with agents on more machines than fit around the map
 //   github-wait signed in, everything connected but GitHub, which waits for the owner's approval
 //   no-github   signed in, everything connected but GitHub
 //   (none)      signed in, everything connected: two domains, four tubs, GitHub
@@ -537,6 +539,34 @@ const ASKS: Record<string, { title: string; why: string; quiet?: boolean; steps:
   },
 };
 
+/** The machines agents run on in each state, and what each agent may open on the others. */
+function sshFleet(mode: string) {
+  const mid = (n: number) => n.toString(16).padStart(16, '0');
+  type M = { id: string; name: string; user: string; os: string; kind: string; root: boolean; docker: boolean; sshd: boolean; seenAt: string; waiting: boolean };
+  type A = { id: string; name: string; machine?: string; state: string; access: Record<string, { ssh: boolean; sudo: boolean }> };
+  const machine = (n: number, name: string, more: Partial<M> = {}): M => ({ id: mid(n), name, user: 'braven', os: 'linux', kind: 'server', root: false, docker: false, sshd: true, seenAt: new Date().toISOString(), waiting: false, ...more });
+  if (mode === 'fresh') return { machines: [] as M[], agents: [] as A[] };
+  const machines = [
+    machine(1, 'braven-agents', { docker: true }), machine(2, 'macbook', { os: 'macos', kind: 'laptop' }),
+    machine(3, 'vault', { user: 'root', root: true }), machine(4, 'workshop'),
+    ...(mode === 'agents-new' ? [machine(5, 'thinkpad', { kind: 'laptop', waiting: true })] : []),
+    ...(mode === 'agents-many' ? ['attic', 'garage', 'jetson', 'mini', 'rack'].map((n, i) => machine(6 + i, n)) : []),
+  ];
+  if (mode === 'agents-new') machines[3]!.sshd = false;
+  const agent = (id: string, name: string, on?: number, state = on ? 'on' : 'unknown'): A => ({ id, name, ...(on ? { machine: mid(on) } : {}), state,
+    access: state === 'on' ? Object.fromEntries(machines.filter((m) => m.id !== mid(on!) && !m.waiting).map((m) => [m.id, { ssh: !m.root, sudo: false }])) : {} });
+  const agents = [
+    agent('a1b2c3d4', 'claude@braven-agents', 1), agent('e5f6a7b8', 'codex@macbook', 2),
+    agent('c0ffee01', 'claude@macbook', 2), agent('c0ffee02', 'hatch@workshop', 4),
+    ...(mode === 'agents-new' ? [agent('c0ffee03', 'claude@thinkpad', 5, 'waiting'), agent('c0ffee04', 'deploy-bot')] : []),
+    ...(mode === 'agents-many' ? ['attic', 'garage', 'jetson', 'mini', 'rack'].map((n, i) => agent(`c0ffee1${i}`, `claude@${n}`, 6 + i)) : []),
+  ];
+  // One line of each kind: sudo on the workshop, nothing to the MacBook for hatch.
+  agents[0]!.access[mid(4)] = { ssh: true, sudo: true };
+  agents[3]!.access[mid(2)] = { ssh: false, sudo: false };
+  return { machines, agents };
+}
+
 /** What flashdeck asks before it first starts, in each setup… state. */
 const SETUPS: Record<string, { steps: Record<string, unknown>[]; saved?: string[]; hold?: boolean; update?: boolean; later?: boolean; failed?: string }> = {
   'setup-app': {
@@ -629,9 +659,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     { id: 'tubd-edge-cb17af', kind: 'cloudflared', label: 'Cloudflare Tunnel connector: your own domain', image: 'cloudflare/cloudflared:2025.11.1', state: 'running', status: 'Up 3 days' },
     { id: 'tubd-edge-relay-tub', kind: 'frpc', label: 'tubs.dev relay connector', image: 'fatedier/frpc:v0.72.0', state: 'running', status: 'Up 5 hours' },
   ];
-  // Only a loopback stand-in can load this fixture. The wording server and
-  // real tubd have no host helper. A new browser context gets its own machine.
-  const previews = new Map<string, ReturnType<typeof import('./agent-host.ts').agentHost>>();
+  const sshNow = new Map<string, ReturnType<typeof sshFleet>>();
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://mock');
     const mode = opts.mode ?? /(?:^|;\s*)mock=([a-z-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
@@ -712,25 +740,13 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       res.write(fakeEmbed(u.searchParams));
       return void setTimeout(() => res.end(), 250);
     }
-    if (opts.host === undefined && p === '/agent-host-preview' && req.method === 'GET') {
-      res.writeHead(303, { location: '/#/welcome/7', 'set-cookie': 'mock=agent-host; Path=/; SameSite=Strict' });
-      return res.end();
-    }
-    const previewMode = opts.host === undefined && (mode === 'agent-host' || mode === 'agent-host-expired');
-    const preview = previewMode ? previews.get(/(?:^|;\s*)hostPreview=([a-f0-9-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '') : undefined;
-    if (previewMode && !preview && req.method === 'GET' && p === '/') {
-      const { agentHost } = await import('./agent-host.ts');
-      const id = crypto.randomUUID();
-      previews.set(id, agentHost(dashAddr(mode).name, 'codex@macbook'));
-      res.setHeader('set-cookie', `hostPreview=${id}; Path=/; HttpOnly; SameSite=Strict`);
-    }
     if (!p.startsWith('/v1/')) {
       // Each page load starts over.
       if (req.method === 'GET' && p === '/') {
         for (const [name, source] of sourceWas) all[name]!.source = source;
         sourceWas.clear();
       }
-      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode), asks.delete(mode));
+      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode), asks.delete(mode), sshNow.delete(mode));
       if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
       res.writeHead(404);
       return res.end();
@@ -817,15 +833,6 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         }
         return json(200, { ...dashAddr(mode), ...(typeof b.name === 'string' ? { name: b.name } : {}), ...(typeof b.dashboardPublic === 'boolean' ? { public: b.dashboardPublic } : {}) });
       }
-      if (p === '/v1/mock/agent-host') {
-        if (!preview || req.method !== 'POST') return json(404, { error: 'No simulation here' });
-        if (req.headers['x-tubd-csrf'] !== '1' || req.headers.authorization) return json(403, { error: 'Mock owner only' });
-        try {
-          return json(200, preview.change(preview.ownerSession, await body()));
-        } catch (err) {
-          return json(409, { error: (err as Error).message });
-        }
-      }
       if (p === '/v1/cdn') return json(200, mode === 'empty' ? { origin: 'https://cdn-demo.example.com', folders: [], colors: {}, items: [] } : { origin: 'https://cdn-demo.example.com', folders: ['guide', 'guide/images', 'press', 'press/2026', 'press/2026/logos', 'press/drafts'], colors: { press: '#4d9de0', 'press/2026': '#ff6fae', 'press/drafts': '#3ddc97' }, items: [
         { id:'1', kind:'page', path:'guide/index.html', folder:'guide', bytes:14230, refs:['guide/images/cover.webp','guide/layout.css','api/greeting'] },
         { id:'2', kind:'function', path:'api/greeting', folder:'guide', bytes:116, refs:[] },
@@ -855,13 +862,8 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const name = fresh(mode) ? 'sunny-tubs' : mode === 'project-profiles' ? 'tubs' : d.name;
         const profile = mode === 'instance-image' ? { iconUrl: '/favicon.svg' } :
           mode === 'project-profiles' ? { iconUrl: '/brands/nightly.svg' } : undefined;
-        const hostPreview = preview?.view();
-        if (hostPreview && mode === 'agent-host-expired' && !hostPreview.grant) {
-          hostPreview.ended ??= 'expired';
-          hostPreview.hadRoot = true;
-        }
         return json(200, { version: '0.67.0', uptimeSeconds:900000, ...(mode === 'network-public' ? { privateDashboard: 'https://tub.example.ts.net:7070' } : {}), leaderAvailable: /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode), canManageFleet: mode === 'network-public' ? false : /^(connect-|fleet-|workspace|fresh$)/.test(mode) || undefined, role: fleetRoles.get(mode), connectAvailable: !mode.startsWith('relay-'),
-          directoryId: (fleetLinks.get(mode)?.connected ?? mode === 'connect-show') ? 'i_aaaaaaaaaaaaaaaaaaaa' : undefined, hostPreview, profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a, ...(oldTerms(mode) ? { outdated: true } : {}) }, mesh: meshStatus(mode) });
+          directoryId: (fleetLinks.get(mode)?.connected ?? mode === 'connect-show') ? 'i_aaaaaaaaaaaaaaaaaaaa' : undefined, profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a, ...(oldTerms(mode) ? { outdated: true } : {}) }, mesh: meshStatus(mode) });
       }
       const savedHead = heads.get(mode);
       const ownHead = meshStatus(mode).on && (savedHead ? savedHead.kind === 'own' : ['network-public', 'mesh-enforced', 'mesh-private', 'mesh-own', 'mesh-placed', 'mesh-routed', 'mesh-matching'].includes(mode));
@@ -987,7 +989,39 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         return json(200, mode === 'fresh' ? [] : [
           { id: 'a1b2c3d4', name: 'claude@braven-agents', prefix: 'tubs_Qm3xA', createdAt: ago(3 * 86_400_000), lastUsedAt: ago(60_000), grant: { groups: ['apps', 'builds'], secrets: false }, ...(mode === 'agent-ask' ? { asked: { groups: ['terminal'], secrets: false, why: 'to read why the worker crashes', at: ago(120_000) } } : {}) },
           { id: 'e5f6a7b8', name: 'codex@macbook', prefix: 'tubs_9fKe2', createdAt: ago(9 * 86_400_000), lastUsedAt: ago(2 * 86_400_000) },
-        ].filter(agent => !preview || agent.name === preview.view().agent));
+          ...sshFleet(mode).agents.filter((a) => a.id !== 'a1b2c3d4' && a.id !== 'e5f6a7b8')
+            .map((a, i) => ({ id: a.id, name: a.name, prefix: 'tubs_7hTr5', createdAt: ago(86_400_000), lastUsedAt: ago((i + 2) * 3_600_000), grant: { groups: ['apps', 'builds'], secrets: false } })),
+        ]);
+      }
+      // SSH between the machines agents run on, kept until the page loads again.
+      if (p === '/v1/ssh' || p.startsWith('/v1/ssh/')) {
+        const fleet = sshNow.get(mode) ?? sshFleet(mode);
+        sshNow.set(mode, fleet);
+        if (p === '/v1/ssh') return json(200, fleet);
+        const allow = /^\/v1\/ssh\/agents\/([a-f0-9]{8})\/allow$/.exec(p);
+        const set = /^\/v1\/ssh\/agents\/([a-f0-9]{8})\/machines\/([a-f0-9]{16})$/.exec(p);
+        const a = fleet.agents.find((x) => x.id === (allow ?? set)?.[1]);
+        if (a && allow) {
+          const on = fleet.machines.find((m) => m.id === a.machine)!;
+          on.waiting = false;
+          a.state = 'on';
+          for (const m of fleet.machines) if (m !== on && !m.waiting) a.access[m.id] = { ssh: !m.root, sudo: false };
+          for (const x of fleet.agents) if (x.state === 'on' && x.machine !== on.id) x.access[on.id] ??= { ssh: !on.root, sudo: false };
+          return json(200, {});
+        }
+        if (a && set) {
+          const b = await body();
+          const m = fleet.machines.find((x) => x.id === set[2])!;
+          const now = { ...a.access[m.id]!, ...b };
+          if (b.sudo) now.ssh = true;
+          if (!now.ssh) now.sudo = false;
+          if (m.root) now.sudo = now.ssh;
+          return json(200, a.access[m.id] = now);
+        }
+        const gone = /^\/v1\/ssh\/machines\/([a-f0-9]{16})$/.exec(p)?.[1];
+        fleet.machines = fleet.machines.filter((m) => m.id !== gone);
+        for (const x of fleet.agents) { delete x.access[gone!]; if (x.machine === gone) Object.assign(x, { machine: undefined, state: 'unknown', access: {} }); }
+        return json(200, {});
       }
       // The connect code the Connect an agent text carries (made up), and a new one.
       if (p === '/v1/agents/connect') return json(200, { code: req.method === 'POST' ? 'tubc_N3wC0deN3wC0deN3wC0deN3wC0deN3wC' : 'tubc_xK9pQ2mVb7sLr4TyWn8eHj3uZa6cFd1G', createdAt: ago(86_400_000) });
@@ -1513,10 +1547,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     server,
-    close: () => new Promise((r) => server.close(() => {
-      for (const preview of previews.values()) preview.close();
-      r();
-    })),
+    close: () => new Promise<void>((r) => server.close(() => r())),
   };
 }
 
@@ -1524,7 +1555,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { url, close } = await startMock(Number(process.env.PORT ?? 7099));
   process.once('SIGINT', close);
   process.once('SIGTERM', close);
-  console.log(`agent access simulation at ${url}/agent-host-preview`);
   console.log(`mock tubd at ${url} (set the mock cookie to setup, signin, fresh or connecting)`);
 }
 

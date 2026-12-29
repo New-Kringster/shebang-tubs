@@ -832,31 +832,9 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 .agent-main { display: grid; gap: 2px; flex: 1; min-width: 0; }
 .agent-main strong { overflow-wrap: anywhere; }
 .agent-none { margin: 0; }
-.agent-host { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 14px; overflow-wrap: anywhere; }
-.agent-host .group-head, .agent-host p { margin: 0; }
 .wizard .agent-list:has(.agent-none), .agent-card > .row .muted:empty { display: none; }
-.agent-host .host-key { font-size: 14px; }
-.agent-host .host-key summary { cursor: pointer; }
-.agent-host .host-key[open] { border-radius: var(--r-md); background: var(--well); padding: 12px 14px; }
-.agent-host .host-key span { display: block; margin-block: 6px 2px; }
-.agent-host code { font-size: 13px; color: var(--ink-2); }
-.wizard .agent-host { border-top: 1px solid var(--edge); padding-top: 12px; gap: 8px; }
-.agent-host .host-choices { border: 1px solid var(--edge); border-radius: var(--r-md); padding-inline: 14px; }
-.agent-host .host-choices label { align-items: center; justify-content: space-between; padding-block: 12px; gap: 14px; font-size: 14px; font-weight: 550; }
-.host-choices label + label { border-top: 1px solid var(--edge); }
-.host-choices input:disabled { cursor: default; opacity: .65; }
-.agent-host label { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
-.agent-host label:has(:disabled) { color: var(--ink-3); cursor: default; }
-.agent-host input { margin: 0; flex: none; accent-color: var(--ok); }
-.agent-host [role=status]:empty, .agent-host .row:empty, .host-warning:empty { display: none; }
-.agent-host .host-warning:not(:empty) { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); border-radius: var(--r-md); background: color-mix(in oklab, var(--warn) 6%, transparent); font-size: 14px; }
-.host-warning strong { color: var(--warn); }
-.host-warning label { margin-top: 3px; font-weight: 600; }
-.agent-host .btn { white-space: normal; }
 @media (max-width: 600px) {
   .wizard .agent-card .kind-body { padding: 9px 12px; gap: 2px; }
-  .agent-host .host-choices { padding-inline: 12px; }
-  .agent-host .host-choices label { padding-block: 10px; gap: 8px; font-size: 13px; text-wrap: balance; }
   .wizard .agent-row { flex-wrap: wrap; gap: 8px; }
   .wizard .agent-main { flex: 1 0 calc(100% - 54px); }
   .wizard .agent-row .btn:first-of-type { margin-left: auto; }

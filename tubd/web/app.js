@@ -16,7 +16,7 @@ import { pressure, pressureBands } from './pressure.js';
 import { aquarium } from './aquarium.js';
 import { desktopTools } from './desktop-tools.js';
 import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
-import { agentHostPanel } from './agent-host.js';
+import { agentsMap } from './agents-map.js';
 import { FULL, LIGHT } from './logos.js';
 import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
 import { dustbin } from './bin.js';
@@ -13964,8 +13964,6 @@ async function settingsSections(redraw, o = {}) {
   const agents = fold('bot', 'Connected agents');
   agents.body.append(sectionAct(btn('plus', 'Connect an agent', { class: 'btn btn-small agent-setup', onclick: () =>
       setupDialog('Connect an agent', () => agentCard({ renew: true })) })), want('agents') ? agentList() : '');
-  const machine = agentHostPanel(inst, h, api);
-  agents.body.append(machine.querySelector('.host-key') ? machine : moreRows('Machine access', 'Unavailable', machine));
 
   const about = fold('info', 'About this instance');
   about.status(`${inst.name ?? ''} · version ${inst.version}`);
@@ -17061,6 +17059,15 @@ function rulesCard(opts = {}) {
   return box;
 }
 
+/** Runs the command line tool: the instance's own copy when it has one, so it always matches; else the npm package. @param {string} url @param {string | null | undefined} version */
+const cliRun = (url, version) => (version ? `npx -y ${url}/cli/${version}.tgz` : 'npx -y shebang-tubs@latest');
+
+/** The address agents use from anywhere: the dashboard's public one when it is reserved. @param {Instance | undefined} inst */
+const agentUrl = (inst) => (inst?.dashboard?.host && inst.dashboard.state === 'reserved' ? `https://${inst.dashboard.host}` : location.origin);
+
+/** Signing in changes who can open the machine, so the agent and whoever reads its instructions are told. */
+const SSH_NOTE = 'Signing in also adds a line to ~/.ssh/authorized_keys, so agents I allow can work on this machine over SSH. Add --no-ssh to skip that.';
+
 /**
  * The instructions an owner pastes into an agent, once: where this instance
  * is, and its connect code, so any agent signs in without an approval (no key:
@@ -17074,14 +17081,14 @@ function agentCard(o = {}) {
   let cliVersion = null;
   /** @type {string | null} the connect code, once read */
   let code = null;
-  // The instance's own copy of the tool when it has one, so it always matches; else the npm package.
-  const cli = () => (cliVersion ? `npx -y ${url}/cli/${cliVersion}.tgz` : 'npx -y shebang-tubs@latest');
+  const cli = () => cliRun(url, cliVersion);
   const text = () =>
     code
       ? [
           `You can build and deploy apps on my shebang tubs instance at ${url}.`,
           'Sign in once with its command line tool. It keeps a key of its own on this machine; never print the key or this code:',
           `  ${cli()} login ${url} --connect ${code}`,
+          SSH_NOTE,
           'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
           `  ${cli()} guide`,
         ].join('\n')
@@ -17092,6 +17099,7 @@ function agentCard(o = {}) {
           'It prints a link and a code. Send me the link, then run the same command without --no-wait:',
           'it finishes once I approve, and the tool keeps the key for this instance on your machine.',
           'Never ask me for a key or print one.',
+          SSH_NOTE,
           'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
           `  ${cli()} guide`,
         ].join('\n');
@@ -17105,11 +17113,9 @@ function agentCard(o = {}) {
   });
   // Agents reach the dashboard's public address from anywhere; use it when it is reserved.
   const note = h('span', { class: 'muted small' }, o.renew ? 'One key per agent.' : '');
-  const host = o.renew ? null : h('div');
   Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/agents/connect').catch(() => null)])
     .then(([/** @type {Instance} */ inst, /** @type {{ code: string } | null} */ c]) => {
-      if (inst?.dashboard?.host && inst.dashboard.state === 'reserved') url = `https://${inst.dashboard.host}`;
-      if (inst) host?.append(agentHostPanel(inst, h, api));
+      url = agentUrl(inst);
       cliVersion = inst?.cli ?? null;
       code = c?.code ?? null;
       if (!code) note.textContent = 'Approve sign-in here.';
@@ -17156,7 +17162,6 @@ function agentCard(o = {}) {
     ),
     pre,
     o.renew ? null : agentList(),
-    host,
   );
 }
 
@@ -17277,50 +17282,58 @@ function grantDialog(k, after) {
   });
 }
 
-/** Agents waiting for approval, then the ones signed in, each revocable. Refreshes while shown. */
+/** Agents waiting for approval, then the map of the ones signed in: where they run, what they may open. Refreshes while shown. */
 function agentList() {
-  const box = h('div', { class: 'agent-list', role: 'group', 'aria-label': 'Agents', 'aria-live': 'polite' });
+  /** @type {AgentKey[]} */
+  let agents = [];
+  /** @type {Instance | undefined} */
+  let inst;
+  api('GET', '/v1/instance').then((i) => { inst = i; }, () => undefined);
+  const asks = h('div', { class: 'agent-list', role: 'group', 'aria-label': 'Waiting for you', 'aria-live': 'polite' });
+  const map = agentsMap({
+    h, api, icon, menu, confirm: confirmDialog,
+    tip: (el, title, words) => { hint(el, noteBody(title, words)); return el; },
+    detail: (id) => {
+      const k = agents.find((x) => x.id === id);
+      return k ? h('div', { class: 'agent-row' },
+        h('div', { class: 'agent-main' },
+          h('strong', {}, k.name),
+          h('span', { class: 'agent-access muted small' }, icon('shield', 15), grantWords(k.grant))),
+        h('span', { class: 'agent-used muted small' }, k.lastUsedAt ? `Used ${ago(k.lastUsedAt)}` : 'Never used'),
+        accessNow?.mode === 'full' ? null : h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => grantDialog(k, draw) }, 'Change'),
+        h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke')) : null;
+    },
+    copySetup: () => {
+      navigator.clipboard.writeText(`Run \`${cliRun(agentUrl(inst), inst?.cli)} ssh setup\`. This lets you connect to my other machines over SSH and lets agents I allow connect to this one.`)
+        .then(() => toast('Copied. Paste it into your agent’s chat.'), () => toast('Copy unavailable', 'bad'));
+    },
+  });
+  const none = h('p', { class: 'muted small agent-none', hidden: true }, 'No agents connected.');
+  const box = h('div', { class: 'agents-box' }, asks, map.el, none);
+  let asked = '';
   const draw = async () => {
     /** @type {[PendingLogin[], AgentKey[], Access]} */
     const [waiting, keys, access] = await Promise.all([api('GET', '/v1/agent-login/pending'), api('GET', '/v1/agents'), api('GET', '/v1/access')]);
     accessNow = access;
-    box.replaceChildren(
-      ...(waiting ?? []).map((w) =>
-        h(
-          'div',
-          { class: 'agent-row waiting' },
+    agents = keys ?? [];
+    none.hidden = !!waiting?.length || !!agents.length;
+    const wanting = access.mode === 'full' ? [] : agents.filter((k) => k.asked);
+    const next = JSON.stringify([waiting, wanting]);
+    if (next !== asked) {
+      asked = next;
+      asks.replaceChildren(
+        ...(waiting ?? []).map((w) => h('div', { class: 'agent-row waiting' },
           disc('warn', 'key', 'tiny'),
           h('div', { class: 'agent-main' }, h('strong', {}, w.name), h('span', { class: 'muted small' }, `wants to sign in · code ${w.userCode}`)),
-          h('a', { class: 'btn btn-small btn-primary', href: `#/approve/${w.userCode}` }, 'Review'),
-        ),
-      ),
-      ...(keys ?? []).flatMap((k) => [
-        ...(k.asked && accessNow?.mode !== 'full'
-          ? [
-              h(
-                'div',
-                { class: 'agent-row waiting' },
-                disc('warn', 'shield', 'tiny'),
-                h('div', { class: 'agent-main' }, h('strong', {}, `${k.name} asks for more`), h('span', { class: 'muted small' }, `${[...k.asked.groups.map(groupName), ...(k.asked.secrets ? ['seeing secrets'] : [])].join(', ')}${k.asked.why ? ` · "${k.asked.why}"` : ''}`)),
-                h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => answerRequest(k, false, draw) }, 'Refuse'),
-                h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => answerRequest(k, true, draw) }, 'Give it'),
-              ),
-            ]
-          : []),
-        h(
-          'div',
-          { class: 'agent-row' },
-          disc('ok', 'bot', 'tiny'),
-          h('div', { class: 'agent-main' },
-            h('strong', {}, k.name),
-            h('span', { class: 'agent-access muted small' }, icon('shield', 15), grantWords(k.grant))),
-          h('span', { class: 'agent-used muted small' }, k.lastUsedAt ? `Used ${ago(k.lastUsedAt)}` : 'Never used'),
-          accessNow?.mode === 'full' ? null : h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => grantDialog(k, draw) }, 'Change'),
-          h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke'),
-        ),
-      ]),
-      ...(!waiting?.length && !keys?.length ? [h('p', { class: 'muted small agent-none' }, 'No agents connected.')] : []),
-    );
+          h('a', { class: 'btn btn-small btn-primary', href: `#/approve/${w.userCode}` }, 'Review'))),
+        ...wanting.map((k) => h('div', { class: 'agent-row waiting' },
+          disc('warn', 'shield', 'tiny'),
+          h('div', { class: 'agent-main' }, h('strong', {}, `${k.name} asks for more`), h('span', { class: 'muted small' }, `${[...(k.asked?.groups ?? []).map(groupName), ...(k.asked?.secrets ? ['seeing secrets'] : [])].join(', ')}${k.asked?.why ? ` · "${k.asked.why}"` : ''}`)),
+          h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => answerRequest(k, false, draw) }, 'Refuse'),
+          h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => answerRequest(k, true, draw) }, 'Give it'))));
+    }
+    // The minute matters, not the second: the row under the map says when each was last used.
+    await map.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt)])]));
   };
   draw().catch((err) => box.replaceChildren(errorBox(err)));
   const timer = setInterval(() => {

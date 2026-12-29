@@ -16,7 +16,8 @@ You don't need the owner's go-ahead to build, deploy, change settings,
 open a terminal, read secrets or replace the API key: do it, and say what
 you did. Only access waits for the owner: their own account (password,
 sign-in, the shebang account, phones), approving or limiting agents, and
-the access mode. With full access, you can do those too.
+the access mode. With full access, you can do those too, except opening
+machines to agents over SSH and giving them sudo: only the owner does that.
 
 The owner can narrow an agent to some groups (apps, builds, settings,
 terminal, agents) and a switch for secrets (`.env` files, full exports).
@@ -27,6 +28,23 @@ dashboard or on their phone:
 ```
 shebang-tubs request terminal --why "to read why the worker crashes"
 ```
+
+## The owner's other machines
+
+`login` also sets up SSH between the machines the owner's agents run on. The
+owner presses Allow once in Settings > Agents; then you can work on the
+others as the owner's own account:
+
+```
+shebang-tubs ssh                              # machines, and what you may do
+shebang-tubs ssh macbook                      # a shell
+shebang-tubs ssh macbook 'cd app && git pull' # one command
+cat notes.md | shebang-tubs ssh macbook 'cat > notes.md'
+```
+
+Sudo is off unless the owner turned it on for you there. Don't look for a way
+around it (Docker, cron, a user service): ask. Signed in before SSH existed?
+Run `shebang-tubs ssh setup`. `shebang-tubs ssh off` closes this machine.
 
 ## When only the owner can do it
 

@@ -380,7 +380,11 @@ export const instanceActions: Action[] = [
     id: 'agents.revoke', method: 'DELETE', path: '/v1/agents/:id', group: 'agents', destructive: true,
     title: 'Revoke an agent', done: 'Revoked an agent\'s key', doc: 'That agent\'s key stops working.',
     input: { id: s.str('the agent') },
-    run: (i, _c, d) => need(d.agents, NO_AGENTS).revoke(i.id),
+    run: async (i, _c, d) => {
+      const gone = await need(d.agents, NO_AGENTS).revoke(i.id);
+      await d.ssh?.forget(i.id);
+      return gone;
+    },
   }),
   action({
     id: 'agents.grant', method: 'PUT', path: '/v1/agents/:id/grant', group: 'agents',
@@ -422,6 +426,7 @@ export const instanceActions: Action[] = [
     run: async (_i, c, d) => {
       if (c.caller.kind !== 'key' || !c.caller.agent || !d.agents) throw new TubError(400, 'only an agent signed in with the command line tool can sign itself out');
       await d.agents.revoke(c.caller.agent.id);
+      await d.ssh?.forget(c.caller.agent.id);
       return { revoked: c.caller.agent.id };
     },
   }),
