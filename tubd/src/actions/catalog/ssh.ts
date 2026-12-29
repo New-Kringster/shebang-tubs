@@ -20,9 +20,12 @@ function ownerOnly(c: CallCtx): void {
 export const sshActions: Action[] = [
   action({
     id: 'ssh.list', method: 'GET', path: '/v1/ssh', group: 'agents',
-    title: 'List machines and agents', doc: 'Machines agents run on, and each agent\'s access to the others: {machines: [{id, name, user, os, root, docker, sshd, waiting}], agents: [{id, name, machine?, state, access: {<machine id>: {ssh, sudo}}}]}.',
+    title: 'List machines and agents', doc: 'Machines agents run on, and each agent\'s access to the others: {machines: [{id, name, user, os, root, docker, sshd, waiting, instance?}], agents: [{id, name, machine?, state, access: {<machine id>: {ssh, sudo}}}]}. instance is here for the machine this instance runs on, or the id of the fleet worker there.',
     input: {},
-    run: (_i, _c, d) => need(d.ssh, NO_SSH).view(need(d.agents, NO_SSH).list()),
+    run: (_i, _c, d) => need(d.ssh, NO_SSH).view(need(d.agents, NO_SSH).list(), [
+      { id: 'here', host: d.instance.hostAddress },
+      ...(d.fleet?.status().workers ?? []).map(({ id, url }) => ({ id, host: new URL(url).hostname.replace(/^\[|\]$/g, '') })),
+    ]),
   }),
   action({
     id: 'ssh.allow', method: 'POST', path: '/v1/ssh/agents/:id/allow', group: 'agents',

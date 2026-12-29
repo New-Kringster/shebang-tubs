@@ -4,7 +4,7 @@
 
 /**
  * @typedef {{ ssh: boolean, sudo: boolean }} Access
- * @typedef {{ id: string, name: string, user: string, os: string, kind: string, root: boolean, docker: boolean, sshd: boolean, waiting: boolean }} Machine
+ * @typedef {{ id: string, name: string, user: string, os: string, kind: string, root: boolean, docker: boolean, sshd: boolean, waiting: boolean, instance?: string }} Machine
  * @typedef {{ id: string, name: string, machine?: string, was?: string, state: 'on' | 'waiting' | 'off' | 'unknown', access: Record<string, Access> }} Agent
  * @typedef {{ machines: Machine[], agents: Agent[] }} Fleet
  * @typedef {{ x: number, y: number, w: number, h: number }} Box
@@ -50,6 +50,7 @@ export function places(n) {
  *   tip: (el: HTMLElement, title: string, words: string) => HTMLElement,
  *   confirm: (o: { title: [string, string], words: string, act: string, danger?: boolean, run?: () => Promise<void> }) => Promise<boolean>,
  *   marks: (agent: string, name: string) => Node[],
+ *   look: (machine: Machine) => Node | null,
  *   detail: (agent: string) => Node | null,
  *   copyFix: (machine: Machine) => void,
  * }} ui
@@ -133,7 +134,7 @@ export function agentsMap(ui) {
       h('div', { class: 'am-agents' }, ...chips),
       on.some((x) => x.state === 'unknown') ? h('small', {}, 'Joins next time this agent uses Tubs') : null);
     return h('section', { class: `am-card${m.waiting ? ' waiting' : ''}${a?.machine === m.id ? ' from' : ''}`, 'aria-label': m.name },
-      h('header', {}, h('span', { class: 'am-ic' }, icon(m.kind === 'laptop' ? 'laptop' : 'server', 20)),
+      h('header', {}, h('span', { class: 'am-ic' }, ui.look(m) ?? icon(m.kind === 'laptop' ? 'laptop' : 'server', 20)),
         h('div', {}, h('strong', {}, m.name), h('small', { class: m.root ? 'root' : '' }, m.user)),
         m.waiting ? null : ui.menu(`More for ${m.name}`, [{ icon: 'trash', label: 'Remove machine', danger: true, onclick: () => ui.confirm({
           title: ['Remove', m.name], words: 'Agents lose SSH access to and from this machine within about 5 minutes. Open sessions stay open until closed. Allow its agents again to restore their access.', act: 'Remove', danger: true,

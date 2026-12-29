@@ -55,6 +55,16 @@ describe('SSH between machines', () => {
     assert.deepEqual(ssh.view(names('a1', 'b1')).machines.map((m) => [m.name, m.waiting]), [['beta', false], ['alpha', true]]);
   });
 
+  it('says which machines run Tubs, by address or by name', async () => {
+    await ssh.enroll('a1', keys[0]!, facts('alpha', { addresses: ['100.64.0.1', '192.168.1.20'] }));
+    await ssh.enroll('b1', keys[1]!, facts('beta', { addresses: ['100.64.0.2'] }));
+    const on = (...hosts: string[]) => ssh.view(names('a1', 'b1'), hosts.map((host, i) => ({ id: i ? `w${i}` : 'here', host })))
+      .machines.map((m) => m.instance);
+    assert.deepEqual(on('100.64.0.1', 'Beta.example.ts.net'), ['here', 'w1']);
+    assert.deepEqual(on('localhost', '100.64.0.9'), [undefined, undefined]);
+    assert.ok(!JSON.stringify(ssh.view(names('a1', 'b1'))).includes('100.64'), 'addresses stay on the server');
+  });
+
   it('then SSH is on both ways and sudo is off', async () => {
     await two();
     const v = ssh.view(names('a1', 'b1'));

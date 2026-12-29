@@ -5197,7 +5197,7 @@ body .workspace.lone-card .set-page > .set-sec:not(.pictured):has(.set-act, .add
 .am-card strong { font-size: 15.5px; letter-spacing: -.01em; line-height: 1.25; overflow-wrap: anywhere; }
 .am-card small { color: var(--ink-3); font-size: 12.5px; }
 .am-card small.root { color: var(--warn); }
-.am-ic { display: grid; flex: none; place-items: center; color: var(--ink-2); }
+.am-ic { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: #ffffff0f; color: var(--ink-2); }
 .am-warn { display: inline-grid; flex: none; color: var(--warn); cursor: help; }
 .am-agents { display: grid; gap: 6px; }
 .am-fix { display: flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: 13px; }

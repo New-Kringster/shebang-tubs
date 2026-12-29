@@ -3840,7 +3840,7 @@ function projectHosts(project) {
 /** @type {IconLook | undefined} */
 let homeProfile;
 let homeName = '';
-/** @typedef {{name:string, profile?:IconLook, tubs?:{name:string,mesh?:string}[]}} ProfilePeer */
+/** @typedef {{id?:string, name:string, profile?:IconLook, tubs?:{name:string,mesh?:string}[]}} ProfilePeer */
 /** @typedef {{instances?:ProfilePeer[], workers?:ProfilePeer[]}} ProjectFleet */
 
 /** Load portraits independently so an unreachable worker never holds up the page. */
@@ -3864,7 +3864,11 @@ function peerLook(host, fleet) {
   const workers = fleet.workers?.filter(w => w.name === host.name && w.profile && Array.isArray(w.tubs) && w.tubs.some(t =>
     t.mesh && host.parts.some(p => p.part === t.name && p.machine === t.mesh))) ?? [];
   const peers = workers.length ? workers : fleet.instances?.filter(i => i.name === host.name) ?? [];
-  const look = peers.length === 1 ? peers[0]?.profile : undefined;
+  return peers.length === 1 ? safeLook(peers[0]?.profile) : undefined;
+}
+
+/** @param {IconLook} [look] @returns {IconLook | undefined} */
+function safeLook(look) {
   // Remote profiles are data, never CSS declarations or URLs to fetch.
   const color = look?.color && /^#(?:[a-f\d]{3}|[a-f\d]{6})$/i.test(look.color) ? look.color : undefined;
   if (typeof look?.iconUrl === 'string' && look.iconUrl.length < 700000 && /^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+=*$/.test(look.iconUrl))
@@ -17304,11 +17308,23 @@ function agentList() {
   let agents = [];
   /** @type {Instance | undefined} */
   let inst;
-  api('GET', '/v1/instance').then((i) => { inst = i; }, () => undefined);
+  /** @type {ProjectFleet} */
+  let fleet = {};
+  let looks = 0;
+  api('GET', '/v1/instance').then((i) => { inst = i; looks++; return draw(); }).catch(() => undefined);
+  api('GET', '/v1/fleet?profiles=true').then((f) => { fleet = f; looks++; return draw(); }).catch(() => undefined);
+  /** The picture chosen in Personalize where Tubs runs on this machine. @param {{ name: string, instance?: string }} m */
+  const lookOf = (m) => {
+    if (m.instance === 'here') return inst?.profile;
+    const peers = m.instance ? fleet.workers?.filter((w) => w.id === m.instance)
+      : [...fleet.workers ?? [], ...fleet.instances ?? []].filter((x) => x.name?.toLowerCase() === m.name.toLowerCase());
+    return peers?.length === 1 ? safeLook(peers[0]?.profile) : undefined;
+  };
   const asks = h('div', { class: 'agent-list', role: 'group', 'aria-label': 'Waiting for you', 'aria-live': 'polite' });
   const map = agentsMap({
     h, api, icon, menu, confirm: confirmDialog,
     tip: (el, title, words) => { hint(el, noteBody(title, words)); return el; },
+    look: (m) => { const look = lookOf(m); return look?.icon || look?.iconUrl ? dashboardMark(look) : null; },
     marks: (id, name) => assistantMarks(agents.find((x) => x.id === id)?.tools, name),
     detail: (id) => {
       const k = agents.find((x) => x.id === id);
@@ -17351,7 +17367,7 @@ function agentList() {
           h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => answerRequest(k, true, draw) }, 'Give it'))));
     }
     // The minute matters, not the second: the row under the map says when each was last used.
-    await map.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools])]));
+    await map.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools]), looks]));
   };
   draw().catch((err) => box.replaceChildren(errorBox(err)));
   const timer = setInterval(() => {

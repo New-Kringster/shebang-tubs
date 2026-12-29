@@ -1547,6 +1547,8 @@ export const SCREENS: Screen[] = [
     await p.locator('.am-pick', { hasText: 'hatch' }).click();
     await p.locator('.am-card.from', { hasText: 'workshop' }).waitFor();
   } },
+  // Pictures from Personalize: this instance's, a fleet worker's, and one matched by name.
+  { name: 'settings-agents-looks', mode: 'agents-looks', hash: '#/settings/agents', ready: '.am-card:nth-child(4) .instance-mark' },
   { name: 'settings-agents-new', mode: 'agents-new', hash: '#/settings/agents', ready: '.am-allow' },
   { name: 'settings-agents-allow', mode: 'agents-new', hash: '#/settings/agents', ready: '.am-allow', screenOnly: true, then: async (p) => {
     await p.locator('.am-allow').click();
