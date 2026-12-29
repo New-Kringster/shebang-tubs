@@ -4239,6 +4239,8 @@ body .workspace .set-sec .address-list > * { margin: 0; }
 body .workspace .set-sec .address-list { border-top: 1px solid var(--line); }
 body .workspace .set-sec .address-list:has(+ .address-none) > :first-child { border-top: 0; }
 .set-sec .dash-box > :has(.switch) { margin-left: auto; }
+body .workspace .set-sec .dash-box:has(> .dash-note:not([hidden])) { flex-wrap: wrap; row-gap: 0; }
+.set-sec .dash-box > .dash-note { flex: 1 0 100%; box-sizing: border-box; padding-left: 46px; }
 /* What there is to add belongs to the section, so its button sits by the heading. */
 .set-sec .addresses-head > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 body .workspace .set-page .set-sec .addresses > .addresses-head { position: absolute; top: 20px; right: var(--pad); margin: 0; }
@@ -4949,6 +4951,66 @@ button.net-empty:hover :is(.net-ic, .net-name) { color: var(--ink); text-decorat
   .net-peer.net-peer { margin-left: 34px; }
 }
 .net-fold > .fold-body { container-type: inline-size; }
+
+/* Settings › Network: the internet at the top right, a line down to each domain, and one from each address to its tub. */
+.tn-map {
+  position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(150px, .5fr) minmax(0, 1fr); align-items: start; gap: 0 clamp(48px, 8vw, 120px);
+  padding: 58px 84px 26px 22px; border: 1px solid var(--line); border-radius: 20px;
+  background: radial-gradient(#ffffff17 1px, transparent 1.3px) 0 0 / 18px 18px, #070808;
+}
+.tn-map h4 { position: absolute; top: 14px; display: flex; align-items: center; gap: 8px; min-height: 30px; margin: 0; color: var(--ink-2); font-size: 13.5px; font-weight: 600; }
+.tn-map .net-line.live path:first-child { stroke: color-mix(in oklab, var(--line-c) 72%, #070808); opacity: 1; filter: none; }
+body .workspace .set-page .set-sec .addresses:has(> .tn-map) + .dash-home > .dash-box { margin-top: 10px; border-top: 0; }
+body .workspace .set-page .set-sec .tn-map + .address-list { margin-top: 10px; border-top: 0; }
+.tn-map + .address-list:not(:has(.tunnel-row)) { display: none; }
+.tn-tubs { order: -1; position: relative; }
+.tn-tubs > h4 { top: -44px; left: 0; }
+.tn-map > .tn-web { right: 22px; flex-direction: row-reverse; }
+.tn-tub { position: absolute; left: 0; right: 0; min-height: 50px; padding-right: 13px; text-decoration: none; transition: border-color .15s; }
+.tn-tub:hover { border-color: #ffffff80; }
+.tn-tub:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.tn-tub > .net-ic { width: auto; }
+.tn-tub .mark { width: 30px; height: 30px; border-radius: 9px; }
+.tn-tub .mark > .badge { width: 16px; height: 16px; right: -6px; bottom: -6px; border-width: 2px; }
+.tn-tub .mark > .badge > .icon { width: 9px; height: 9px; }
+.tn-tub:hover .net-name { text-decoration: none; }
+.tn-domains { display: grid; gap: 14px; min-width: 0; }
+.tn-map.bare { grid-template-columns: minmax(0, 1fr); }
+.tn-map.bare > .tn-tubs { display: none; }
+.tn-box { min-width: 0; box-shadow: none; }
+.tn-box[data-state=off] { border-style: dashed; background: #0c0c0c; }
+.tn-head { position: relative; }
+.tn-head > .switch { position: absolute; top: 15px; right: 16px; }
+body .workspace .set-page .set-sec .tn-head > .address-row { display: block; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+body .workspace .set-page .set-sec .tn-head > .address-row > summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 2px 14px; min-height: 54px; padding: 8px 16px; border-radius: 19px; }
+body .workspace .set-page .set-sec .tn-head:has(> .switch) > .address-row > summary { padding-right: 70px; }
+body .workspace .set-page .set-sec .tn-head .address-more { padding: 2px 16px 16px 62px; }
+.tn-box[data-state=off] .address-logo { filter: grayscale(1); opacity: .55; }
+.tn-box[data-state=off] .address-name strong { color: var(--ink-2); }
+/* The switch says it already. */
+.tn-box[data-state=off] .tunnel-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.tn-rows { display: grid; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.tn-rows > li { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 40px; padding: 5px 16px; }
+.tn-rows > li + li { border-top: 1px solid #ffffff0f; }
+.tn-row .net-name { flex: 1; }
+.tn-row .net-name > span { color: var(--ink-3); font-weight: 450; }
+.tn-row:not([data-state=on]) .net-name { color: var(--ink-3); }
+.tn-to { display: none; }
+.tn-more .linkish { min-height: 30px; color: var(--ink-2); font-size: 13px; }
+.tn-map.stacked { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 14px 10px 14px 28px; }
+.tn-map.stacked > .tn-web { position: static; flex-direction: row; margin: 0 0 12px 6px; }
+.tn-map.stacked > .tn-tubs { display: none; }
+.tn-map.stacked .tn-to { display: flex; align-items: center; gap: 7px; max-width: 48%; min-height: 44px; color: var(--ink-2); font-size: 13px; text-decoration: none; }
+.tn-map.stacked .tn-to > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tn-map.stacked .tn-rows > li { padding: 0 12px; }
+.tn-map.stacked .tn-row .net-name { padding-block: 10px; font-size: 13.5px; }
+.tn-map.stacked .tn-head > .switch { right: 12px; }
+body .workspace .set-page .set-sec .tn-map.stacked .address-row > summary { gap: 2px 10px; padding-left: 10px; }
+/* What needs a look goes under the name, where there is room for the words. */
+.tn-map.stacked .tunnel-state:not([data-tone=ok]) { grid-area: 2 / 2; }
+.tn-map.stacked .address-row > summary > .icon { grid-area: 1 / 4; }
+.tn-map.stacked .address-problem { grid-row: 3; }
+body .workspace .set-page .set-sec .tn-map.stacked .tn-head .address-more { padding: 2px 14px 14px; }
 
 /* Deploys from GitHub: the repository over its picture, then a switch for each thing it does. */
 .repo-card { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 176px; padding: 22px 24px; overflow: hidden; border-radius: 18px; background: #030507; isolation: isolate; }

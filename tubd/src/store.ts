@@ -6825,6 +6825,16 @@ export class TubStore {
       });
   }
 
+  /** Switches a domain's tunnel off, or on again. Its addresses stay with their tubs. */
+  async pauseTunnel(domain: string, paused: boolean) {
+    await this.exclusive(async () => {
+      const edge = this.requireEdge();
+      if (!edge.domains.includes(domain)) throw new TubError(404, `${domain} is not connected`);
+      await edge.pause(domain, paused);
+    });
+    return this.tunnelStatus();
+  }
+
   /** Whether the dashboard opens from the internet. Its address stays reserved, for GitHub and agents. */
   async setDashboardPublic(on: boolean): Promise<DashboardAddress> {
     await this.cfg.instance?.set({ dashboardPublic: on });

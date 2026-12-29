@@ -16,8 +16,8 @@ function web(address) {
   } catch { return undefined; }
 }
 /** Which private network a host is on, if it is on one. @param {string} host */
-const network = (host) => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ? 'mesh'
-  : /^(127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))\.|^\[|^[^.]+$|\.(local|lan|internal|home\.arpa)$/.test(host) ? 'home' : '';
+const network = (host) => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|^\[fd7a:115c:a1e0:/.test(host) ? 'mesh'
+  : /^(127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))\.|^\[(::1\]|f[cd]|fe[89ab])|^[^.:]+$|\.(local|lan|internal|home\.arpa)$/.test(host) ? 'home' : '';
 
 /** This machine, then the others. @param {import('./machines.js').Place[]} places @param {string} host where this page is @returns {Near[]} */
 export function nearby(places, host) {
@@ -79,13 +79,13 @@ export function machineMenu({ places, mark }) {
   async function look() {
     if (!shown || !here || document.hidden || !bar && elsewhere() || performance.now() - asked < EVERY) return;
     asked = performance.now();
-    const mine = turn, found = await places(here).catch(() => undefined);
-    // What was known stays when it can't be asked. Someone else may have signed in since.
+    const mine = ++turn, found = await places(here).catch(() => undefined);
+    // What was known stays when it can't be asked. A newer answer, or someone else, may have come since.
     if (!found || mine !== turn) return;
     others = found.filter((p) => p.kind !== 'here');
     if (others.length) {
       // Only that there are more: their names stay out of the browser's storage.
-      localStorage.setItem(SEVERAL, String(Date.now()));
+      try { localStorage.setItem(SEVERAL, String(Date.now())); } catch { /* It comes a moment later next time. */ }
       await build();
     }
     draw();
@@ -94,9 +94,9 @@ export function machineMenu({ places, mark }) {
   document.addEventListener('visibilitychange', look);
 
   return {
-    /** Before the page is drawn: where there were more machines lately, the bar is there from the start. */
+    /** Before the page is drawn: where there were more machines lately, the bar is there from the start. A slow one comes later. */
     async ready() {
-      if (Date.now() - Number(localStorage.getItem(SEVERAL)) < MONTH && !elsewhere()) await build();
+      if (Date.now() - Number(localStorage.getItem(SEVERAL)) < MONTH && !elsewhere()) await Promise.race([build(), new Promise((done) => setTimeout(done, 1500))]);
     },
     /** @param {boolean} on */
     show(on) {
