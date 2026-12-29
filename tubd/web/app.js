@@ -18,6 +18,7 @@ import { aquarium } from './aquarium.js';
 import { desktopTools } from './desktop-tools.js';
 import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
 import { agentsMap } from './agents-map.js';
+import { fleetMap } from './fleet-map.js';
 import { FULL, LIGHT } from './logos.js';
 import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
 import { dustbin } from './bin.js';
@@ -4090,7 +4091,7 @@ const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
 
 /** What Fleet holds, for the search box and for links to where it was before. */
 const FLEET_NAMES = /** @type {[string, string][]} */ ([
-  ['agents', 'Machines and agents'], ['connect', 'Connect'], ['rules', 'House rules'], ['key', 'Instance API key'], ['mesh', 'Mesh'], ['sharing', 'Sharing'],
+  ['overview', 'Overview'], ['agents', 'Machines and agents'], ['connect', 'Connect'], ['rules', 'House rules'], ['key', 'Instance API key'], ['mesh', 'Mesh'], ['sharing', 'Sharing'],
 ]);
 
 /** @typedef {{ label: string, sub?: string, ic: string, words: string, go: () => void, rank: number, tool?: string }} GoItem */
@@ -14114,6 +14115,7 @@ async function settingsSections(redraw, o = {}) {
       ...sec('disks', () => asFold(disksCard(false))),
     ] },
     // Fleet's: whatever reaches another machine or person.
+    { id: 'overview', title: 'Overview', icon: 'compass', about: '', secs: sec('overview', () => asFold(fleetOverview())) },
     { id: 'machines', title: 'Machines', icon: 'server', about: '', secs: [
       ...sec('agents', () => agents.el),
       ...(inst.leaderAvailable || inst.connectAvailable || o.open === 'connect' || o.only === 'connect' ? sec('connect', () => asFold(connectCard(inst, desktopOwner, link))) : []),
@@ -17378,6 +17380,85 @@ function assistantMarks(tools, name) {
   return marks.length ? marks.map((m) => h('img', { class: `am-mark ${m?.[0]}`, src: `/brands/${m?.[0]}.svg`, alt: m?.[1] ?? '', width: 17, height: 17 })) : [icon('bot', 17)];
 }
 
+/** Where Tubs is known to run: here, on fleet workers and members, and on the account's other instances.
+ * @param {Instance | undefined} inst @param {ProjectFleet} fleet @param {Leadership | null} [leader] @returns {import('./agents-map.js').Place[]} */
+const tubsPlaces = (inst, fleet, leader) => [
+  ...inst ? [{ kind: /** @type {const} */ ('here'), name: inst.name || 'tub', profile: inst.profile }] : [],
+  ...(fleet.workers ?? []).map((w) => ({ kind: /** @type {const} */ ('worker'), id: w.id, name: w.name || bare(w.url ?? '').split(/[:/]/)[0] || 'tub',
+    online: w.online, version: w.version, count: w.tubs?.length, profile: w.profile })),
+  ...(leader?.direct.members ?? []).map((m) => ({ kind: /** @type {const} */ ('member'), member: m.id, name: m.name, role: m.role, profile: m.profile })),
+  ...(fleet.instances ?? []).map((x) => ({ kind: /** @type {const} */ ('other'), name: x.name, profile: x.profile })),
+];
+
+/** The picture chosen in Personalize where Tubs runs on this machine. @param {import('./agents-map.js').Shown} m */
+function machineLook(m) {
+  const look = m.tubs?.kind === 'here' ? m.tubs.profile : safeLook(m.tubs?.profile);
+  return look?.icon || look?.iconUrl ? dashboardMark(look) : null;
+}
+
+/** Fleet's first tab: every link this instance has, in one drawing. It loads and refreshes while shown. */
+function fleetOverview() {
+  const f = fold('compass', 'Overview');
+  /** @type {AgentKey[]} */
+  let agents = [];
+  const map = fleetMap({
+    h, icon, look: machineLook, mark: (look) => tubMark(look), person: (url) => accountPortrait(url),
+    marks: (id, name) => assistantMarks(agents.find((x) => x.id === id)?.tools, name),
+    note: (el, title, words) => hint(el, noteBody(title, words)), wait: () => skelRows(2),
+  });
+  const err = h('div');
+  f.body.append(err, map.el);
+  /** What was last read. Undefined is still loading, null could not be read. @type {Record<string, any>} */
+  const got = {};
+  /** @param {string} key @param {Promise<any>} asked */
+  const read = async (key, asked) => {
+    try { got[key] = await asked; } catch { got[key] ??= null; }
+    draw();
+  };
+  const draw = () => {
+    if (!got.inst || got.ssh === undefined) return;
+    err.replaceChildren(...(got.ssh ? [] : [errorBox(Error('Tubs couldn’t load your fleet.'))]));
+    agents = got.keys ?? [];
+    /** @type {MeshHeadView | null | undefined} */
+    const head = got.head;
+    const c = head?.choice;
+    map.show({
+      here: /** @type {import('./agents-map.js').Place} */ (tubsPlaces(got.inst, {})[0]), places: tubsPlaces(got.inst, got.fleet ?? {}, got.leader),
+      machines: got.ssh?.machines ?? [], agents: got.ssh?.agents ?? [], workers: got.fleet?.workers, leader: got.leader,
+      tubs: got.tubs, tunnel: got.tunnel, relay: got.relay,
+      net: !head || !c ? head && null : got.net && { on: !!got.inst.mesh?.on || (c.kind === 'own' && head.own.on && !c.paused), kind: c.kind,
+        at: c.kind === 'join' ? meshHeadName(c) : undefined, nodes: got.net.nodes ?? [], tunnels: got.net.tunnels ?? [] },
+    });
+  };
+  /** @returns {Promise<{ nodes?: any[], tunnels?: any[] }>} */
+  const network = async () => {
+    /** @type {[MeshHeadView, Instance]} */
+    const [head, inst] = await Promise.all([api('GET', '/v1/mesh/head'), api('GET', '/v1/instance')]);
+    got.head = head;
+    if (!inst.mesh?.on && !head.own.on) return {};
+    return api('GET', meshAdminHub(head) || '/v1/mesh');
+  };
+  let timer = 0, slow = 0;
+  const load = async () => {
+    clearTimeout(timer);
+    if (!f.el.open || !f.el.isConnected) return;
+    if (!document.hidden) {
+      // These ask other machines, which can take a while to answer.
+      const late = Date.now() - slow > 30_000;
+      if (late) slow = Date.now();
+      await Promise.all([
+        read('inst', api('GET', '/v1/instance')), read('ssh', api('GET', '/v1/ssh')), read('keys', api('GET', '/v1/agents')), read('tubs', api('GET', '/v1/tubs')),
+        ...(late ? [read('tunnel', api('GET', '/v1/tunnel')), read('net', network()), read('fleet', api('GET', '/v1/fleet?profiles=true')),
+          read('leader', api('GET', '/v1/leader')), read('relay', api('GET', '/v1/relay/settings'))] : []),
+      ]);
+    }
+    clearTimeout(timer);
+    timer = window.setTimeout(load, 6000);
+  };
+  f.el.addEventListener('toggle', () => { if (f.el.open) void load(); else clearTimeout(timer); });
+  return f.el;
+}
+
 /** Agents waiting for approval, then the map of the ones signed in: where they run, what they may open. Refreshes while shown.
  * @param {FleetLink} [link] in Fleet: every machine Tubs is known to run on is on the map too */
 function agentList(link) {
@@ -17401,14 +17482,7 @@ function agentList(link) {
   };
   void look();
   if (link) link.show = (st, lead, again) => { connect = st; leader = lead; reread = again; void draw().catch(() => undefined); };
-  /** @returns {import('./agents-map.js').Place[]} */
-  const places = () => [
-    ...inst ? [{ kind: /** @type {const} */ ('here'), name: inst.name || 'tub', profile: inst.profile }] : [],
-    ...(fleet.workers ?? []).map((w) => ({ kind: /** @type {const} */ ('worker'), id: w.id, name: w.name || bare(w.url ?? '').split(/[:/]/)[0] || 'tub',
-      online: w.online, version: w.version, count: w.tubs?.length, profile: w.profile })),
-    ...(leader?.direct.members ?? []).map((m) => ({ kind: /** @type {const} */ ('member'), member: m.id, name: m.name, role: m.role, profile: m.profile })),
-    ...(fleet.instances ?? []).map((x) => ({ kind: /** @type {const} */ ('other'), name: x.name, profile: x.profile })),
-  ];
+  const places = () => tubsPlaces(inst, fleet, leader);
   /** What a machine's card says of the Tubs there. @param {import('./agents-map.js').Place} p */
   const tubsLine = (p) => {
     const line = (/** @type {string} */ tone, /** @type {string} */ words, /** @type {Node | null} */ go = null) =>
@@ -17426,13 +17500,11 @@ function agentList(link) {
         : line('off', 'Tubs installed'),
     };
   };
-  /** The picture chosen in Personalize where Tubs runs on this machine. @param {import('./agents-map.js').Shown} m */
-  const lookOf = (m) => m.tubs?.kind === 'here' ? m.tubs.profile : safeLook(m.tubs?.profile);
   const asks = h('div', { class: 'agent-list', role: 'group', 'aria-label': 'Waiting for you', 'aria-live': 'polite' });
   const map = agentsMap({
     h, api, icon, menu, confirm: confirmDialog,
     tip: (el, title, words) => { hint(el, noteBody(title, words)); return el; },
-    look: (m) => { const look = lookOf(m); return look?.icon || look?.iconUrl ? dashboardMark(look) : null; },
+    look: machineLook,
     places, every: !!link, tubs: tubsLine,
     marks: (id, name) => assistantMarks(agents.find((x) => x.id === id)?.tools, name),
     detail: (id) => {
