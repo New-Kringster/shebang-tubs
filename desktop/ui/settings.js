@@ -155,8 +155,7 @@ export function settingsScreen({ api, esc, icon, button, live, getState, accept,
       ${group('alerts', 'Alerts', 'What you hear about.', of('alert:').map(i => row(i, i.text)))}
       ${group('rules', 'House rules for agents', 'What your agents may do without asking.', of('rule:').map(i => row(i, i.text)))}
       ${group('disks', 'New tubs', 'How new tubs start.', of('disks').map(i => row(i, 'Give each new tub its own disk', 'Keeps one tub from filling the machine.')))}
-      <section class="setting-links" data-part="links">${m?.origin && (m.direct || getState().dashboard?.id === m.id && getState().dashboard.navigation) ? `<button type="button" class="more-link" data-key="section" data-id="${esc(m.id)}/settings">${icon('settings')}Everything else on ${esc(m.name)}${icon('chevron-right')}</button>` : ''}
-        ${m?.origin?.startsWith('http:') ? `<button type="button" class="more-link" data-key="access" data-id="${esc(m.id)}">${icon('connect')}Remote control${icon('chevron-right')}</button>` : ''}
+      <section class="setting-links" data-part="links">${m?.origin?.startsWith('http:') ? `<button type="button" class="more-link" data-key="access" data-id="${esc(m.id)}">${icon('connect')}Remote control${icon('chevron-right')}</button>` : ''}
         ${many ? `<button type="button" class="more-link" data-key="defaults">${icon('settings-2')}Defaults for new machines${icon('chevron-right')}</button>` : ''}</section></div>`;
   }
   function patch() {

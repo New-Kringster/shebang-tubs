@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calendar, looks, shared, together } from '../ui/readings.js';
+import { calendar, looks, opens, shared, together } from '../ui/readings.js';
 
 const GB = 2 ** 30;
 const row = (id, h, apps = [], over = {}) => ({ m: { id, name: id }, view: h && { machine: h, apps, activity: [], ...over }, status: 'live' });
@@ -69,4 +69,25 @@ test('a shared switch is in between until every machine agrees', () => {
 test('a machine that stopped answering is not counted as reporting', () => {
   const all = together([row('home', { cpus: 2 }), { ...row('away', { cpus: 2 }), status: 'offline' }]);
   assert.deepEqual([all.reporting, all.machines.length], [1, 2]);
+});
+
+test('a machine opens its own dashboard whenever that can be reached or signed in to', () => {
+  const at = over => ({ id: 'x', origin: 'http://127.0.0.1:4000', access: 'full', status: 'Online', direct: true, ...over });
+  assert(opens(at()));
+  // Not looked at yet. Opening it is the quickest way to find out.
+  assert(opens(at({ status: 'Unchecked', direct: undefined })));
+  assert(opens(at({ status: 'Sign in', access: 'signin', direct: undefined })), 'its sign-in page is part of it');
+  // Desktop's own page says what is wrong, and shows what Connect still tells.
+  assert(!opens(at({ status: 'Offline', direct: undefined })));
+  assert(!opens(at({ direct: false })), 'only readings arrive, through Connect');
+  assert(!opens(at({ status: 'Sign in', direct: undefined })), 'readings arrive without that sign-in');
+  assert(!opens(at({ origin: undefined, access: 'basic' })));
+  assert(!opens(at({ origin: undefined, access: 'off', status: 'Disabled' })));
+  assert(!opens(undefined));
+  // This computer signs in and starts from here, without its page.
+  const own = at({ owned: true });
+  assert(opens(own, { stage: 'running' }));
+  for (const stage of ['checking', 'starting', 'stopped', 'error']) assert(!opens(own, { stage }));
+  assert(!opens(own));
+  assert(!opens({ ...own, status: 'Sign in', access: 'signin' }, { stage: 'running' }));
 });

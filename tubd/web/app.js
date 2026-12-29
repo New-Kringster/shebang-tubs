@@ -18274,9 +18274,10 @@ function route() {
   // Pages cross-fade, and a tub's name carries from the list into its page.
   const vt = /** @type {any} */ (document).startViewTransition;
   if (vt && !matchMedia('(prefers-reduced-motion: reduce)').matches && main.childElementCount) {
-    // A second navigation skips the first animation. Its DOM update still runs.
+    // A second navigation skips the first animation, and a busy or hidden
+    // window can drop it. The DOM update still runs.
     vt.call(document, go).ready.catch((/** @type {unknown} */ error) => {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) throw error;
+      if (!(error instanceof DOMException && ['AbortError', 'TimeoutError', 'InvalidStateError'].includes(error.name))) throw error;
     });
   } else go();
 }

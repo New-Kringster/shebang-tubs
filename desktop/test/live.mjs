@@ -1,5 +1,5 @@
-// The app as a person first meets it: automatic setup, native screens, and
-// live data that moves to Shebang Connect when the direct route is gone.
+// The app as a person first meets it: automatic setup, the dashboard of this
+// computer, and Desktop's own page over Shebang Connect while it can't open.
 // Real owner, portal, outbound channel and renderer. Only Docker is replaced.
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { _electron } from 'playwright-core';
 import { runtime } from '../tools/runtime.mjs';
 import { fleetFixture } from '../../../shebang-services/test/fleet-fixture.mjs';
+import { windowShot } from './window-shot.mjs';
 
 const f = await fleetFixture();
 const out = resolve('.shots/live');
@@ -61,6 +62,14 @@ async function shot(name) {
     await page.screenshot({ path: join(out, name + suffix + '.png'), fullPage: true });
   }
 }
+// The dashboard is on screen at this address, and Desktop draws nothing itself.
+const opened = (path, label) => until(async () => {
+  const at = await Promise.race([delay(1500), win.evaluate(async w => {
+    const view = w.contentView.children.find(v => v.webContents?.getURL().startsWith('http')), wc = view?.webContents;
+    return wc && view.getVisible() && !wc.isLoadingMainFrame() && await wc.executeJavaScript('document.querySelector("main > .loading") ? "" : location.href');
+  })]);
+  return at === studio.url + path && !await page.locator('.live, body.turning').count();
+}, label);
 const route = name => page.locator('.live[data-route=' + name + ']').waitFor({ timeout: 15000 });
 
 try {
@@ -76,9 +85,8 @@ try {
   assert(await page.isChecked('#start-full [name=remote]'), 'the choice to allow remote control is visible');
   await shot('full-signed-in');
   await page.getByRole('button', { name: 'Set up Tubs' }).click();
-  await until(async () => await page.locator('.live h1').count(), 'Automatic setup did not reach the native screen');
+  await opened('/', 'Automatic setup did not reach the dashboard');
   const state = await read();
-  assert.equal(state.dashboard, undefined, 'no embedded dashboard after setup');
   assert.equal(state.desktopMode, 'full');
   const own = state.machines.find(m => m.owned);
   assert.equal(own.role, 'leader');
@@ -87,12 +95,18 @@ try {
   assert(state.syncing, 'defaults sync follows the account');
   const access = await studio.remote.connection();
   assert(access.enabled && access.view, 'the visible choice allowed remote control and live views');
-  await route('direct');
+  assert.equal(state.dashboard.id, own.id);
+  await windowShot(win, join(out, 'machine.png'));
+  console.log('One choice and one sign-in led to the dashboard of this computer.');
+
+  // Its address stops answering. Desktop's own page carries on over Connect.
+  studio.away = true;
+  await until(async () => (await page.evaluate(() => window.desktop.refresh()), (await read()).machines[0].direct === false), 'The address is gone');
+  await click('go-overview');
+  await route('connect');
   await page.locator('.overview[data-scope=machine] .quick-tub').first().waitFor();
   await page.locator('.glance .line').first().waitFor({ state: 'attached' });
-  await shot('machine');
-  console.log('One choice and one sign-in led to the native dashboard. No dashboard was embedded.');
-
+  await shot('machine-connect');
   await page.locator('.quick-tub[title=notes]').click();
   await title('notes');
   await page.waitForFunction(() => document.querySelector('#log').textContent.length > 40);
@@ -114,24 +128,21 @@ try {
   await click('live-restart');
   await until(() => studio.writes.filter(w => w === 'start notes').length === 2, 'Restart');
   await page.locator('[data-key=live-restart]:enabled').waitFor();
-  console.log('Charts, logs and controls work in place.');
+  console.log('Lost the direct route. Charts, logs and controls carried on through Connect without a prompt.');
 
-  // The address stops answering. The same screen carries on over Connect.
-  studio.away = true;
-  await route('connect');
-  await page.waitForFunction(() => document.querySelector('#log').textContent.length > 40);
-  await click('live-stop');
-  await page.locator('[data-key=live-start]:enabled').waitFor();
-  await click('live-start');
-  await page.locator('[data-key=live-stop]:enabled').waitFor();
-  await shot('app-away');
+  // Back in reach, the same tub continues on its dashboard, but not from
+  // under an open menu.
+  await page.locator('#machine-switcher').click();
+  await page.locator('#switch-menu:popover-open').waitFor();
   studio.away = false;
-  console.log('Lost the direct route and continued through Connect without a prompt.');
+  await until(async () => (await page.evaluate(() => window.desktop.refresh()), (await read()).machines[0].direct), 'The address answers again');
+  await delay(600);
+  assert(await page.locator('#switch-menu:popover-open').count() && await page.locator('.live').count(), 'nothing moves while the menu is open');
+  await page.keyboard.press('Escape');
+  await opened('/#/tub/notes', 'The dashboard takes over again');
 
   await launch('home', studio, true);
-  await title('notes');
-  await route('direct');
-  assert.equal((await read()).dashboard, undefined);
+  await opened('/#/tub/notes', 'Restart returns to the last tub');
   await click('fleet');
   await title('Machines');
   await page.locator('.app-chip').first().waitFor();
@@ -141,9 +152,9 @@ try {
   await page.keyboard.type('note');
   await shot('palette');
   await page.keyboard.press('Enter');
-  await title('notes');
+  await opened('/#/tub/notes', 'Search opens the tub');
   await launch('home', studio, true);
-  await title('notes');
+  await opened('/#/tub/notes', 'Restart returns to it');
   console.log('Restart returned to the last app. Search reached it from Fleet.');
 
   // Another computer, signed in to the same account, with no direct route.

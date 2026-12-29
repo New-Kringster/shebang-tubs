@@ -33,7 +33,6 @@ for (const name of [
   'fleetAccess',
   'local',
   'dashboard',
-  'openTub',
   'section',
   'peek',
   'remember',

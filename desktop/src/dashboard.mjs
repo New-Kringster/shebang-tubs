@@ -1,11 +1,12 @@
 import { app, dialog, net, WebContentsView } from 'electron';
 import { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { approvalPage } from '../ui/assets/remote-page.mjs';
 import { WebAssets } from '../ui/assets/web.mjs';
 import { dashboardOrigin } from './common.mjs';
 import { desktopTools } from '../ui/assets/desktop-tools.js';
-import { dashboardBounds, workspaceNavigation } from './workspace.mjs';
+import { dashboardBounds, placeOf, workspaceNavigation } from './workspace.mjs';
 
 export const isolated = {
   sandbox: true,
@@ -94,8 +95,9 @@ async function localDashboard(wc, origin, failed) {
 // One native child view. The surrounding workspace is the only renderer
 // with a Desktop bridge. Neither navigation nor resizing can cover it.
 export class Dashboard {
-  constructor(win, changed, open, confirm, choose, closed, stepChanged) {
+  constructor(win, changed, open, confirm, choose, closed, stepChanged, moved) {
     this.win = win;
+    this.moved = moved;
     this.choose = choose;
     this.closed = closed;
     this.stepChanged = stepChanged;
@@ -107,7 +109,10 @@ export class Dashboard {
   layout() {
     if (!this.view) return;
     const [width, height] = this.win.getContentSize();
-    this.view.setBounds(dashboardBounds(width, height, this.expanded));
+    const bounds = dashboardBounds(width, height, this.expanded);
+    // A page that can't be seen at all draws nothing. One that is opening
+    // does so beside the window, but for its empty first pixel.
+    this.view.setBounds(this.state?.loading ? { ...bounds, x: width - 1 } : bounds);
   }
   // Keep the actual document, including forms, downloads and terminals,
   // while working elsewhere in this window. 'sheet' pauses nearby offers.
@@ -132,8 +137,13 @@ export class Dashboard {
     this.frozen = on && Symbol();
     if (!on) return void view.setVisible(true);
     const turn = this.frozen;
-    const image = await view.webContents.capturePage().catch(() => undefined);
-    if (this.frozen !== turn || this.view !== view || this.parked) return;
+    let image;
+    // A page that has only just opened may have nothing painted yet.
+    for (let tries = 0; tries < 5 && (!image || image.isEmpty()); tries++) {
+      if (tries) await delay(60);
+      image = await view.webContents.capturePage().catch(() => undefined);
+      if (this.frozen !== turn || this.view !== view || this.parked) return;
+    }
     view.setVisible(false);
     if (!image || image.isEmpty()) return;
     const scaleFactor = Math.max(...image.getScaleFactors());
@@ -142,6 +152,11 @@ export class Dashboard {
     // Electron counts either in points or in pixels, by version. The bytes decide.
     const ratio = Math.sqrt(pixels.length / 4 / (width * height));
     return { width: Math.round(width * ratio), height: Math.round(height * ratio), pixels };
+  }
+  // Where a person is in the open dashboard.
+  get place() {
+    const wc = this.view?.webContents, url = wc && !wc.isDestroyed() && webURL(wc.getURL());
+    return url && url.origin === this.state?.origin ? placeOf(url) : undefined;
   }
   navigate(id, key, tub) {
     if (!this.view || this.state?.id !== id || this.state.failed || this.state.loading) return false;
@@ -203,7 +218,6 @@ export class Dashboard {
     this.view = view;
     this.state = { id, origin, loading: true };
     view.setBackgroundColor('#000000');
-    view.setVisible(false);
     this.layout();
     this.win.contentView.addChildView(view);
 
@@ -332,6 +346,21 @@ export class Dashboard {
       this.closed?.(id);
       if (!this.cancelLeave) this.changed();
     });
+    // The new page takes the place of the last one once it has something to
+    // show, or after a moment when its machine is slow to answer.
+    let drawn = false, slow;
+    const reveal = () => {
+      if (drawn || !active() || this.state.failed) return;
+      drawn = true;
+      delete this.state.loading;
+      this.changed();
+      // A menu that is open over this space stays usable.
+      if (this.parked || this.held) view.setVisible(false);
+      else wc.focus();
+      this.layout();
+    };
+    wc.once('destroyed', () => clearTimeout(slow));
+    wc.ipc.on('workspace-ready', event => { if (trustedFrame(event)) reveal(); });
     const failed = () => {
       if (!active()) return;
       view.setVisible(false);
@@ -339,6 +368,9 @@ export class Dashboard {
       this.changed();
     };
     wc.on('render-process-gone', failed);
+    wc.on('did-navigate-in-page', (_event, _target, main) => {
+      if (main && home() && !this.parked && this.place) this.moved?.(id, this.place);
+    });
     if (owned) wc.on('did-navigate-in-page', (_event, target, main) => {
       if (!main || !active() || !home()) return;
       const match = /^#\/welcome\/([1-7])$/.exec(webURL(target)?.hash);
@@ -351,14 +383,14 @@ export class Dashboard {
       if (!active()) return;
       const current = webURL(url);
       if (!current) return failed();
-      this.state = { id, origin: current.origin, away: current.origin !== origin };
+      this.state = { id, origin: current.origin, away: current.origin !== origin,
+        aside: current.origin !== origin || current.pathname !== '/', ...(drawn ? {} : { loading: true }) };
+      if (home() && !this.parked && this.place) this.moved?.(id, this.place);
       this.changed();
-      if (!this.parked) {
-        // A menu that is open over this space stays usable.
-        if (this.held) return;
-        view.setVisible(true);
-        wc.focus();
-      }
+      if (!drawn) return void (this.state.aside ? reveal() : slow ??= setTimeout(reveal, 1500));
+      if (this.parked || this.held) return;
+      view.setVisible(true);
+      wc.focus();
     });
     void localDashboard(wc, origin, failed).then(() => {
       if (active()) return wc.loadURL(origin + path);

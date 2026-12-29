@@ -7,7 +7,7 @@ import { readable } from './readings.js';
 // opens this menu to change it, or to look at every machine at once.
 export function switcher({ api, esc, icon, live, getState, viewing, embedded }) {
   const menu = document.querySelector('#switch-menu'), still = document.querySelector('#still');
-  let shown = false, dismissed = false, choosing = false, holding, turn = 0;
+  let shown = false, dismissed = false, choosing = false, holding, held = false, turn = 0;
   const percent = peak => peak ? Math.round(peak.value * 100) + '%' : '';
 
   function picker() {
@@ -53,7 +53,9 @@ export function switcher({ api, esc, icon, live, getState, viewing, embedded }) 
   }
   // The machine in the picture may no longer be seen.
   function withdraw(all) {
-    if (holding && (all || embedded()?.id !== holding || !readable(getState().machines.find(m => m.id === holding)))) wipe();
+    if (!holding || !all && readable(getState().machines.find(m => m.id === holding)) && (embedded()?.id === holding || embedded()?.loading)) return;
+    wipe();
+    if (!shown) holding = undefined;
   }
   async function open() {
     // Pressing the mark again has already closed the menu.
@@ -62,6 +64,7 @@ export function switcher({ api, esc, icon, live, getState, viewing, embedded }) 
     choosing = false;
     if (embedded()) {
       holding = embedded().id;
+      held = true;
       await backdrop();
     }
     menu.innerHTML = draw();
@@ -71,9 +74,12 @@ export function switcher({ api, esc, icon, live, getState, viewing, embedded }) 
   }
   // Called once a choice has been acted on, or when nothing was chosen.
   function settle() {
-    wipe();
     // Also after moving on, or the next page would stay hidden behind it.
-    if (holding) void api.peek(false);
+    if (held) void api.peek(false);
+    held = false;
+    // The picture stays until the page of the next machine has drawn.
+    if (holding && embedded()?.loading) return;
+    wipe();
     holding = undefined;
   }
   document.addEventListener('pointerdown', event => { dismissed = shown && !!event.target.closest?.('#machine-switcher'); }, true);

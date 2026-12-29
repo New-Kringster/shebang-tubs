@@ -37,6 +37,13 @@ async function until(test, label) {
   for (let i = 0; i < 200; i++) { if (await test()) return; await delay(75); }
   assert.fail(label);
 }
+// The page of the machine on screen, as its own document has it.
+const dash = () => Promise.race([delay(1500), win.evaluate(async w => {
+  const view = w.contentView.children.find(v => v.webContents?.getURL().startsWith('http')), wc = view?.webContents;
+  if (!wc || !view.getVisible() || wc.isLoadingMainFrame()) return;
+  return { url: wc.getURL(), text: await wc.executeJavaScript('document.querySelector("main")?.innerText') };
+})]);
+const opened = (m, path, label) => until(async () => { const now = await dash(); return now?.text?.length > 10 && now.url === m.url + path; }, label);
 const sizes = [[390, 844, '-phone'], [760, 1024, '-window'], [1440, 900, '-wide'], [1120, 790, '']];
 async function shot(name) {
   for (const [width, height, suffix] of sizes) {
@@ -83,7 +90,7 @@ try {
     await page.locator('#attach [name=origin]').fill(m.url);
     await page.getByRole('button', { name: 'Open dashboard' }).click();
     await until(async () => (await read()).machines.find(r => r.origin === m.url)?.direct, 'Sign in to ' + m.url);
-    await page.locator('.live.overview').waitFor();
+    await opened(m, '/', 'Its own dashboard is what opened');
     await click('fleet');
     await title('Machines');
   }
@@ -108,18 +115,30 @@ try {
   await page.screenshot({ path: join(out, 'menu.png') });
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await page.locator('.overview[data-scope=machine]').waitFor();
+  // One machine is its own dashboard, in this window and with this rail.
+  await opened(made.studio, '/', 'studio opens on its own overview');
   assert.equal(await viewing(), 'studio');
-  await page.locator('.glance .line').first().waitFor({ state: 'attached' });
-  await shot('overview-machine');
+  assert.equal(await page.locator('.live').count(), 0, 'nothing of it is drawn twice');
+  await page.locator('nav [data-nav=overview][aria-current]').waitFor();
+  await windowShot(win, join(out, 'overview-machine.png'));
+  await click('go-tubs');
+  await opened(made.studio, '/#/tubs', 'Tubs is its own page');
+  await page.locator('nav [data-nav=tubs][aria-current]').waitFor();
+  await windowShot(win, join(out, 'tubs-machine.png'));
+  // Another machine opens on the same page.
+  await pick('cloud');
+  await opened(made.cloud, '/#/tubs', 'cloud opens on Tubs too');
+  assert.equal(await viewing(), 'cloud');
 
   // Opening a tub from the fleet moves the switcher to its machine and back.
   await pick('Fleet');
+  await title('Tubs');
+  await click('go-overview');
   await page.locator('.overview[data-scope=fleet]').waitFor();
   await page.locator('.quick-tub[title="photos on nas"]').click();
-  await title('photos');
+  await opened(made.nas, '/#/tub/photos', 'the tub opens on the machine it runs on');
   assert.equal(await viewing(), 'nas');
-  await shot('app');
+  await windowShot(win, join(out, 'app.png'));
   await click('go-back');
   await page.locator('.overview[data-scope=fleet]').waitFor();
   assert.equal(await viewing(), 'Fleet');
@@ -163,14 +182,9 @@ try {
   await page.screenshot({ path: join(out, 'settings-refused.png'), fullPage: true });
   made.nas.refuse = undefined;
 
-  // The same page for one machine.
+  // For one machine they are its own, with the menu over a still picture.
   await pick('cloud');
-  await until(async () => await viewing() === 'cloud' && await page.locator('[data-part=disks] [role=switch][aria-checked=false]').count(), 'Settings for one machine');
-  await shot('settings-machine');
-
-  // Its own dashboard, with the menu over a still picture of it.
-  await page.getByRole('button', { name: 'Everything else on cloud' }).click();
-  await until(async () => (await read()).dashboard?.navigation, 'The full settings open');
+  await opened(made.cloud, '/#/settings', 'The settings of one machine are its own');
   assert.equal(await viewing(), 'cloud');
   await windowShot(win, join(out, 'section.png'));
   await page.locator('#machine-switcher').click();
@@ -180,7 +194,8 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('#still').waitFor({ state: 'hidden' });
   await pick('studio');
-  await until(async () => await viewing() === 'studio' && await page.locator('.settings-page, .overview').count(), 'The menu leaves the dashboard');
+  await opened(made.studio, '/#/settings', 'The menu changes the machine');
+  assert.equal(await viewing(), 'studio');
 
   // Signed in and linked, the fleet picks its own leader. A person can name
   // another, and one that goes offline is replaced without being asked.
@@ -233,9 +248,12 @@ try {
   await shot('overview-offline');
   made.nas.away = false;
   await click('scope', (await read()).machines.find(m => m.name === 'cloud').id);
+  await opened(made.cloud, '/', 'A machine in Fleet opens its dashboard');
+  await click('go-mesh');
+  await opened(made.cloud, '/#/fleet', 'Its network');
   await launch('home');
-  await page.locator('.overview[data-scope=machine]').waitFor();
-  assert.equal(await viewing(), 'cloud', 'the next start returns to the same machine');
+  await opened(made.cloud, '/#/fleet', 'the next start returns to the same page');
+  assert.equal(await viewing(), 'cloud');
   assert.deepEqual(errors, []);
   console.log('One dashboard for every machine, one switcher and shared settings passed.');
 } catch (error) {

@@ -21,6 +21,7 @@ import { AccountStore, SessionExpired } from './account-store.mjs';
 import { Nearby } from './nearby.mjs';
 import { PairOffer } from './offer.mjs';
 import { Pairing } from './pairing.mjs';
+import { pathOf } from './workspace.mjs';
 
 const here = import.meta.dirname;
 const entry = pathToFileURL(join(here, '../ui/index.html')).href;
@@ -208,7 +209,7 @@ export async function run({
       machine.setupStep = step;
       persist();
     }
-  });
+  }, (id, place) => continueAt({ id, ...place }));
   let stopWatching, expiry, quietUntil = 0;
   function background(patch) {
     if (!win.isDestroyed()) win.webContents.send('background', patch);
@@ -274,8 +275,6 @@ export async function run({
           details.statusCode >= 200 && details.statusCode < 300 && machine.setupStep) {
         delete machine.setupStep;
         persist();
-        // The guide is done. Show the apps on the machine's own page.
-        if (dashboard.state?.id === machine.id && !dashboard.parked && !win.isDestroyed()) win.webContents.send('choose', 'open', machine.id);
         return;
       }
       if (details.url !== machine.origin + '/v1/session' || details.statusCode >= 300) return;
@@ -779,6 +778,12 @@ export async function run({
       role: 'leader' });
     background({ computer, desktopMode });
   }
+  // Where to pick up next time.
+  function continueAt(last) {
+    if (quitting || JSON.stringify(last) === JSON.stringify(data.lastView)) return;
+    data.lastView = last;
+    persist();
+  }
   const actions = {
     // A native screen. Moving to one never touches the open dashboard.
     watch({ slot, id, query, range }) {
@@ -790,10 +795,7 @@ export async function run({
       check(['overview', 'tubs', 'settings', 'app', 'fleet'].includes(page));
       if (id !== 'fleet') fleet.row(id);
       check(page !== 'app' || id !== 'fleet' && /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(name));
-      const last = { id, page, ...(page === 'app' ? { name } : {}) };
-      if (JSON.stringify(last) === JSON.stringify(data.lastView)) return;
-      data.lastView = last;
-      persist();
+      continueAt({ id, page, ...(page === 'app' ? { name } : {}) });
     },
     shared(scope) {
       return readShared(fleet, scope);
@@ -811,13 +813,15 @@ export async function run({
     async peek(open) {
       return dashboard.freeze(open === true);
     },
-    section({ id, key }) {
-      const row = fleet.row(id);
-      check(row.origin && ['tubs', 'settings', 'mesh', 'cdn'].includes(key));
+    // A page of one machine's own dashboard, or a tub in it.
+    section({ id, page, name }) {
+      const row = fleet.row(id), path = pathOf(page, name);
+      check(row.origin && path, 'This page can’t be opened from here right now.');
       // Coming back to the page that is already open keeps what was started there.
-      const back = dashboard.parked && dashboard.state?.id === id && dashboard.state.navigation?.current === key;
-      if (dashboard.navigate(id, back ? 'resume' : key)) return true;
-      return actions.dashboard(id, '/#/' + { tubs: 'tubs', settings: 'settings', mesh: 'fleet', cdn: 'settings' }[key]);
+      const same = page === 'app' ? dashboard.place?.name === name : dashboard.state?.navigation?.current === page;
+      const back = dashboard.parked && dashboard.state?.id === id && same;
+      if (dashboard.navigate(id, back ? 'resume' : page === 'app' ? 'tubs' : page, name)) return true;
+      return actions.dashboard(id, page === 'overview' && welcomePath(row) || path);
     },
     async openLink({ id, url }) {
       check(live.allows(id, url), 'This address is no longer listed.');
@@ -963,14 +967,13 @@ export async function run({
       persist();
       return actions.dashboard(row.id);
     },
-    async resumeHere(full) {
+    async resumeHere() {
       const machine = ownMachine();
       check(machine && computer?.stage === 'running' && computer.desktop);
       const methods = await node.methods();
       if (methods.desktop) await localSession(machine);
       else computer = { ...computer, desktop: false };
       await fleet.inspect({ ...machine }, true);
-      if (!full && computer.desktop && !welcomePath(machine)) return 'native';
       return actions.dashboard(machine.id, welcomePath(machine) || '/');
     },
     async updateHere() {
@@ -1292,12 +1295,6 @@ export async function run({
         'This service is no longer running. Refresh the list.',
       );
       return actions.dashboard(id, '/#/tub/' + name + '/console', service);
-    },
-    openTub({ id, name }) {
-      const row = fleet.row(id);
-      check(row.origin && typeof name === 'string' && /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(name), 'This tub can’t be opened from here right now.');
-      if (dashboard.navigate(id, 'tubs', name)) return true;
-      return actions.dashboard(id, '/#/tub/' + encodeURIComponent(name));
     },
     async dashboard(id, path, service) {
       if (id === ownMachine()?.id && computer?.linkError) { pendingLink = undefined; delete computer.linkError; }

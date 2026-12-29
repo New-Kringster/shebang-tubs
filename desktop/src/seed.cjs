@@ -29,6 +29,14 @@ if (process.isMainFrame) {
       }
       // Project the available actions of this instance into the single,
       // trusted rail. Keep tubd's own handlers and route guards authoritative.
+      const main = document.querySelector('main'), drawn = () => !main?.querySelector(':scope > .loading');
+      const drawing = new MutationObserver(() => {
+        if (!drawn()) return;
+        drawing.disconnect();
+        ipcRenderer.send('workspace-ready');
+      });
+      if (drawn()) ipcRenderer.send('workspace-ready');
+      else drawing.observe(main, { childList: true });
       const nav = document.querySelector('.workspace > nav.nav');
       if (!nav?.querySelector('[data-nav=overview]') || !nav.querySelector('[data-nav=tubs]')) return;
       const controls = {

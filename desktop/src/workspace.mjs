@@ -15,6 +15,25 @@ export function workspaceNavigation(value) {
   return { keys, current, unread, failed: !!unread && value.failed === true };
 }
 
+// Where each section starts in a machine's dashboard.
+const sections = new Map([['tubs', 'tubs'], ['templates', 'tubs'], ['project', 'tubs'], ['core', 'tubs'], ['cdn', 'cdn'], ['fleet', 'mesh'], ['settings', 'settings']]);
+const starts = { overview: '/', tubs: '/#/tubs', cdn: '/#/cdn', mesh: '/#/fleet', settings: '/#/settings' };
+const tubName = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
+export function pathOf(page, name) {
+  if (page === 'app') return typeof name === 'string' && tubName.test(name) ? '/#/tub/' + name : undefined;
+  return Object.hasOwn(starts, page) ? starts[page] : undefined;
+}
+// The page to return to next time. Nothing for what is only passed through,
+// such as setup, an approval or a sign-in.
+export function placeOf(url) {
+  const { pathname, hash } = new URL(url);
+  if (pathname !== '/') return;
+  const [, section = '', name = ''] = hash.split('?')[0].split('/');
+  if (['welcome', 'ask', 'approve', 'connect'].includes(section)) return;
+  if (section === 'tub') return tubName.test(name) ? { page: 'app', name } : undefined;
+  return { page: sections.get(section) ?? 'overview' };
+}
+
 // CSS pixels in the shell at its fixed zoom. Reserve the entire rail here so
 // a machine can never draw over the picker or the native controls.
 export function dashboardBounds(width, height, expanded = false) {
