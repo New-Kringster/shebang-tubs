@@ -164,27 +164,18 @@ test('direct counts are read once per short window, never by running a remote ac
   assert.equal(fleet.row(id).status, 'Sign in');
 });
 
-test('a deployment and a visit to the dashboard invalidate just the affected count', async t => {
-  let tubs = [], lists = 0, writes = 0;
+test('a visit to the dashboard invalidates just the affected count', async t => {
+  let tubs = [{ name: 'garden', services: [{ state: 'running' }] }], lists = 0;
   const origin = await fixture(t, (req, res) => {
+    assert.equal(req.method, 'GET');
     if (req.url === '/v1/instance') return res.end('{"name":"studio"}');
-    if (req.url === '/v1/tubs' && req.method === 'GET') {
-      lists++;
-      return res.end(JSON.stringify(tubs));
-    }
     if (req.url === '/v1/stats?machine=1') return res.end('{}');
-    assert.equal(req.method, 'PUT');
-    assert.equal(req.url, '/v1/tubs/garden');
-    writes++;
-    tubs = [{ name: 'garden', services: [{ state: 'running' }] }];
-    req.resume();
-    res.end('{}');
+    assert.equal(req.url, '/v1/tubs');
+    lists++;
+    res.end(JSON.stringify(tubs));
   });
   const fleet = new Fleet([], () => {}, async () => 'tubd_session=ok');
   const id = fleet.attach(origin);
-  await fleet.refreshDirect(true);
-  assert.deepEqual(fleet.row(id).tubs, []);
-  await fleet.upload(id, 'garden', Buffer.from('test'));
   await fleet.refreshDirect(true);
   assert.deepEqual(fleet.row(id).tubs, [{ name: 'garden', state: 'running' }]);
   tubs = [];
@@ -192,8 +183,7 @@ test('a deployment and a visit to the dashboard invalidate just the affected cou
   fleet.invalidateList(id);
   await Promise.all([inFlight, fleet.refreshDirect(true), fleet.refreshDirect(true)]);
   assert.deepEqual(fleet.row(id).tubs, []);
-  assert.equal(lists, 3);
-  assert.equal(writes, 1);
+  assert.equal(lists, 2);
 });
 
 test('an earlier list cannot restore stale controls after switching dashboards', async t => {
@@ -225,38 +215,30 @@ test('an earlier list cannot restore stale controls after switching dashboards',
   assert.equal(lists, 3);
 });
 
-test('a waiting deployment rechecks the reviewed destination and a lost reply only triggers a read', async t => {
-  const waiting = Promise.withResolvers(), release = Promise.withResolvers();
-  let probes = 0, writes = 0;
-  const origin = await fixture(t, async (req, res) => {
-    if (req.method === 'PUT') {
+test('a stop rechecks the machine first and a lost reply only triggers a read', async t => {
+  let name = 'studio', writes = 0;
+  const origin = await fixture(t, (req, res) => {
+    if (req.method === 'POST') {
+      assert.equal(req.url, '/v1/tubs/garden/stop');
       writes++;
       req.resume();
-      res.destroy();
-      return;
+      return res.destroy();
     }
-    if (req.url === '/v1/tubs') return res.end(writes ? '[{"name":"garden","state":"running"}]' : '[]');
-    if (++probes === 2) {
-      waiting.resolve();
-      await release.promise;
-    }
-    res.end(JSON.stringify({ name: probes === 1 ? 'studio' : 'replacement' }));
+    if (req.url === '/v1/tubs') return res.end(JSON.stringify([{ name: 'garden', state: writes ? 'stopped' : 'running' }]));
+    res.end(JSON.stringify({ name }));
   });
   const fleet = new Fleet([], () => {}, async () => 'tubd_session=ok');
   const id = fleet.attach(origin);
   await fleet.refreshDirect(true);
-  const old = fleet.refreshDirect(false);
-  await waiting.promise;
-  const upload = fleet.upload(id, 'garden', Buffer.from('test'));
-  release.resolve();
-  await old;
-  await assert.rejects(upload, /identity changed/);
+  name = 'replacement';
+  await assert.rejects(fleet.action({ id, op: 'stop', name: 'garden' }), /different machine/);
   assert.equal(writes, 0);
-  await assert.rejects(fleet.upload(id, 'garden', Buffer.from('new review')), /unconfirmed/);
+  await fleet.refreshDirect(true);
+  await assert.rejects(fleet.action({ id, op: 'stop', name: 'garden' }), /Couldn’t confirm whether garden stopped/);
   assert.equal(fleet.row(id).tubs, undefined);
   await fleet.refreshDirect(true);
   assert.equal(writes, 1);
-  assert.equal(fleet.row(id).tubs[0].name, 'garden');
+  assert.equal(fleet.row(id).tubs[0].state, 'stopped');
 });
 
 test('recognizes existing setup images only via local Docker metadata and rejects remote engines', async t => {

@@ -140,57 +140,11 @@ try {
   await page.getByRole('button', { name: 'Back to notes' }).click();
   await title('notes');
 
-  // Terminals and deploying.
+  // Terminals.
   await click('go-terminal').catch(() => page.locator('[data-key=terminal]:visible').first().click());
   await title('Terminal');
   await shot('terminal');
   assert(!(await page.locator('main').innerText()).includes('direct dashboard'));
-
-  // A project from this computer to the machine that is away. The review says
-  // it is new, and it stays that way or nothing is sent.
-  const project = join(f.root, 'tides'), sent = [];
-  await mkdir(project);
-  await writeFile(join(project, 'index.html'), '<h1>Tides</h1>');
-  await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ filePaths: [folder] }); }, project);
-  made.nas.extra = async (req, res, url) => {
-    if (req.method !== 'PUT' || url.pathname !== '/v1/tubs/tides') return false;
-    let size = 0;
-    for await (const part of req) size += part.length;
-    if (req.headers['if-none-match'] === '*') { res.writeHead(412).end('{}'); return true; }
-    sent.push([size, req.headers['if-none-match']]);
-    res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
-    return true;
-  };
-  await pick('nas');
-  await click('dev');
-  await click('open-folder');
-  await title('tides');
-  assert.equal(await page.inputValue('#target'), nas.id, 'The machine being looked at');
-  await click('review');
-  await title('Review deployment');
-  assert.match(await page.locator('main').innerText(), /adds a new tub to nas/);
-  await shot('review');
-  await click('deploy');
-  // The name is taken by a folder that is no tub: another name, not an update.
-  await page.locator('#notice.error').filter({ hasText: 'isn’t a tub. Nothing was changed' }).waitFor();
-  assert.equal(await page.locator('[data-key=deploy]').count(), 0);
-  await shot('review-folder');
-  await click('review');
-  await title('Review deployment');
-  extra.push(['tides', 'running', '#4d9de0', 'waves']);
-  await click('deploy');
-  await page.locator('.deploy-taken').filter({ hasText: 'Nothing was changed' }).waitFor();
-  assert.match(await page.locator('main').innerText(), /updates and restarts tides on nas/);
-  await page.getByRole('button', { name: 'Update and restart tides' }).waitFor();
-  assert.equal(sent.length, 0);
-  await shot('review-taken');
-  await click('deploy');
-  await title('tides');
-  assert.equal(await page.locator('#notice.error').count(), 0);
-  assert.match(await page.locator('#machine-switcher').innerText(), /nas/);
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0][1], undefined, 'An update, as the button said');
-  console.log('A project was deployed to the machine that is away, once and as reviewed.');
 
   // Off on the machine: gone here within moments, and says so. What it told
   // before is gone from the switcher too, on any page.
@@ -267,7 +221,7 @@ try {
   await again('studio');
 
   await machines();
-  // A question about it, its access page and a review for it end with it.
+  // A question about it, and its access page end with it.
   await page.locator(`[data-machine="${studioId}"] [data-key=details]`).click().catch(() => {});
   await page.locator(`[data-machine="${studioId}"] [data-key=access]`).click();
   await title('Remote control');
@@ -280,26 +234,17 @@ try {
   await again('studio');
   await title('Remote control');
   await page.locator('[data-key=revoke-access]').waitFor();
-  await pick('studio');
-  await click('dev');
-  await title('tides');
-  await page.selectOption('#target', studioId);
-  await click('review');
-  await title('Review deployment');
-  await off();
-  await title('tides');
-  assert.match(await page.locator('#target option:checked').innerText(), /studio · Unavailable/);
-  assert.equal((await read()).review, null);
-  await shot('review-gone');
-  await again('studio');
   // A message that is still open holds nothing back, and stays.
-  await page.locator('#target option:checked:not([disabled])').waitFor({ state: 'attached' });
-  await app.evaluate(({ dialog }) => { dialog.showOpenDialog = async () => ({ filePaths: ['/nowhere/at-all'] }); });
-  await click('open-folder');
+  await click('account');
+  await app.evaluate(({ shell }) => { shell.openExternal = async () => { throw Error('No browser'); }; });
+  await click('portal');
   await page.locator('#notice.error').waitFor();
   const said = await page.locator('#notice.error').innerText();
   await off();
-  await page.locator('#target option:checked[disabled]').waitFor({ state: 'attached' });
+  await until(async () => (await row('studio'))?.status === 'Disabled', 'studio is off');
+  await page.locator('#machine-switcher').click();
+  await page.locator('#switch-menu:popover-open [role=menuitemradio]').filter({ hasText: 'studio' }).filter({ hasNotText: '%' }).waitFor();
+  await page.keyboard.press('Escape');
   assert.equal(await page.locator('#notice.error').innerText(), said);
   await again('studio');
   await pick('Fleet').catch(() => {});

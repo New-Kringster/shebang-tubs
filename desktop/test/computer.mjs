@@ -7,6 +7,7 @@ import { join, resolve, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { _electron } from 'playwright-core';
+import { zipSync } from 'fflate';
 import { windowShot } from './window-shot.mjs';
 import { LocalNode } from '../src/local-node.mjs';
 import { disposableEngine } from './engine-fixture.mjs';
@@ -51,7 +52,7 @@ async function dashboard() {
     if (dashboard) {
       await dashboard.locator('[data-nav=tubs]').first().waitFor({ state: 'attached', timeout: 12000 });
       assert.equal(await dashboard.evaluate(() => typeof window.desktop), 'undefined');
-      assert(!await dashboard.locator('[data-nav=fleet], [data-nav=dev]').count());
+      assert(!await dashboard.locator('[data-nav=terminal], [data-nav=defaults]').count());
       return dashboard;
     }
     await delay(100);
@@ -80,14 +81,13 @@ const choose = async mode => {
   await page.check('[name=mode][value=' + mode + ']');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
 };
-// Exercise the packaged Develop → Fleet → Terminal path without a hosted
-// identity, non-local Docker or an interactive file picker.
-async function deployHere(node, id) {
+// A tub deployed by an agent shows up in the packaged app by itself.
+async function deployHere(node) {
   await node.connect();
   const { token } = await node.login();
-  const request = (path, method, body) => fetch(node.origin + '/v1/' + path, {
+  const request = (path, method, body, type = 'application/json') => fetch(node.origin + '/v1/' + path, {
     method, body, redirect: 'error', signal: AbortSignal.timeout(30000),
-    headers: { cookie: 'tubd_session=' + token, 'x-tubd-csrf': '1', 'content-type': 'application/json' },
+    headers: { cookie: 'tubd_session=' + token, 'x-tubd-csrf': '1', 'content-type': type },
   });
   // This disposable app checks navigation, not host storage. Avoid creating
   // a host systemd mount and remove the tub through the owner API on failure.
@@ -95,51 +95,23 @@ async function deployHere(node, id) {
   assert(setting.ok);
   assert.equal((await setting.json()).on, false);
   try {
-    await exerciseDeploy(node, id);
+    await exerciseDeploy(node, request);
   } finally {
     const response = await request('tubs/garden?confirm=garden', 'DELETE');
     assert(response.ok || response.status === 404, 'clean up the test deployment');
   }
 }
-async function exerciseDeploy(node, id) {
-  const folder = join(profile, 'garden');
-  await mkdir(folder);
-  const compose = join(folder, 'compose.yaml');
-  const contents = [
-    'services:',
-    '  gardener:',
-    '    image: alpine:3',
-    '    command: ["sleep", "600"]',
-    '    stop_grace_period: 1s',
-    '',
-  ].join('\n');
-  await writeFile(compose, contents);
-  await app.evaluate(({ dialog }, folder) => {
-    dialog.showOpenDialog = async () => ({ filePaths: [folder] });
-    dialog.showMessageBox = async () => { throw Error('The review is the confirmation'); };
-  }, folder);
-  await click('dev');
-  await click('open-folder');
-  await get('review').waitFor();
-  assert.equal(await page.inputValue('#target'), id, 'the private local controller is selected');
-  assert.match(await page.locator('#target option:checked').textContent(), /^This computer · /);
-  await click('review');
-  await get('deploy').waitFor();
-  await page.getByText(node.origin, { exact: true }).waitFor();
-  await writeFile(compose, 'services: {}\n');
-  await win.evaluate(w => w.setContentSize(360, 550));
-  await page.waitForFunction(() => innerWidth === 360);
-  await click('deploy');
-  // Deploying goes straight to the new tub's own page.
-  await page.getByRole('heading', { name: 'garden', exact: true }).waitFor({ timeout: 35000 });
-  await page.screenshot({ path: '.shots/computer-deployed-compact.png' });
-  await shots('computer-deployed');
-  await page.locator('[data-key=openTub]:visible, [data-key=app-open]:visible').first().click();
+async function exerciseDeploy(node, request) {
+  const compose = 'services:\n  gardener:\n    image: alpine:3\n    command: ["sleep", "600"]\n    stop_grace_period: 1s\n';
+  const sent = await request('tubs/garden', 'PUT', zipSync({ 'compose.yaml': Buffer.from(compose) }), 'application/zip');
+  assert(sent.ok, 'the test tub is deployed');
+  await click('go-overview');
   await native();
-  await page.locator('.quick-tub[title=garden] [data-state=running], .quick-tub[title=garden]').first().waitFor({ timeout: 30000 });
+  await page.locator('.quick-tub[title=garden]').waitFor({ timeout: 30000 });
   await shots('computer-native-garden');
   await click('fleet');
-  await page.locator('.app-chip').filter({ hasText: 'garden' }).waitFor();
+  // Machines reads its app lists at most every 30 seconds.
+  await page.locator('.app-chip').filter({ hasText: 'garden' }).waitFor({ timeout: 45000 });
   const project = 'desk-' + node.record.key.slice(0, 12) + '-garden';
   const cid = await node.run(['ps', '-q', '--filter', 'label=com.docker.compose.project=' + project]);
   assert.match(cid, /^[a-f0-9]{12}$/);
@@ -147,7 +119,7 @@ async function exerciseDeploy(node, id) {
   await click('terminal');
   await page.getByText('gardener', { exact: true }).waitFor();
   await click('fleet');
-  console.log('Reviewed files deployed on this computer. Fleet and Terminal picked up the running tub automatically');
+  console.log('A tub deployed on this computer appeared in Overview, Machines and Terminal by itself');
 }
 async function shots(name, native = false) {
   const portrait = process.platform === 'linux' ? [1080, 1920] : [800, 1000];
@@ -281,7 +253,7 @@ try {
   await welcome(3, 'Web addresses', 'web');
   await first.locator('.web-choice').first().waitFor();
   await first.locator('.web-choice').last().click();
-  await first.locator('.web-choice[aria-pressed=true]').filter({ hasText: /don't have a domain/ }).waitFor();
+  await first.locator('.web-choice[aria-pressed=true]').filter({ hasText: /don’t have a domain/ }).waitFor();
   await shots('computer-local', true);
   await click('fleet');
   assert.equal(await allSettings(), first, 'A visit to Fleet preserves the setup document');
@@ -293,7 +265,7 @@ try {
   await launch();
   first = await dashboard();
   await first.waitForURL('**/#/welcome/3', { timeout: 16000 });
-  await first.locator('.web-choice[aria-pressed=true]').filter({ hasText: /don't have a domain/ }).waitFor();
+  await first.locator('.web-choice[aria-pressed=true]').filter({ hasText: /don’t have a domain/ }).waitFor();
   assert.equal(new LocalNode({ profile, context }).record.key, node.record.key);
   console.log('Full Tubs kept the private machine, identity and Web addresses step after restart');
   await nextStep();
@@ -381,7 +353,7 @@ try {
   assert.equal(await page.locator('#sshStart').count(), 0);
   await shots('computer-terminal');
   await click('fleet');
-  if (withProject) await deployHere(node, saved.machines[0].id);
+  if (withProject) await deployHere(node);
   await click('defaults');
   await click('change-mode');
   await choose('remote');

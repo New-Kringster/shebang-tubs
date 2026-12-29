@@ -28,7 +28,7 @@ await cp(source, bundle, {
 });
 await rm(join(resources, 'default_app.asar'), { force: true });
 await mkdir(root);
-for (const path of ['src', 'ui', 'package.json', 'node_modules/yaml', 'node_modules/fflate', 'node_modules/ws']) {
+for (const path of ['src', 'ui', 'package.json', 'node_modules/ws']) {
   await copy(path, join(root, path));
 }
 await copy('../LICENSE', join(root, 'LICENSE'));

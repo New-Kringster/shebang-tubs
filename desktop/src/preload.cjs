@@ -3,7 +3,6 @@ const desktop = {};
 for (const name of [
   'read',
   'desktopSetup',
-  'agentBrief',
   'save',
   'refresh',
   'startHere',
@@ -51,11 +50,6 @@ for (const name of [
   'watch',
   'openLink',
   'remove',
-  'project',
-  'folder',
-  'preview',
-  'review',
-  'deploy',
 ])
   desktop[name] = (value) => ipcRenderer.invoke('desktop', name, value);
 desktop.subscribe = (callback) => ipcRenderer.on('changed', (_, state) => callback(state));

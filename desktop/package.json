@@ -2,7 +2,7 @@
   "name": "shebang-tubs-desktop",
   "productName": "Tubs Desktop",
   "version": "0.6.0",
-  "description": "Set up Tubs machines and develop locally",
+  "description": "Set up and manage Tubs machines",
   "author": "Braven Chiam",
   "license": "MIT",
   "private": true,
@@ -19,11 +19,10 @@
     "package": "npm run assets && node tools/package.mjs"
   },
   "dependencies": {
-    "fflate": "0.8.4",
-    "ws": "8.23.2",
-    "yaml": "2.9.1"
+    "ws": "8.23.2"
   },
   "devDependencies": {
+    "fflate": "0.8.4",
     "lucide-static": "1.78.0",
     "playwright-core": "1.66.0"
   }

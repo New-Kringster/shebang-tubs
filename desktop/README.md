@@ -18,9 +18,9 @@ It asks more only when it can't know: an existing Tubs installation on port 7070
 
 **Choose every setting myself** on the Full Tubs screen starts the step by step setup described below. **Make it yours** comes first. The device name, icon and color identify this computer everywhere in the app. Desktop previews the short machine name before you continue. Use **Defaults → Edit device** to change it before creating a local controller.
 
-Both modes include the dashboard, Machines, Develop, Terminal and Connect. The mode stays in this Desktop profile. It never travels with defaults sync or pairing.
+Both modes include the dashboard, Machines, Terminal and Connect. The mode stays in this Desktop profile. It never travels with defaults sync or pairing.
 
-**Remote control** offers **Shebang Connect** to find your fleet by account and **Tub leader** for a direct dashboard address. **Setup later** opens Machines without connecting. Choose **Develop** to work on a local project, or pair a machine from Machines. This mode skips Docker checks and hides the profile's local controller. Existing apps keep running. Switching back restores the same private volume. Choosing this mode grants no remote access, SSH or sudo privileges.
+**Remote control** offers **Shebang Connect** to find your fleet by account and **Tub leader** for a direct dashboard address. **Setup later** opens Machines without connecting. Pair a machine from Machines when you’re ready. This mode skips Docker checks and hides the profile's local controller. Existing apps keep running. Switching back restores the same private volume. Choosing this mode grants no remote access, SSH or sudo privileges.
 
 Upgrading a profile with an existing local controller keeps Full Tubs. Profiles with saved direct connections only start in Remote control. A profile with neither still gets the choice.
 
@@ -136,14 +136,6 @@ After browser approval, Desktop returns to the front. Look for your email and **
 
 An active direct dashboard on a compatible controller renews its existing 30-day owner session at most once per day, up to 90 days from sign-in. This requires the foreground dashboard and recent input. Background status checks never extend a session. Older controllers keep their own policy. The separate Shebang account can renew even while Fleet discovery is paused. Desktop retries an unavailable keychain, and explicit sign-out still removes the login.
 
-## Develop
-
-In Remote control, choose **Copy agent instructions** inside a project. The text identifies the local folder, explains what to check and leaves deployment to you. Paste it into your agent's chat. It includes no login, deployment target or permission. Any machine with remote control on can receive the project.
-
-Create a site in a new folder or open an existing project. Desktop rereads the folder before preview and review. Desktop checks the project name, Compose service structure or site entry point and lists the upload. It skips links, hidden files, installed packages, coverage, common key files, top-level data, restore, images and deployment settings, and prefixes from `.tubignore`. Check the file list for other secrets. The current limit is 32 MiB and 4,000 entries.
-
-The isolated preview serves the selected static files from memory. There is no public listener. It does not run containers or Worker functions. Machines you can control appear automatically. Desktop suggests the machine being looked at, also while it can’t be reached. With Fleet selected it suggests this computer or a sole available target. The suggestion is made once per project. It keeps a selected target even when it becomes unavailable. Selecting a target sends nothing. The review names the machine and says whether it updates a tub or adds one. A linked machine refuses an upload reviewed as new when the name is taken by then, and Desktop asks again. On an older dashboard the review says that a tub with the same name would be updated. **Deploy to** or **Update and restart** sends that exact ZIP once and opens the tub's page, where its state and logs show how it goes. Fleet checks its list again after an upload or dashboard visit. If an upload response is lost, check the machine before retrying.
-
 ## Packages and checks
 
 Run `npm run package` on each target OS with its matching Electron runtime. Use a clean runtime directory. Move an earlier output aside before rebuilding. The native build script assembles the app, its production dependencies and only the necessary sibling adapters into `dist/<platform>-<arch>/`. Entry points are `Tubs Desktop.exe`, `Tubs Desktop.app` and `tubs-desktop`. macOS defaults to ad hoc signing. For builds from the same signer, set `TUBS_MAC_SIGN_IDENTITY` to the 40-character SHA-1 fingerprint of your installed code signing identity before packaging. Use the same identity and bundle ID for updates. Distribution and notarization are separate steps.
@@ -181,7 +173,7 @@ node test/computer.mjs "$bin" --deploy --managed
 node test/local-docker.mjs "$app/Contents/Resources/server" --managed
 ```
 
-The Mac smoke test checks the app identity, Retina captures, ⌘K and quitting on the first request. The deployment test uses Finder’s short executable search path. The Docker test checks persistence, rollback, controller recovery and two Develop sites at their actual localhost URLs.
+The Mac smoke test checks the app identity, Retina captures, ⌘K and quitting on the first request. The deployment test uses Finder’s short executable search path. The Docker test checks persistence, rollback, controller recovery and two sites at their actual localhost URLs.
 
 For the additional Linux integration checks, use an isolated display. The first two commands exercise an existing local Docker engine with the alpine:3 image. The third installs a private engine on a KVM host. It uses `xdotool` only on the isolated Xvfb display to verify an active session. The storage test uses the host’s regular Tubs disk support when available. The UI deployment test disables per-tub disks inside its disposable profile. They create throwaway resources and exercise recovery, persistence and a real deployment. The final command uses two separate Electron profiles and a disposable account service. Run it separately from other pairing suites that advertise local installers.
 

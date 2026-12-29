@@ -6,15 +6,13 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { unzipSync } from 'fflate';
 import { startMachine, parseInvitation } from '../../setup/machine.mjs';
 import { Auth } from '../../tubd/src/auth.ts';
 import { createHandler } from '../../tubd/src/api.ts';
 import { runtime } from '../tools/runtime.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'tubs-desktop-'));
-const uploads = [],
-  errors = [];
+const errors = [];
 const auth = new Auth(dir);
 await auth.init();
 let cookie;
@@ -40,12 +38,6 @@ const api = createHandler({
     setups: async () => [],
     get: async name => ({ name, services: [{ service: 'web', state: 'running' }] }),
     list: async () => [{ name: 'notes', services: [{ state: 'running' }] }],
-    async deploy(name, zip, _password, by) {
-      assert.equal(by, 'owner');
-      assert.equal(name, 'garden');
-      uploads.push(unzipSync(await readFile(zip)));
-      return { name };
-    },
     settle: async (_name, result) => result,
   },
 });
@@ -533,48 +525,6 @@ try {
   await page.locator('#sync-options summary').click();
   await click('off');
   await page.getByRole('button', { name: 'Enable sync' }).waitFor();
-  await click('dev');
-  await shot('develop');
-  await page.fill('input[name=name]', 'garden');
-  await page.locator('#create button').click();
-  const previewWindow = electron.waitForEvent('window', async w => {
-    try {
-      await w.waitForURL('https://preview.invalid/**', { timeout: 3000 });
-      return true;
-    } catch { return false; }
-  });
-  await click('preview');
-  const preview = await previewWindow;
-  await preview.locator('h1').waitFor();
-  assert.equal(await preview.locator('h1').textContent(), 'garden');
-  assert.equal(await preview.evaluate(() => typeof window.desktop), 'undefined');
-  await preview.screenshot({ path: '.shots/preview.png' });
-  await preview.close();
-  const suggested = await page.inputValue('#target');
-  assert(suggested, 'sole direct target selected automatically');
-  const remote = (await page.evaluate(() => window.desktop.read())).state;
-  assert.equal(remote.computer, undefined);
-  assert(remote.machines.some(m => m.id === suggested && !m.here && m.direct));
-  await page.locator('[data-key=agentBrief]').waitFor();
-  await shot('project');
-  await page.selectOption('#target', '');
-  await click('fleet');
-  await click('dev');
-  assert.equal(await page.inputValue('#target'), '', 'refresh respects the cleared target');
-  assert(await page.isDisabled('[data-key="review"]'));
-  await page.selectOption('#target', suggested);
-  await click('review');
-  await shot('review');
-  assert.equal(uploads.length, 0);
-  await click('deploy');
-  // Straight to the tub on the machine it went to, and nothing went wrong.
-  await page.getByRole('heading', { name: 'garden', exact: true }).waitFor();
-  const target = remote.machines.find(m => m.id === suggested);
-  assert.match(await page.locator('#machine-switcher').innerText(), new RegExp(target.name));
-  assert.equal(await page.locator('#notice.error').count(), 0);
-  await shot('deployed');
-  assert.equal(uploads.length, 1);
-  assert(uploads[0]['public/index.html']);
   for (const value of [
     JSON.stringify(await page.evaluate(() => window.desktop.read())),
     await readFile(join(dir, 'profile', 'fleet.json'), 'utf8'),
@@ -582,7 +532,7 @@ try {
     assert(!value.includes('test-credential') && !value.includes(cookie));
   }
   assert.deepEqual(errors, []);
-  console.log('Electron fixture passed with one reviewed upload');
+  console.log('Electron fixture passed');
 } catch (error) {
   if (page && !page.isClosed())
     console.error('At', await page.locator('h1').allTextContents(), await page.locator('#notice').textContent(), errors);
