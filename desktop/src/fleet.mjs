@@ -1,6 +1,6 @@
 import { validLook } from '../ui/devices.js';
 import { randomUUID } from 'node:crypto';
-import { check, dashboardOrigin, NameTaken, Notice, post, request, Unreachable } from './common.mjs';
+import { check, dashboardOrigin, Notice, post, request, Unreachable } from './common.mjs';
 import { cleanView } from './machine-view.mjs';
 
 function deviceDetails({ role, profile }) {
@@ -271,7 +271,6 @@ export class Fleet {
       throw new Notice('Access denied. Open the dashboard to sign in again.');
     }
     if (res.status === 409 && path === 'leader/defaults') return { status: 'conflict' };
-    if (res.status === 412) throw new NameTaken('This name is already in use on the machine.');
     check(res.ok, 'The machine did not confirm the request. Refresh to check its status.');
     return res.data;
   }
@@ -396,12 +395,6 @@ export class Fleet {
     }
     return info;
   }
-  // Whether a tub has this name right now. Undefined when that can't be told.
-  async hasTub(id, name) {
-    this.invalidateList(id);
-    await this.inspect({ ...this.row(id) }, true).catch(() => {});
-    return this.row(id).tubs?.some(tub => tub.name === name);
-  }
   invalidateList(id) {
     if (!this.view().some(row => row.id === id && row.origin)) return;
     // A dashboard may have changed workloads while an older list read was
@@ -483,7 +476,7 @@ export class Fleet {
     const current = this.row(previous.id);
     check(
       current.remoteId === previous.remoteId && current.name === previous.name && current.origin === previous.origin,
-      'The machine identity changed. Refresh and review the target again.',
+      'This is a different machine. Refresh and try again.',
     );
   }
   action(input) {
@@ -574,35 +567,5 @@ export class Fleet {
     this.live.delete(id);
     this.invalidated.delete(id);
     this.persist();
-  }
-  async upload(id, name, archive, createOnly = false) {
-    const row = this.row(id);
-    return this.exclusive(id, () => this.sendArchive(row, name, archive, createOnly));
-  }
-  async sendArchive(row, name, archive, createOnly) {
-    const { id } = row;
-    this.checkIdentity(row);
-    check(row.direct && this.row(id).direct && tubName.test(name), 'Refresh a direct target first.');
-    await this.probe(row);
-    this.checkIdentity(row);
-    try {
-      await this.direct(
-        row,
-        'tubs/' + name,
-        {
-          method: 'PUT',
-          headers: { 'content-type': 'application/zip', ...(createOnly ? { 'if-none-match': '*' } : {}) },
-          body: archive,
-        },
-        300000,
-      );
-    } catch (error) {
-      if (error instanceof NameTaken) throw error;
-      throw new Notice('Deployment unconfirmed. Check the dashboard log before trying again.');
-    } finally {
-      // A lost response can still mean the new tub exists. Read it back on
-      // the next visit, without repeating the upload.
-      this.invalidateList(id);
-    }
   }
 }

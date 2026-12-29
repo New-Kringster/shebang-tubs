@@ -8,7 +8,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { zipSync } from 'fflate';
 import { LocalNode } from '../src/local-node.mjs';
 import { disposableEngine } from './engine-fixture.mjs';
-import { createSite, inspect } from '../src/project.mjs';
 
 const profile = await mkdtemp(join(tmpdir(), 'tubs-desktop-live-'));
 const context = resolve(process.argv[2] ?? '.runtime/server');
@@ -25,7 +24,7 @@ async function call(path, method = 'GET', body) {
   return response.json();
 }
 // A running container in Docker Desktop's VM doesn't guarantee a working
-// link on the computer. Compare the actual page with the reviewed preview.
+// link on the computer. Compare the actual page with the one sent.
 async function desktopSites() {
   const names = ['desktop-blog', 'desktop-docs'];
   const pages = new Map();
@@ -36,14 +35,15 @@ async function desktopSites() {
       if (response?.ok && await response.text() === html) return;
       await delay(250);
     }
-    assert.fail(name + ' did not match its preview at ' + url);
+    assert.fail(name + ' did not match what was sent at ' + url);
   }
   try {
     for (const name of names) {
-      const project = await inspect(await createSite(profile, name));
-      const html = await project.respond('https://preview.invalid/').text();
-      assert(html.includes('<h1>' + name + '</h1>'));
-      await call('tubs/' + name, 'PUT', project.archive());
+      const html = '<!doctype html><title>' + name + '</title><h1>' + name + '</h1>\n';
+      await call('tubs/' + name, 'PUT', zipSync({
+        'wrangler.json': Buffer.from(JSON.stringify({ name, compatibility_date: '2026-01-01', assets: { directory: 'public' } })),
+        'public/index.html': Buffer.from(html),
+      }));
       const site = (await call('tubs')).find(t => t.name === name);
       assert(site.port >= 22000 && site.port <= 22999);
       assert.equal(site.url, 'http://localhost:' + site.port);
@@ -55,7 +55,7 @@ async function desktopSites() {
     await checkPage(names[0]);
     await call('tubs/' + names[1] + '/start', 'POST');
     for (const name of names) await checkPage(name);
-    console.log('Both Develop sites matched their previews at their desktop URLs across a stop and restart');
+    console.log('Both sites matched what was sent at their desktop URLs across a stop and restart');
   } finally {
     for (const name of names) {
       await call('tubs/' + name + '?confirm=' + name, 'DELETE').catch(e => {
