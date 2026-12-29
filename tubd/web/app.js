@@ -13452,10 +13452,7 @@ function updateOwner(me) {
 
 // ---- Features that turn on and off --------------------------------------------
 
-/** @typedef {{ id: string, title: string, on: boolean, state: 'off' | 'starting' | 'on' | 'stopping' | 'failed', reason?: string, losing?: string }} Feature */
-
-/** What each feature is for. @type {Record<string, string>} */
-const FEATURE_WORDS = { cdn: 'Public links for files, pages and small functions' };
+/** @typedef {{ id: string, title: string, on: boolean, state: 'off' | 'starting' | 'on' | 'stopping' | 'failed', reason?: string, about?: string, losing?: string, without?: string }} Feature */
 
 /** The page of a feature that is off leaves the sidebar, and Desktop's with it (desktop/src/seed.cjs). */
 function drawFeatures() {
@@ -13493,7 +13490,7 @@ let redrawFeatures;
 async function setFeature(f, on) {
   const change = async () => noteFeature(await api('PUT', '/v1/modules/' + f.id, { on }));
   if (!on && f.losing) return confirmDialog({ title: ['Turn off', f.title], act: 'Turn off', danger: true, run: change,
-    words: [notable(f.losing), ' will stop working, even in apps, but you’ll keep your files.'] });
+    words: [notable(f.losing), ` ${f.without ?? 'will stop working.'}`] });
   await change();
   return true;
 }
@@ -13501,12 +13498,14 @@ async function setFeature(f, on) {
 /** Settings › General: each part of Tubs that can be left out, with its switch. */
 function featuresCard() {
   const f = fold('layers', 'Features');
-  const body = h('div', { class: 'features' }, skelRows(1));
+  // As many rows as there will be, so nothing under them moves.
+  const kept = Array.from(Object.keys(signedOwner.modules ?? { cdn: '' }), () => identityCard(null, skel('skel-line w-40'), skel('skel-line w-70')));
+  const body = h('div', { class: 'features' }, h('div', { 'aria-busy': 'true', 'aria-label': 'Loading' }, kept));
   f.body.append(body);
   /** @param {Feature} m */
   const row = (m) => {
     const failed = m.state === 'failed', moving = m.state === 'starting' || m.state === 'stopping';
-    const line = h('span', { dataset: failed ? { tone: 'bad' } : {} }, failed ? m.reason ?? '' : moving ? pending(m.state === 'starting' ? 'Turning on…' : 'Turning off…') : FEATURE_WORDS[m.id] ?? '');
+    const line = h('span', { dataset: failed ? { tone: 'bad' } : {} }, failed ? m.reason ?? '' : moving ? pending(m.state === 'starting' ? 'Turning on…' : 'Turning off…') : m.about ?? '');
     const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: m.on, disabled: moving, 'aria-label': m.title }));
     const change = async (/** @type {boolean} */ on) => {
       const asks = !on && !!m.losing;

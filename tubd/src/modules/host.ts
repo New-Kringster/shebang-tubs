@@ -15,13 +15,15 @@ export type ModuleState = 'off' | 'starting' | 'on' | 'stopping' | 'failed';
 export interface ModuleView {
   id: string;
   title: string;
+  about: string;
   /** What the owner chose. */
   on: boolean;
   state: ModuleState;
   /** Why it failed. */
   reason?: string;
-  /** What stops working when it is turned off. */
+  /** What turning it off touches, and what happens to that. */
   losing?: string;
+  without?: string;
 }
 
 /** How long work under way gets to finish before a module stops. */
@@ -235,11 +237,12 @@ export class ModuleHost {
   }
 
   private view(e: Entry): ModuleView {
+    const { id, title, about, without = 'will stop working.' } = e.module;
     let losing: string | undefined;
     if (e.state === 'on') {
       try { losing = e.module.losing?.(e.self as object); } catch { /* only a hint */ }
     }
-    return { id: e.module.id, title: e.module.title, on: e.on, state: e.state, ...(e.state === 'failed' ? { reason: e.reason } : {}), ...(losing ? { losing } : {}) };
+    return { id, title, about, on: e.on, state: e.state, ...(e.state === 'failed' ? { reason: e.reason } : {}), ...(losing ? { losing, without } : {}) };
   }
 
   private turn<T>(e: Entry, change: () => Promise<T>): Promise<T> {

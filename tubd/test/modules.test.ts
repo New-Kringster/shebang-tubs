@@ -28,7 +28,7 @@ async function host(modules: AnyModule[], opts: { state?: string; services?: Rec
   await h.init(modules);
   return { h, registry, state };
 }
-const plain = (id: string, start: (ctx: ModuleContext) => unknown): AnyModule => defineModule({ id, title: id, actions: [], start: async (ctx) => (await start(ctx)) as object ?? {} });
+const plain = (id: string, start: (ctx: ModuleContext) => unknown): AnyModule => defineModule({ id, title: id, about: '', actions: [], start: async (ctx) => (await start(ctx)) as object ?? {} });
 const freePort = async () => {
   const srv = http.createServer().listen(0, '127.0.0.1');
   await once(srv, 'listening');
@@ -226,7 +226,7 @@ describe('a port', () => {
 const answers = (says: string, start: () => void = () => {}): AnyModule => {
   const action = actionsFor<{ says: string }>();
   return defineModule({
-    id: 'echo', title: 'Echo',
+    id: 'echo', title: 'Echo', about: 'Says things back',
     actions: [action({ id: 'echo.say', method: 'GET', path: '/v1/echo', group: 'read', title: 'Say', doc: 'Says which copy this is.', input: { wait: s.opt(s.int('ms')) },
       run: async (i, _c, self) => { if (i.wait) await delay(i.wait); return self.says; } })],
     start: () => { start(); return { says }; },
@@ -315,7 +315,7 @@ describe('replacing', () => {
     await writeFile(path.join(folder, 'module.ts'), `
 import { actionsFor, defineModule, TubError } from 'tubd/module';
 import { says } from './says.ts';
-export default defineModule({ id: 'echo', title: 'Echo', actions: [actionsFor<{ says: string }>()({ id: 'echo.say', method: 'GET', path: '/v1/echo', group: 'read', title: 'Say', doc: 'Fails on purpose.', input: {},
+export default defineModule({ id: 'echo', title: 'Echo', about: 'Says things back', actions: [actionsFor<{ says: string }>()({ id: 'echo.say', method: 'GET', path: '/v1/echo', group: 'read', title: 'Say', doc: 'Fails on purpose.', input: {},
   run: (_i, _c, self) => { throw new TubError(418, self.says); } })], start: () => ({ says }) });
 `);
     const { h, registry } = await host([answers('one')]);

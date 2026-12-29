@@ -21,6 +21,7 @@ export interface CdnPlace { port: number; host: string; runtimeDir?: string }
 export default defineModule<Cdn>({
   id: 'cdn',
   title: 'CDN & Functions',
+  about: 'Public links for files, pages and small functions',
   actions: cdnActions,
   older: ['cdn.sqlite'],
   async start(ctx) {
@@ -46,4 +47,5 @@ export default defineModule<Cdn>({
     const { length } = cdn.list().items;
     return length ? `${length} ${length === 1 ? 'link' : 'links'}` : undefined;
   },
+  without: 'will stop working, even in apps, but you’ll keep your files.',
 });

@@ -64,7 +64,6 @@ import { InstanceSettings } from './instance.ts';
 import { DEFAULT_GITHUB_CLIENT, GitHub } from './github.ts';
 import { Templates } from './templates.ts';
 import { SharedKeys } from './keys.ts';
-import { Registries } from './registries.ts';
 import { Alerts } from './alerts.ts';
 import { Offsite } from './offsite.ts';
 import { registry } from './actions/catalog/index.ts';
@@ -239,10 +238,6 @@ trafficOn = () => analytics.traffic;
 setInterval(() => void analytics.ingest().catch((e: Error) => console.error(`traffic analytics: ${e.message}`)), 10_000).unref();
 setInterval(() => void analytics.tidy().catch((e: Error) => console.error(`analytics: ${e.message}`)), 10 * 60_000).unref();
 
-// Private registry logins, back in Docker's config (it lives in this container, which is made anew).
-const registries = new Registries(path.join(dir, '.tubd'), (args, input) => run('docker', args, { input }));
-await registries.apply().catch((e: Error) => console.error(`registry logins: ${e.message}`));
-
 const fleet = new Fleet(store.stateDir, instanceSettings.uuid);
 await fleet.init();
 // The features that start and stop on their own, with what they need from here (src/modules/).
@@ -251,6 +246,8 @@ let addressesUp!: () => void;
 const cdnPlace = cdnAddress({ edge, publish: () => store.publishCdn(), ready: new Promise((ok) => { addressesUp = ok; }),
   local: inDocker ? '' : 'http://127.0.0.1:' + cdnPort, fixed: process.env.TUBD_CDN_ORIGIN?.trim().replace(/\/+$/, '') });
 const modules = new ModuleHost({ stateDir: store.stateDir, registry, services: {
+  // The config that the docker and compose commands run from here read.
+  'docker-login': { run: (args: string[], input: string) => run('docker', args, { input }), config: path.join(process.env.DOCKER_CONFIG ?? path.join(os.homedir(), '.docker'), 'config.json') },
   'cdn-address': cdnPlace,
   'cdn-place': { port: cdnPort, host: inDocker ? '0.0.0.0' : '127.0.0.1', runtimeDir: inDocker ? store.stateDir : undefined },
   'functions-image': () => ensureSitesImage(parts ?? process.env.TUBD_SITES_DIR ?? '/opt/sites'),
@@ -321,7 +318,6 @@ const handler = createHandler({
   relaySettings,
   modules,
   fleet,
-  registries,
   meshHead,
   store,
   auth,
