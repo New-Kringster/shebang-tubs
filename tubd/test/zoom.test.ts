@@ -24,6 +24,8 @@ test('a span cuts a line exactly at its edges and never across a gap', () => {
   assert.deepEqual(within(line, { from: 5, to: 105 }), { at: [5, 10, 100, 105], vals: [5, 10, 50, 55], cut: [true, false, true, false] });
   assert.deepEqual(within(line, { from: 20, to: 105 }), { at: [100, 105], vals: [50, 55], cut: [true, false] });
   assert.deepEqual(within(line, { from: 0, to: 110 }), line);
+  // Also when the first reading after it is the last one shown.
+  assert.deepEqual(within(line, { from: 0, to: 100 }), { at: [0, 10, 100], vals: [0, 10, 50], cut: [true, false, true] });
 });
 
 test('zooming starts and ends exactly on the two ranges, and scales evenly between', () => {

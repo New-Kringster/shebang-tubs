@@ -116,11 +116,14 @@ export function summoner(ui) {
     d.setAttribute('aria-labelledby', 'summon-title');
     // closeOutside() leaves a popup with `hold` alone.
     d.dataset.hold = '';
-    const early = (/** @type {Event} */ e) => e.preventDefault();
+    // It opened by itself, perhaps under a press meant for the page.
+    const early = (/** @type {Event} */ e) => { e.preventDefault(); e.stopPropagation(); };
     d.addEventListener('cancel', early);
+    d.addEventListener('click', early, true);
     setTimeout(() => {
       delete d.dataset.hold;
       d.removeEventListener('cancel', early);
+      d.removeEventListener('click', early, true);
     }, SETTLE_MS);
 
     /** @param {'open' | 'done' | 'closed'} state @param {(StepResult | null)[]} [so] */

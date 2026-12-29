@@ -63,11 +63,13 @@ export function fleetGraph(k) {
     /** @type {Device['how']} */
     const how = [...at.length ? /** @type {const} */ (['net']) : [], ...ssh ? /** @type {const} */ (['ssh']) : []];
     if (!how.length && tubs) how.push('tubs');
-    const down = m.tubs?.kind === 'worker' && !m.tubs.online || at.length > 0 && !at.some((n) => n.on);
+    // The network knows best whether the device itself is there. Its Tubs may be the part that doesn't answer.
+    const down = at.length ? !at.some((n) => n.on) : m.tubs?.kind === 'worker' && !m.tubs.online;
     return { id: m.id, name: m.name, state: m.waiting ? 'waiting' : !how.length ? 'none' : down ? 'off' : 'on', how, machine: m, leader: m === head };
   });
   for (const n of nodes) {
-    if (shown.some((m) => same(m.name, n.name))) continue;
+    // With two machines of that name it could be either, so it is one more. Only this machine is never on its own list.
+    if (shown.filter((m) => same(m.name, n.name)).length === 1) continue;
     const known = devices.find((d) => d.id === `net-${n.name.toLowerCase()}`);
     if (!known) devices.push({ id: `net-${n.name.toLowerCase()}`, name: n.name, state: n.on ? 'on' : 'off', how: ['net'], os: n.os });
     else if (n.on) known.state = 'on';

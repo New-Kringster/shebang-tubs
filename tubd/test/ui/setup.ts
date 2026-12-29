@@ -53,7 +53,10 @@ const popup = (p: Page) => p.locator('dialog.summon[open]');
 const settle = (p: Page) => p.waitForTimeout(900);
 const none = async (p: Page, ms: number) => { await p.waitForTimeout(ms); assert.equal(await popup(p).count(), 0, 'no popup'); };
 const button = (p: Page, name: string) => popup(p).getByRole('button', { name, exact: true });
-const pick = (p: Page, label: string) => popup(p).locator('.head-choice', { hasText: label }).click();
+// Presses in a popup's first moment do nothing.
+const ready = (p: Page) => p.locator('dialog.summon[open]:not([data-hold])');
+const press = (p: Page, name: string) => ready(p).getByRole('button', { name, exact: true }).click();
+const pick = (p: Page, label: string) => ready(p).locator('.head-choice', { hasText: label }).click();
 const gone = (p: Page) => popup(p).waitFor({ state: 'detached' });
 
 const checks: Record<string, () => Promise<void>> = {
@@ -63,16 +66,16 @@ const checks: Record<string, () => Promise<void>> = {
     assert.equal(await button(page, 'Skip').count(), 0, 'it can’t do without this one');
     assert.ok(await button(page, 'Next').isDisabled());
     await pick(page, 'Every month');
-    await button(page, 'Next').click();
+    await press(page, 'Next');
     await popup(page).getByText('2 of 4').waitFor();
-    await button(page, 'Skip').click();
+    await press(page, 'Skip');
     await popup(page).getByText('3 of 4').waitFor();
     assert.equal(await popup(page).locator('.head-choice').count(), 0, 'no saved key to offer');
     await popup(page).getByText('Only flashdeck gets it.').waitFor();
     await popup(page).locator('input[type=password]').fill('sk_live_x');
     await page.keyboard.press('Enter');
     await popup(page).getByText('4 of 4').waitFor();
-    await button(page, 'Start').click();
+    await press(page, 'Start');
     await gone(page);
     await page.getByText('flashdeck is starting.').waitFor();
     assert.deepEqual(tubd.answers, [
@@ -90,7 +93,7 @@ const checks: Record<string, () => Promise<void>> = {
       assert.equal(await popup(page).locator('input').isVisible(), false);
       await pick(page, choice);
       if ('answer' in sent) await popup(page).locator('input').fill(sent.answer);
-      await button(page, 'Start').click();
+      await press(page, 'Start');
       await gone(page);
       assert.deepEqual(tubd.answers, [{ step: 'STRIPE_SECRET_KEY', state: 'done', ...sent }]);
       await ctx.close();
@@ -104,8 +107,8 @@ const checks: Record<string, () => Promise<void>> = {
     await popup(page).getByText('Your mail server · Optional').waitFor();
     await fields.nth(1).locator('input').fill('mail.example.com');
     assert.ok(await button(page, 'Start').isDisabled(), 'the required one is still empty');
-    await button(page, 'Use my saved key').click();
-    await button(page, 'Start').click();
+    await press(page, 'Use my saved key');
+    await press(page, 'Start');
     await gone(page);
     assert.deepEqual(tubd.answers, [{ step: 'values', state: 'done', answer: { SMTP_HOST: 'mail.example.com' }, saved: ['OPENAI_API_KEY'] }]);
     await ctx.close();
@@ -115,7 +118,7 @@ const checks: Record<string, () => Promise<void>> = {
     await popup(page).waitFor();
     await settle(page);
     await pick(page, 'Once');
-    await button(page, 'Next').click();
+    await press(page, 'Next');
     await popup(page).getByText('Turn on payouts').waitFor();
     await page.keyboard.press('Escape');
     await gone(page);
@@ -124,7 +127,7 @@ const checks: Record<string, () => Promise<void>> = {
     assert.equal(await page.locator('.agent-bar:not([hidden])').count(), 0, 'nor in the bar');
     await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
     await popup(page).getByText('Turn on payouts').waitFor();
-    await button(page, 'Start').click();
+    await press(page, 'Start');
     await gone(page);
     assert.deepEqual(tubd.answers.map((a) => a.state), ['done', 'later', 'done']);
     await ctx.close();
@@ -135,11 +138,11 @@ const checks: Record<string, () => Promise<void>> = {
     await pick(page, 'Once');
     // Redeployed as the owner answers: tubd has one more.
     tubd.setup!.steps.push(NAME);
-    await button(page, 'Start').click();
+    await press(page, 'Start');
     await popup(page).getByText('What is it called?').waitFor();
     await popup(page).getByText('2 of 2').waitFor();
     await popup(page).locator('input').fill('Shop');
-    await button(page, 'Start').click();
+    await press(page, 'Start');
     await page.getByText('flashdeck is starting.').waitFor();
     assert.deepEqual(tubd.answers.map((a) => a.step), ['PLAN', 'SHOP_NAME']);
     await ctx.close();
@@ -148,7 +151,7 @@ const checks: Record<string, () => Promise<void>> = {
     const { ctx, tubd, page } = await open({ hold: true, saved: ['OPENAI_API_KEY'], steps: [structuredClone(VALUES)] });
     const field = (key: string) => popup(page).locator(`.summon-value input[name=${key}]`);
     await field('SMTP_HOST').waitFor();
-    await button(page, 'Use my saved key').click();
+    await press(page, 'Use my saved key');
     await field('SMTP_HOST').fill('mail.example.com');
     (tubd.setup!.steps[0]!.fields as object[]).push({ key: 'PORT', required: true });
     await field('PORT').waitFor();
@@ -156,7 +159,7 @@ const checks: Record<string, () => Promise<void>> = {
     assert.equal(await page.evaluate(() => (document.activeElement as HTMLInputElement).name), 'SMTP_HOST', 'the cursor too');
     assert.ok(await button(page, 'Start').isDisabled());
     await field('PORT').fill('25');
-    await button(page, 'Start').click();
+    await press(page, 'Start');
     await gone(page);
     assert.deepEqual(tubd.answers, [{ step: 'values', state: 'done', answer: { SMTP_HOST: 'mail.example.com', PORT: '25' }, saved: ['OPENAI_API_KEY'] }]);
     await ctx.close();
@@ -182,12 +185,12 @@ const checks: Record<string, () => Promise<void>> = {
     const second = await window();
     await popup(second).waitFor();
     await pick(second, 'Once');
-    await button(second, 'Next').click();
+    await press(second, 'Next');
     await popup(second).locator('input').fill('Shop');
     await page.bringToFront();
     await popup(page).getByText('2 of 2').waitFor();
     await second.bringToFront();
-    await button(second, 'Start').click();
+    await press(second, 'Start');
     await page.bringToFront();
     await gone(page);
     assert.equal(tubd.answers.length, 2, 'the first window says nothing');
@@ -206,7 +209,7 @@ const checks: Record<string, () => Promise<void>> = {
     const { ctx, page } = await open({ update: true, steps: [VALUES] });
     await popup(page).getByText('flashdeck has an update').waitFor();
     await popup(page).locator('input[type=password]').fill('k');
-    await button(page, 'Done').click();
+    await press(page, 'Done');
     await page.getByText('Updating flashdeck.').waitFor();
     await ctx.close();
   },

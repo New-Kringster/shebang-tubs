@@ -101,7 +101,11 @@ export function machineList(ui) {
 
   /** @param {Agent} a @param {Machine} m @param {Partial<Access>} want @param {HTMLInputElement} sw */
   async function change(a, m, want, sw) {
-    const save = async () => { a.access[m.id] = await api('PUT', `/v1/ssh/agents/${a.id}/machines/${m.id}`, want); };
+    const save = async () => {
+      const now = await api('PUT', `/v1/ssh/agents/${a.id}/machines/${m.id}`, want);
+      // The list may have been read again meanwhile, from before this was saved.
+      (fleet.agents.find((x) => x.id === a.id) ?? a).access[m.id] = now;
+    };
     if (want.sudo || (m.root && want.ssh)) {
       sw.checked = false;
       await ui.confirm({ title: [m.root ? 'Allow root SSH on' : 'Enable sudo on', m.name], words: `${shortName(a.name, on(a))} can read, change or delete anything on this machine. Turning ${m.root ? 'root SSH' : 'sudo'} off later won’t undo those changes.`, act: m.root ? 'Allow root SSH' : 'Enable sudo', danger: true, run: save });

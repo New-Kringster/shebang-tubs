@@ -97,10 +97,14 @@ async function openedAtDashboard(p: Page): Promise<void> {
   await p.waitForSelector('.tunnel-row:not(.loading-row)');
 }
 
+/** Past the moment in which a request's popup ignores presses. */
+const pressable = (p: Page) => p.waitForSelector('dialog.summon:not([data-hold])');
+
 /** Flashdeck's setup, as far as the nth of its steps. */
 async function setupStep(p: Page, n: number): Promise<void> {
   const d = p.locator('dialog.summon');
   const go = async (then: string) => { await d.locator('.btn-primary').click(); await d.getByText(then).waitFor(); };
+  await pressable(p);
   await d.locator('.head-choice').first().click();
   await go('2 of 5');
   if (n > 1) { await d.locator('input').fill('Flashdeck'); await go('3 of 5'); }
@@ -1669,6 +1673,7 @@ export const SCREENS: Screen[] = [
   // An agent brought something to the owner.
   { name: 'ask-github', mode: 'ask-github', hash: '#/', ready: 'dialog.summon .gh-ask .btn', screenOnly: true },
   { name: 'ask-github-code', mode: 'ask-github', hash: '#/', ready: 'dialog.summon .gh-ask .btn', screenOnly: true, then: async (p) => {
+    await pressable(p);
     await p.locator('dialog.summon .gh-ask .btn').first().click();
     await p.waitForSelector('dialog.summon .device-code');
   } },
@@ -1679,6 +1684,7 @@ export const SCREENS: Screen[] = [
   { name: 'ask-bar', mode: 'ask-quiet', hash: '#/', ready: '.agent-bar:not([hidden])' },
   // An app asks for what it needs before it first starts.
   { name: 'setup-choice', mode: 'setup-app', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: async (p) => {
+    await pressable(p);
     await p.locator('dialog.summon .head-choice').first().click();
   } },
   { name: 'setup-text', mode: 'setup-app', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: (p) => setupStep(p, 1) },
