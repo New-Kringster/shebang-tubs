@@ -252,6 +252,8 @@ interface Before {
   code: string;
   /** The snapshot of its data. */
   safety?: string;
+  /** What of its data that one goes without (export.exclude): once swapped, there is no way back to it. */
+  leftOut?: string[];
   ran?: boolean;
   /** How far the restore got. */
   stopped?: boolean;
@@ -3697,6 +3699,7 @@ export class TubStore {
           }
         }
         was.head = await this.history.head(name);
+        was.leftOut = Snapshots.leftOut(dir, (await readMeta(dir)).export.exclude, this.snapshotDisk(rec));
         was.stopped = true;
         await compose.stop();
         await this.snapshots.restore(name, id, dir, { ...this.snapshotDisk(rec), swapping: () => { was.dataGone = true; } });
@@ -3739,6 +3742,7 @@ export class TubStore {
   private async goBack(name: string, was: Before, failed: unknown): Promise<unknown> {
     const err = failed instanceof Error ? failed : new Error(String(failed));
     const dir = this.tubDir(name);
+    const but = was.dataGone && was.leftOut?.length ? `, except ${was.leftOut.join(', ')}, which no snapshot holds` : '';
     try {
       // Also for a tub that was never stopped: a build has taken over these names, and the next start goes by them.
       await this.nameImages(name, was.images);
@@ -3761,9 +3765,9 @@ export class TubStore {
         await this.reapplyLimits(name, was.rec).catch((e: Error) => console.error(`${name}: limits not applied: ${e.message}`));
       }
       if (hostnamesOf(was.rec).length) await this.requireEdge().setRoutes(await this.routes(state)).catch((e: Error) => console.error(`${name}: routes not set again: ${e.message}`));
-      err.message = `the restore failed, so ${name} is back on the code and data it had: ${err.message}`;
+      err.message = `the restore failed, so ${name} is back on the code and data it had${but}: ${err.message}`;
     } catch (e) {
-      err.message = `the restore failed: ${err.message}. Going back failed too: ${(e as Error).message}${!was.dataGone ? '. Its data was not touched' : was.safety ? `. Its data from before is in snapshot ${was.safety}` : ''}`;
+      err.message = `the restore failed: ${err.message}. Going back failed too: ${(e as Error).message}${!was.dataGone ? '. Its data was not touched' : was.safety ? `. Its data from before is in snapshot ${was.safety}${but}` : ''}`;
     }
     return err;
   }

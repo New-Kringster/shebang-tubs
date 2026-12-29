@@ -4,7 +4,7 @@
 // of them and at most a total size. The store quiesces the tub and runs its
 // export hook first, the same way an export does.
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, globSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { TubError } from './errors.ts';
@@ -166,6 +166,12 @@ export class Snapshots {
   /** Whether the tub has anything to snapshot. */
   static hasData(tubDir: string): boolean {
     return SNAPSHOT_PATHS.some((p) => existsSync(path.join(tubDir, p)));
+  }
+
+  /** The export excludes that hold some of the tub's data now, which a snapshot goes without. An instant one takes all of data/. */
+  static leftOut(tubDir: string, exclude: string[], opts: { disk?: SnapshotDisk } = {}): string[] {
+    const zipped = SNAPSHOT_PATHS.filter((p) => !(opts.disk && p === 'data'));
+    return exclude.filter((e) => globSync(e, { cwd: tubDir }).some((f) => zipped.includes(f.split('/')[0]!)));
   }
 
   /**

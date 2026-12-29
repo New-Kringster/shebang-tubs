@@ -115,6 +115,17 @@ describe('snapshots', () => {
     assert.deepEqual(await readdir(path.join(dir, 'data')), ['notes.db'], 'excluded live state is not in the snapshot');
   });
 
+  it('knows which of the export excludes hold data it goes without', async () => {
+    const dir = await tub('s4');
+    await mkdir(path.join(dir, 'data', 'pg'));
+    await mkdir(path.join(dir, 'cache'));
+    await writeFile(path.join(dir, 'data', 'a.log'), '');
+    const exclude = ['data/pg', 'data/*.log', 'data/none', 'cache', '.env'];
+    assert.deepEqual(Snapshots.leftOut(dir, exclude), ['data/pg', 'data/*.log', '.env'], 'cache is code');
+    const disk = { snapshot: async () => {}, restore: async () => {} };
+    assert.deepEqual(Snapshots.leftOut(dir, exclude, { disk }), ['.env'], 'an instant one has all of data/');
+  });
+
   it('expires by age even when the newest is old', async () => {
     const dir = await tub('age');
     const snaps = new Snapshots(path.join(root, 'age-state'));

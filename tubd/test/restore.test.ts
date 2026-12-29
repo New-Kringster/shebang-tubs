@@ -316,6 +316,24 @@ describe('a restore that fails', () => {
     }
   });
 
+  it('names what is in no snapshot once the swap has begun', async () => {
+    const t = await setup();
+    await t.deploy('three', DB);
+    await fill(t.live, { 'data/db/live': 'the only copy' });
+    const id = await t.snapshot(t.one, 'old', 'A=old\n');
+    t.now.broken.add('one');
+    let err = await t.failed(t.store.restoreSnapshot('notes', id, { code: true }));
+    assert.equal(err.message, 'the restore failed, so notes is back on the code and data it had, except data/db, which no snapshot holds: one does not start');
+    assert.deepEqual([await t.read('code'), await t.read('data/x'), await t.read('data/db/live')], ['three', 'today', undefined]);
+    // Nothing is left of it to miss.
+    err = await t.failed(t.store.restoreSnapshot('notes', id, { code: true }));
+    assert.equal(err.message, 'the restore failed, so notes is back on the code and data it had: one does not start');
+    await fill(t.live, { 'data/db/live': 'a new one' });
+    t.now.broken.add('three');
+    err = await t.failed(t.store.restoreSnapshot('notes', id, { code: true }));
+    assert.match(err.message, /Going back failed too: three does not start\. Its data from before is in snapshot \S+, except data\/db, which no snapshot holds$/);
+  });
+
   it('says so when the tub does not start again on that data', async () => {
     const t = await setup();
     const id = await t.damage(await t.snapshot(t.two, 'old', 'A=old\n'));
