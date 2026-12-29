@@ -1,7 +1,9 @@
 // A core without the other parts inside (the Dockerfile's `slim` target). It
 // installs the site runtime and the mesh's images and clients from the signed
 // list of its own version, or its channel's current one. Until they are here
-// tubd runs without them, and tries again every five minutes.
+// tubd runs without them, and tries again every five minutes. A part that goes
+// missing later comes from the installed list, or once its files are gone for
+// good (a nightly's are removed after a while), from those two again.
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -10,12 +12,15 @@ import { download } from './download.mjs';
 import { isGone, NEEDED, type PartStore } from './install.ts';
 import { KEYS, RELEASES } from './keys.ts';
 import { channelOf, isVersion, older, openList, unmet, Unusable, type Channel, type UpdateList } from './list.ts';
-import { NotHere, type Wanted, type WantedPart } from './wanted.ts';
+import { NotHere, type Failed, type Wanted, type WantedPart } from './wanted.ts';
 
 const RETRY_MS = 5 * 60_000;
 /** Far more than a list of seven parts takes. */
 const LIST_LIMIT = 1 << 20;
 const PARTS = Object.keys(NEEDED) as WantedPart[];
+
+/** The list is good, but its parts need a newer tubd than this one. */
+class NeedsNewer extends Unusable {}
 
 export interface Build { version: string; channel: Channel }
 
@@ -36,7 +41,7 @@ export class SlimParts implements Wanted {
   private list?: UpdateList;
   /** Everything was here when last looked at. */
   private complete = false;
-  private failed = false;
+  private failed?: Failed;
   private trying?: Promise<void>;
   private retry?: NodeJS.Timeout;
   /** `start` has stopped waiting. */
@@ -92,13 +97,13 @@ export class SlimParts implements Wanted {
     this.retry = undefined;
     return (this.trying ??= this.install().then(() => {
       this.complete = true;
-      this.failed = false;
+      this.failed = undefined;
       if (!this.late) return;
       if (this.onArrival) this.onArrival();
       else this.unheard = true;
     }, (err: Error) => {
       this.complete = false;
-      this.failed = true;
+      this.failed = err instanceof NeedsNewer ? 'old' : 'failed';
       console.error(`sites and the mesh wait for their parts, next attempt in five minutes: ${err.message}`);
       this.retry = setTimeout(() => void this.try(), this.deps.retryMs).unref();
     }).finally(() => {
@@ -110,24 +115,26 @@ export class SlimParts implements Wanted {
     if (!this.list && (this.list = await this.store.installed())) {
       for (const need of this.needs(this.list)) console.error(`the installed ${need}, and this tubd is ${this.build.version}`);
     }
-    if (this.list) return this.fetchParts(this.list);
     const { version, channel } = this.build;
     const failures: string[] = [];
-    // An old nightly's own list can be gone or expired, or name files that are gone. Whatever may pass by itself, such as
-    // a full disk or a network that is down, doesn't bring the newer parts of the feed: the next attempt starts here again.
-    for (const at of [`download/v${version}`, channel === 'stable' ? 'latest/download' : 'download/nightly']) {
+    let last: Error | undefined;
+    // The installed one first. An old nightly's own list can be gone or expired, or name files that are gone. Whatever may
+    // pass by itself, such as a full disk or a network that is down, doesn't bring the newer parts of the feed: the next
+    // attempt starts here again.
+    for (const at of [...(this.list ? [undefined] : []), `download/v${version}`, channel === 'stable' ? 'latest/download' : 'download/nightly']) {
       try {
-        const list = this.open(await this.fetchList(`${RELEASES}${at}/tubs.signed.json`));
+        const list = at ? this.open(await this.fetchList(`${RELEASES}${at}/tubs.signed.json`)) : this.list!;
         await this.fetchParts(list);
-        await this.store.adopt(list);
+        if (at) await this.store.adopt(list);
         this.list = list;
         return;
       } catch (err) {
-        failures.push(`${at}: ${(err as Error).message}`);
-        if (!(err instanceof Unusable)) break;
+        last = err as Error;
+        failures.push(`${at ?? 'installed'}: ${last.message}`);
+        if (!(last instanceof Unusable)) break;
       }
     }
-    throw new Error(failures.join('; '));
+    throw new (last instanceof NeedsNewer ? NeedsNewer : Error)(failures.join('; '));
   }
 
   /** Each of them, also after one failed: sites don't need the mesh's. */
@@ -148,8 +155,10 @@ export class SlimParts implements Wanted {
     }
     // What this core needs is in its own list, and parts only get newer after that.
     if (older(list.version, version)) throw new Unusable(`the list for ${list.version} is older than this tubd, ${version}`);
+    // Nor do they go back from what is installed.
+    if (this.list && older(list.version, this.list.version)) throw new Unusable(`the list for ${list.version} is older than the installed one, ${this.list.version}`);
     const [need] = this.needs(list);
-    if (need) throw new Unusable(`${need}, in the list for ${list.version}`);
+    if (need) throw new NeedsNewer(`${need}, in the list for ${list.version}`);
     return list;
   }
 

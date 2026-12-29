@@ -495,7 +495,7 @@ describe('a site on the installed parts', () => {
 
   it('runs a function once they are here, though the first call came too early', async () => {
     let asked = 0;
-    const sites = { image: async () => { asked++; throw new NotHere('sites', false); } };
+    const sites = { image: async () => { asked++; throw new NotHere('sites'); } };
     const functions = new Functions(await folder(), sites);
     for (const n of [1, 2]) {
       await assert.rejects(functions.run('export default {}'), { status: 503, message: 'Tubs is still setting up sites. Try again shortly.' });

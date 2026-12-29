@@ -136,8 +136,8 @@ export function partsOnTheirWay(clients = '/nowhere') {
   const missing = new Set<WantedPart>(['sites', 'gateway', 'head']);
   const images = { sites: 'shebang-tubs/sites:0.70.0', gateway: 'shebang-tubs/gateway:0.70.0', head: 'shebang-tubs/mesh-hub:0.70.0' };
   const wanted: Wanted = {
-    image: async (part) => { if (!missing.has(part)) return images[part]; throw new NotHere(part, false); },
-    clients: () => { if (!missing.has('gateway')) return clients; throw new NotHere('gateway', false); },
+    image: async (part) => { if (!missing.has(part)) return images[part]; throw new NotHere(part); },
+    clients: () => { if (!missing.has('gateway')) return clients; throw new NotHere('gateway'); },
   };
   return { wanted, images, come: () => missing.clear(), go: (part: WantedPart) => void missing.add(part) };
 }

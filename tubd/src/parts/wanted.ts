@@ -12,11 +12,15 @@ export interface Wanted {
   clients(): string;
 }
 
-/** A part that is still being downloaded. */
+/** Why a part isn't here though it was tried: `old` when what can be downloaded needs a newer tubd. */
+export type Failed = 'failed' | 'old';
+
+/** A part that is still being downloaded, or can't be. */
 export class NotHere extends TubError {
   readonly part: WantedPart;
-  constructor(part: WantedPart, failed: boolean) {
-    super(503, failed ? 'The download failed. Tubs will try again automatically every five minutes.'
+  constructor(part: WantedPart, failed?: Failed) {
+    super(503, failed === 'old' ? 'The download needs a newer version of Tubs. Update Tubs to continue.'
+      : failed ? 'The download failed. Tubs will try again automatically every five minutes.'
       : `Tubs is still setting up ${part === 'sites' ? 'sites' : 'the mesh'}. Try again shortly.`);
     this.part = part;
   }

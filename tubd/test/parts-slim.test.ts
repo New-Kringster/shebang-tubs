@@ -1,7 +1,7 @@
 // A core without the other parts inside (src/parts/slim.ts): which list it installs from, what
 // sites and the mesh answer until then, and that it needs no restart afterwards.
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -16,6 +16,7 @@ const LATEST = `${RELEASES}latest/download/tubs.signed.json`;
 const MESH = 'Tubs is still setting up the mesh. Try again shortly.';
 const SITES = 'Tubs is still setting up sites. Try again shortly.';
 const FAILED = 'The download failed. Tubs will try again automatically every five minutes.';
+const TOO_OLD = 'The download needs a newer version of Tubs. Update Tubs to continue.';
 
 async function setup(t: TestContext, o: { version?: string; channel?: 'stable' | 'nightly'; retryMs?: number } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-slim-'));
@@ -167,10 +168,10 @@ test('a nightly takes the nightly feed, with the nightly key', async (t) => {
 });
 
 test('a list this core can\'t use installs nothing', async (t) => {
-  for (const [what, version, change, why] of [
-    ['a need for a newer core', '0.71.0', (l: any) => { l.parts.gateway.needs = { core: '0.71.0' }; }, /gateway.*needs core 0\.71\.0/],
-    ['one older than this core', '0.69.0', () => {}, /older/],
-    ['the wrong key', '0.71.0', undefined, /signature/],
+  for (const [what, version, change, why, says] of [
+    ['a need for a newer core', '0.71.0', (l: any) => { l.parts.gateway.needs = { core: '0.71.0' }; }, /gateway.*needs core 0\.71\.0/, TOO_OLD],
+    ['one older than this core', '0.69.0', () => {}, /older/, FAILED],
+    ['the wrong key', '0.71.0', undefined, /signature/, FAILED],
   ] as const) {
     const { dir, publish, put, make, logged, docker } = await setup(t);
     put(LATEST, publish(version, change), change ? SECRETS.stable : SECRETS.nightly);
@@ -178,7 +179,7 @@ test('a list this core can\'t use installs nothing', async (t) => {
     await parts.start(10_000);
     assert.equal(parts.ready, false, what);
     assert.match(String(logged.mock.calls.at(-1)!.arguments[0]), why, what);
-    await assert.rejects(parts.image('gateway'), { status: 503, message: FAILED });
+    await assert.rejects(parts.image('gateway'), { status: 503, message: says }, what);
     assert.equal(docker.loads(), 0, what);
     assert.deepEqual(await readdir(path.join(dir, 'parts')), [], what);
   }
@@ -278,4 +279,95 @@ test('an image that is removed later comes back, and the others work meanwhile',
   next.clients();
   assert.equal(lists().length, 1);
   assert.equal(server.asked.length, 8);
+});
+
+/** A slim core whose installed list's files were removed from GitHub, as an old nightly's are, and that lost an image. */
+async function deleted(t: TestContext, o: Parameters<typeof setup>[1] = {}) {
+  const s = await setup(t, o), list = s.publish();
+  s.put(OWN, list);
+  await s.make().start(10_000);
+  const kept = { ...s.server.files };
+  for (const file of Object.keys(s.server.files)) delete s.server.files[file];
+  s.docker.tags.delete('shebang-tubs/gateway:0.70.0');
+  s.server.asked.length = 0;
+  return { ...s, back: () => void Object.assign(s.server.files, kept) };
+}
+
+test('once the installed list\'s files are gone for good, the feed\'s parts are installed instead', async (t) => {
+  const { dir, make, put, publish, lists } = await deleted(t);
+  put(LATEST, publish('0.72.0'));
+  const parts = make();
+  await parts.start(10_000);
+  assert.equal(parts.ready, true);
+  for (const [part, repo] of [['sites', 'sites'], ['gateway', 'gateway'], ['head', 'mesh-hub']] as const) assert.equal(await parts.image(part), `shebang-tubs/${repo}:0.72.0`);
+  assert.deepEqual(lists(), ['download/v0.70.0', 'latest/download']);
+  assert.equal(JSON.parse(await readFile(path.join(dir, 'parts/installed.json'), 'utf8')).version, '0.72.0');
+  const next = make();
+  await next.start(10_000);
+  assert.equal(await next.image('sites'), 'shebang-tubs/sites:0.72.0');
+  assert.equal(lists().length, 2, 'it is the installed one now');
+});
+
+test('also in a tubd that runs: what is here is used until all of the new list is, and that is told once', async (t) => {
+  const s = await setup(t), list = s.publish();
+  s.put(OWN, list);
+  const parts = s.make();
+  await parts.start(10_000);
+  let arrived = 0;
+  parts.arrived(() => arrived++);
+  delete s.server.files[s.server.path(list.parts.gateway.artifacts[0].url)];
+  const newer = s.publish('0.72.0'), slow = s.server.path(newer.parts.head.artifacts[0].url), archive = s.server.files[slow] as Buffer;
+  let go: (() => void) | undefined;
+  s.server.files[slow] = (_q, r) => { go = () => void r.end(archive); };
+  s.put(LATEST, newer);
+  s.docker.tags.delete('shebang-tubs/gateway:0.70.0');
+  await assert.rejects(parts.image('gateway'), { status: 503 });
+  while (!go) await delay(10);
+  assert.equal(await parts.image('sites'), 'shebang-tubs/sites:0.70.0');
+  assert.equal(arrived, 0);
+  go();
+  while (!arrived) await delay(10);
+  assert.equal(await parts.image('sites'), 'shebang-tubs/sites:0.72.0');
+  assert.equal(await parts.image('gateway'), 'shebang-tubs/gateway:0.72.0');
+  assert.equal(arrived, 1);
+});
+
+test('the installed list is kept while its files may come back', async (t) => {
+  const cases: [string, (s: Awaited<ReturnType<typeof deleted>>) => void][] = [
+    ['GitHub answers 503', (s) => { s.server.files[s.server.path(`${RELEASES}download/v0.70.0/gateway-amd64.tar.gz`)] = (_q, r) => void r.writeHead(503).end(); }],
+    ['Docker does not answer', (s) => s.docker.fail('Cannot connect to the Docker daemon')],
+  ];
+  for (const [what, fail] of cases) {
+    const s = await deleted(t, { retryMs: 50 });
+    s.put(LATEST, s.publish('0.72.0'));
+    fail(s);
+    const parts = s.make();
+    await parts.start(10_000);
+    assert.equal(parts.ready, false, what);
+    assert.deepEqual(s.lists(), [], `${what}: no other list is looked at`);
+    s.back();
+    s.docker.fail('');
+    while (!parts.ready) await delay(10);
+    assert.equal(await parts.image('gateway'), 'shebang-tubs/gateway:0.70.0', what);
+  }
+});
+
+test('the feed\'s list passes the same checks, and is never older than the installed one', async (t) => {
+  for (const [what, version, change, key, why, says] of [
+    ['a need for a newer core', '0.72.0', (l: any) => { l.parts.sites.needs = { core: '0.71.0' }; }, SECRETS.stable, /sites.*needs core 0\.71\.0/, TOO_OLD],
+    ['the wrong key', '0.72.0', () => {}, SECRETS.nightly, /signature/, FAILED],
+    ['an expired one', '0.72.0', (l: any) => { l.expires = '2026-01-01T00:00:00.000Z'; }, SECRETS.stable, /expired/, FAILED],
+    ['older than what is installed', '0.69.0', () => {}, SECRETS.stable, /older than the installed one, 0\.70\.0/, FAILED],
+  ] as const) {
+    const { dir, make, put, publish, logged, docker } = await deleted(t);
+    put(LATEST, publish(version, change), key);
+    const before = docker.loads(), parts = make('0.68.0');
+    await parts.start(10_000);
+    assert.equal(parts.ready, false, what);
+    assert.match(String(logged.mock.calls.at(-1)!.arguments[0]), why, what);
+    await assert.rejects(parts.image('gateway'), { status: 503, message: says }, what);
+    assert.equal(await parts.image('sites'), 'shebang-tubs/sites:0.70.0', `${what}: what is here still works`);
+    assert.equal(docker.loads(), before, what);
+    assert.equal(JSON.parse(await readFile(path.join(dir, 'parts/installed.json'), 'utf8')).version, '0.70.0', what);
+  }
 });
