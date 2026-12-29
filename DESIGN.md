@@ -170,6 +170,8 @@ Tubbie is a blue dolphin with a paler jaw, shown from the chest up. The outfit i
 
 Scale resource charts to the space inside the stack. With enough height, add axes and a peak reading. A closed card shows its last two hours in dots along its foot, and the disk card is a tank filled to the reading. The tank turns amber and red with the reading. CPU load per core and CPU usage are different readings. Label the history as usage. Show the Docker breakdown only in Advanced when the report is available.
 
+Picking another range zooms the chart that is there. The end stays at now, the axes count to their new values, and a band shows where the shorter range sits in the longer one, then fades. Never swap in a new chart or a placeholder: a range that is slow to load dims the current one. A new reading in the same range does not animate the axes, and with reduced motion the new range simply appears.
+
 Apps links to one running web service per visible tub. Prefer an active public address, then an external link, then the local network. Mesh is a still preview of the network map, and pressing it opens the map. Show a tub that uses the mesh but is not connected as offline. Leave out tubs that do not use it.
 
 On the Nightly channel the overview is at night: an aurora, a moon and its light on the water, and plankton below. Tubbie dozes off until a shooting star passes. [night.js](tubd/web/night.js) draws it over the same water, so the reading stays as clear as by day.

@@ -794,7 +794,7 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'resources');
     await p.waitForSelector('.mx-grid .sys-line');
     await p.locator('.mx-ranges .seg-opt', { hasText: '7 days' }).click();
-    await p.waitForTimeout(400);
+    await p.waitForTimeout(1800); // the zoom, and the band it leaves
   } },
   { name: 'metrics', hash: '#/metrics', ready: '.mx-grid .sys-line' },
   { name: 'tub-limits', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
