@@ -10,7 +10,7 @@ import { oneEach } from './machines.js';
  * @typedef {{ domain?: string, via?: string, paused?: boolean }} Way
  * @typedef {{ enabled?: boolean, domain?: string, via?: string, tunnels?: Way[], proxies?: { domain: string, kind: string }[], sharedProxy?: { domain: string, name: string, avatar?: string }, relay?: { domain: string } }} Tunnel
  * @typedef {{ id: string, name?: string, avatar?: string, online?: boolean, connected?: number }} Share
- * @typedef {{ directory?: { shares?: Share[], shared?: { name: string, avatar?: string } } }} Relay
+ * @typedef {{ sharing?: boolean, directory?: { shares?: Share[], shared?: { name: string, avatar?: string, rules?: { web?: { domain: string } } } } }} Relay
  * @typedef {{ id: string, name: string, photo?: string, online?: boolean, pending?: boolean }} FriendTunnel
  * @typedef {{ name: string, kind?: string, deviceType?: string, online?: boolean, disabled?: boolean, os?: string, tub?: string, localTub?: string, tubInstance?: string }} NetNode
  * @typedef {{ on: boolean, kind: 'own' | 'join' | 'shebang', nodes: NetNode[], tunnels: FriendTunnel[] }} Net
@@ -19,7 +19,7 @@ import { oneEach } from './machines.js';
  *
  * @typedef {'on' | 'off' | 'waiting' | 'none'} State none: known, and not linked
  * @typedef {{ id: string, name: string, state: State, how: ('net' | 'ssh' | 'tubs')[], machine?: Shown, os?: string, here?: boolean, leader?: boolean }} Device
- * @typedef {{ id: string, name?: string, avatar?: string, state: State, net?: boolean, lends?: boolean }} Friend
+ * @typedef {{ id: string, name?: string, avatar?: string, state: State, net?: boolean, lends?: boolean, stopped?: boolean }} Friend
  * @typedef {{ id: string, way: string, name?: string, domains: string[], state: State }} Outside
  */
 
@@ -79,11 +79,15 @@ export function fleetGraph(k) {
 
   const tunnel = k.tunnel ?? {};
   const lent = k.relay?.directory?.shared ?? tunnel.sharedProxy;
+  // Sharing was turned off here, so no friend gets through either way.
+  const stopped = k.relay?.sharing === false;
+  /** @param {State} state @returns {Pick<Friend, 'state' | 'stopped'>} */
+  const now = (state) => stopped ? { state: 'off', stopped } : { state };
   /** @type {Friend[]} */
   const friends = [
-    ...(k.relay?.directory?.shares ?? []).map((s) => /** @type {Friend} */ ({ id: `share-${s.id}`, name: s.name, avatar: s.avatar, state: !s.connected ? 'waiting' : s.online ? 'on' : 'off' })),
+    ...(k.relay?.directory?.shares ?? []).map((s) => /** @type {Friend} */ ({ id: `share-${s.id}`, name: s.name, avatar: s.avatar, ...now(!s.connected ? 'waiting' : s.online ? 'on' : 'off') })),
     ...(net?.tunnels ?? []).map((t) => /** @type {Friend} */ ({ id: `tunnel-${t.id}`, name: t.name, avatar: t.photo, state: t.pending ? 'waiting' : t.online ? 'on' : 'off', net: true })),
-    ...(lent ? [/** @type {Friend} */ ({ id: 'lent', name: lent.name, avatar: lent.avatar, state: 'on', lends: true })] : []),
+    ...(lent ? [/** @type {Friend} */ ({ id: 'lent', name: lent.name, avatar: lent.avatar, ...now('on'), lends: true })] : []),
   ].sort(byState);
 
   /** @type {Map<string, Outside>} */
@@ -104,7 +108,7 @@ export function fleetGraph(k) {
   ];
   for (const [domain, way] of ways) if (domain) out(way, way === 'relay' ? undefined : domain);
   // Ways out that only a tub's address shows. The longest domain that holds it says which.
-  ways.push([tunnel.relay?.domain, 'relay'], [tunnel.sharedProxy?.domain, 'friend']);
+  ways.push([tunnel.relay?.domain, 'relay'], [tunnel.sharedProxy?.domain ?? k.relay?.directory?.shared?.rules?.web?.domain, 'friend']);
   for (const t of k.tubs ?? []) {
     for (const host of (t.publics ?? []).flatMap((p) => p.addresses)) {
       const way = ways.filter(([d]) => d && (host === d || host.endsWith('.' + d))).sort((a, b) => (b[0]?.length ?? 0) - (a[0]?.length ?? 0))[0]?.[1] ?? 'web';
@@ -161,7 +165,7 @@ export function fleetMap(ui) {
     (d.machine ? ui.look(d.machine) : null) ?? icon(d.machine?.kind === 'laptop' || /darwin|mac|windows/i.test(d.os ?? '') ? 'laptop' : /ios|android/i.test(d.os ?? '') ? 'phone' : 'server', d.here || d.leader ? 24 : 20),
     d.machine ? '#/fleet/machines' : '#/fleet/network', `${d.state}${d.here || d.leader ? ' big' : ''}${d.leader ? ' leader' : ''}`);
   /** @param {Friend} f */
-  const friend = (f) => card(f.name || 'Invited friend', f.state === 'waiting' ? 'Invite pending' : f.state === 'off' ? 'Offline' : f.lends ? 'Shares a web address' : 'Connected',
+  const friend = (f) => card(f.name || 'Invited friend', f.stopped ? 'Sharing is off' : f.state === 'waiting' ? 'Invite pending' : f.state === 'off' ? 'Offline' : f.lends ? 'Shares a web address' : 'Connected',
     ui.person(f.avatar), f.net ? '#/fleet/network' : '#/fleet/sharing', f.state);
   /** @param {Outside} o */
   const outside = (o) => {

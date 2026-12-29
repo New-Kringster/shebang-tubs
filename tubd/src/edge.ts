@@ -376,8 +376,11 @@ export class Edge {
   };
   private friend?:FriendProxy;
   async refreshFriend(){
-    if(!this.friendProvider)return;
-    const proxy=await this.friendProvider.read();
+    const provider=this.friendProvider;
+    if(!provider){this.friend=undefined;return;}
+    const proxy=await provider.read();
+    // Sharing may have been turned off while the friend's side was asked.
+    if(provider!==this.friendProvider)return;
     this.friend=proxy&&!this.domains.some(d=>d===proxy.domain||d.endsWith('.'+proxy.domain)||proxy.domain.endsWith('.'+d))?proxy:undefined;
   }
   private onFriend(host:string){return !!this.friend && host.slice(host.indexOf('.')+1)===this.friend.domain;}
@@ -1261,7 +1264,7 @@ export class Edge {
       const label=hostname.split('.')[0]!;
       await this.refreshFriend();
       if(this.friend?.peer===record.peer&&this.onFriend(hostname)&&this.friend.labels.includes(label)){
-        await this.friendProvider!.change(record.peer,this.friend.domain,label,true);
+        await this.friendProvider?.change(record.peer,this.friend.domain,label,true);
         this.friend.labels=this.friend.labels.filter(l=>l!==label);
       }
       const next={...this.friendRecords};delete next[hostname];

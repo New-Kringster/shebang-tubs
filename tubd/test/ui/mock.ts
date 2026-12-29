@@ -33,6 +33,7 @@
 //   signin-embed-down  as signin, but shebang's embedded sign-in can't start (the old button comes back)
 //   analytics-off      as (none), with analytics off for the instance
 //   github-off         as (none), with the GitHub feature off (Settings > Features)
+//   sharing-off        as sharing-owner, with the Sharing feature off. sharing-off-guest is the friend's side of it
 //   visits-off         as (none), with the whole feature off (Settings > Features)
 //   analytics-empty    as (none), counting, but no visit counted yet
 //   traffic-off        as (none), with traffic analytics (tubd's Caddy in front) off; analytics-off has it off too
@@ -708,6 +709,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     { id: 'analytics', title: 'Visitor analytics', about: 'Track visitors, popular pages and events on your own machine', losing: '5 apps', without: 'will stop collecting new data, but you’ll keep past results.' },
     { id: 'alerts', title: 'Alerts', about: 'Get notified when something goes wrong with your apps or server', losing: '2 channels', without: 'and your settings will stay saved, but you’ll stop getting alerts, even in the phone app.' },
     { id: 'registries', title: 'Private registry access', about: 'Use saved logins to download private images for your apps', losing: '2 logins', without: 'will stay saved, but apps that need to download private images won’t deploy or update.' },
+    { id: 'sharing', title: 'Sharing', about: 'Share addresses and services with other Tubs owners', losing: mode.startsWith('sharing-') ? '1 share' : undefined, without: 'will stop working but stay saved.' },
     { id: 'ssh', title: 'SSH for agents', about: 'Let agents use SSH on machines you approve', losing: '4 agents', without: 'won’t be able to open new SSH connections after about 5 minutes, but you’ll keep their permissions.' },
     { id: 'offsite', title: 'Off-site copies', about: 'Save a copy of every snapshot in your own S3 bucket', ownSwitch: true, losing: undefined, without: undefined },
   ].map(({ losing, without, ...f }) => {
@@ -923,7 +925,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (mode.endsWith('-unsaved')) return json(500, { error: 'No space left on the disk.' });
         if (on && mode === 'cdn-failed' && id === 'cdn') return json(500, { error: 'CDN & Functions didn’t start. Port 7072 is already in use.' });
         featureOn.set(`${mode} ${id}`, !!on);
-        if (mode === 'cdn-shared') activity.unshift({ id: activity[0]!.id + 1, at: new Date().toISOString(), actor: 'owner', summary: `Turned ${on ? 'on' : 'off'} ${id}`, feature: id, ok: true, ms: 12 });
+        if (mode.endsWith('-shared')) activity.unshift({ id: activity[0]!.id + 1, at: new Date().toISOString(), actor: 'owner', summary: `Turned ${on ? 'on' : 'off'} ${id}`, feature: id, ok: true, ms: 12 });
         return json(200, features(mode).find((f) => f.id === id));
       }
       if (p === '/v1/cdn' && features(mode)[0]!.state !== 'on') return json(409, { error: 'CDN & Functions is off. Turn it on in Settings or with module.set.' });
@@ -1177,10 +1179,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/relay/sharing' || (p==='/v1/relay/settings' && (mode.startsWith('sharing-') || mode === 'fleet-all'))) {
         const b=req.method==='POST'?await body():{};
         const host='relay.example.com';
-        const guest=mode==='sharing-guest'||b.kind==='claim';
+        const sharing=features(mode).find((f)=>f.id==='sharing')!.state==='on';
+        if(p==='/v1/relay/sharing'&&!sharing)return json(409,{error:'Sharing is off. Turn it on in Settings or with module.set.'});
+        const guest=mode==='sharing-guest'||mode==='sharing-off-guest'||b.kind==='claim';
         const shares=[{id:'guest-abcdefghijklmnopqrst',rules:b.kind==='access'?b.rules:{web:{domain:'example.com',max:3,labels:['notes','photos']},mqtt:10,turn:60,ports:{protocol:'tcp',port:25565,limit:10}},access:'custom',avatar:'/mock-avatar.svg',name:'Riley’s studio',connected:Date.now()-300000,online:true,expires:0},
           {id:'guest-zyxwvutsrqponmlkjihg',access:'mqtt',expires:Date.now()+900000}].filter(g=>b.kind!=='revoke'||b.peer!==g.id);
-        return json(200,{configured:['mqtt','turn'],switches:{mqtt:true,turn:true,ports:false},members:[],targets:[],shareDomains:['example.com','example.org'],shareTargets:[{tub:'notes',port:80}],beta:false,
+        return json(200,{sharing,configured:['mqtt','turn'],switches:{mqtt:true,turn:true,ports:false},members:[],targets:[],shareDomains:['example.com','example.org'],shareTargets:[{tub:'notes',port:80}],beta:false,
           usage:{'guest-abcdefghijklmnopqrst':{web:6,clients:4,published:1248,turn:2,issued:9,ports:3}},
           ...(b.kind==='invite'?{code:'abcdefghijklmnopqrstuvwxyz'}:{}),
           ...(b.kind==='leave'?{}:{privateKind:guest?'join':'own',member:{name:guest?'guest-abcdefghijklmnopqrst':'head',host,routes:[]}}),

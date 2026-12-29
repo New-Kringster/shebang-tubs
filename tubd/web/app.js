@@ -8500,9 +8500,12 @@ function analyticsPanel(name) {
     }
   };
   counting.body.append(skelRows(1));
-  for (const card of [f.el, counting.el]) card.addEventListener('toggle', () => {
-    if (card.open && Date.now() - loadedAt > 5_000) void load();
-  });
+  for (const card of [f.el, counting.el]) {
+    card.addEventListener('toggle', () => {
+      if (card.open && Date.now() - loadedAt > 5_000) void load();
+    });
+    followFeature('analytics', card, () => { if (card.open) void load(); });
+  }
   return {
     el: f.el,
     counting: counting.el,
@@ -9176,6 +9179,7 @@ function every(h) {
 function sourceRow(name, after) {
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
   const source = h('div', { class: 'source' });
+  followFeature('github', source, () => drawSource());
   let drawnSource = '';
   /** @type {Tub | undefined} */
   let tub;
@@ -10683,7 +10687,7 @@ function meshDirectory(address,field){
  * @typedef {{name:string,host:string,control?:number,routes:{type:string,remotePort:number,localPort:number}[]}} RelayMember
  * @typedef {{web?:{domain:string,labels?:string[],max?:number},ports?:{port:number,limit:number,protocol:string},mqtt?:number,turn?:number}} ShareRules
  * @typedef {{id:string,name?:string,avatar?:string,access:string,rules?:ShareRules,expires:number,online?:boolean,connected?:number}} ShareGrant
- * @typedef {{managed?:Record<string,{tub:string}>,usage?:Record<string,{web:number,ports:number,clients:number,published:number,issued:number,turn?:number}>,shareDomains?:string[],shareTargets?:{tub:string,port:number}[],forwards?:Record<string,{tub:string,port:number}>,kind?:string,privateKind?:string,hostedPorts?:boolean,configured?:string[],switches?:Record<string,boolean>,directory?:{unavailable?:boolean,connect?:boolean,shares?:ShareGrant[],shared?:{name:string,avatar?:string,access:string,rules?:ShareRules},heads?:AvailableHead[],meshHeads?:AvailableHead[],pending?:{id:string,host:string,ready:boolean,service?:string}},beta:boolean,tls:boolean,ip?:string,member?:RelayMember,members:RelayMember[],invitation?:RelayMember & {approval:string},relayName?:string,targets:string[]}} RelayView
+ * @typedef {{sharing?:boolean,managed?:Record<string,{tub:string}>,usage?:Record<string,{web:number,ports:number,clients:number,published:number,issued:number,turn?:number}>,shareDomains?:string[],shareTargets?:{tub:string,port:number}[],forwards?:Record<string,{tub:string,port:number}>,kind?:string,privateKind?:string,hostedPorts?:boolean,configured?:string[],switches?:Record<string,boolean>,directory?:{unavailable?:boolean,connect?:boolean,shares?:ShareGrant[],shared?:{name:string,avatar?:string,access:string,rules?:ShareRules},heads?:AvailableHead[],meshHeads?:AvailableHead[],pending?:{id:string,host:string,ready:boolean,service?:string}},beta:boolean,tls:boolean,ip?:string,member?:RelayMember,members:RelayMember[],invitation?:RelayMember & {approval:string},relayName?:string,targets:string[]}} RelayView
  * What apps can use besides the web: each is one row, and pressing it opens its apps and where it runs.
  * @param {Instance} inst
  */
@@ -11104,12 +11108,12 @@ function friendAddresses(s,save){
   return root;
 }
 
-/** @param {string} domain @param {string} name @param {string|undefined} avatar @param {number} used @param {number} max */
-function sharedProxyRow(domain,name,avatar,used,max){
+/** @param {string} domain @param {string} name @param {string|undefined} avatar @param {number} used @param {number} max @param {boolean} [off] */
+function sharedProxyRow(domain,name,avatar,used,max,off){
   return h('div',{class:'tunnel-row shared-proxy'},h('div',{class:'tunnel'},
     accountPortrait(avatar),h('div',{class:'tunnel-main'},
       h('div',{class:'tunnel-domain'},domain),
-      h('div',{class:'tunnel-state'},h('span',{class:'muted'},name+' · '+used+' of '+max+' addresses used')))));
+      h('div',{class:'tunnel-state'},h('span',{class:'muted'},name+' · '+(off?'Sharing is off':used+' of '+max+' addresses used'))))));
 }
 
 function incomingProxyRows(){
@@ -11120,7 +11124,7 @@ function incomingProxyRows(){
     root.replaceChildren(...(state.directory?.shares??[]).flatMap(g=>{
       const web=g.rules?.web;
       if(!g.connected||!web?.labels?.length)return [];
-      return [sharedProxyRow(web.domain,g.name||'Shared domain',g.avatar,web.labels.length,web.max??web.labels.length)];
+      return [sharedProxyRow(web.domain,g.name||'Shared domain',g.avatar,web.labels.length,web.max??web.labels.length,state.sharing===false)];
     }));
   }).catch(()=>{}));
   return root;
@@ -11236,8 +11240,11 @@ function sharingCard(open) {
     if(!f.el.open || busy) return;
     const seq=++version;
     try {
+      if(await drawStopped('sharing',f,pic,load)){f.el.classList.remove('set-half');return;}
       const state=await api('GET','/v1/relay/settings');
-      if(seq===version && f.el.open) draw(state);
+      if(seq!==version || !f.el.open) return;
+      if(!root.isConnected){f.status('','off');f.body.replaceChildren(root);}
+      draw(state);
     } catch(e){if(seq===version)root.replaceChildren(errorBox(e),btn('refresh','Retry',{onclick:load}));}
   }
   /** @param {RelayView} s */
@@ -11941,6 +11948,7 @@ function sourceDialog(name, src, after) {
   dialog((close) => {
     const body = h('div', {}, h('p', { class: 'loading' }, 'Asking GitHub'));
     const lead = h('p', { class: 'lead' }, 'Each push to this branch deploys automatically.');
+    followFeature('github', body, () => load().catch((err) => body.replaceChildren(errorBox(err))));
     const load = async () => {
       const off = await stoppedFeature('github');
       lead.hidden = !!off;
@@ -12268,6 +12276,7 @@ function githubStep() {
     h('div', { class: 'gh-end' }, h('span', { class: 'gh-tile gh-tub' }, h('img', { src: '/favicon.svg', alt: '', width: 34, height: 34 })), h('span', { class: 'gh-label mono' }, 'live')),
   );
   const action = h('div', { class: 'gh-action' }, h('p', { class: 'loading' }, 'Checking GitHub'));
+  followFeature('github', action, () => draw().catch((err) => action.replaceChildren(errorBox(err))));
   /** @type {number | undefined} */
   let timer;
   const draw = async () => {
@@ -12367,7 +12376,7 @@ function githubCard(open) {
   let timer;
   let shown = '';
   const again = () => draw().catch((err) => s.body.replaceChildren(errorBox(err)));
-  featureCards.set('github', () => { if (s.el.isConnected) void again(); });
+  followFeature('github', s.el, again);
   const draw = async () => {
     clearTimeout(timer);
     const off = await stoppedFeature('github');
@@ -13503,15 +13512,25 @@ function drawFeatures() {
   if (page) page.hidden = signedOwner.modules?.cdn === 'off';
 }
 
-/** The cards in Settings that belong to one feature, drawn again when it starts or stops. @type {Map<string, () => void>} */
-const featureCards = new Map();
+/** What draws each element that shows how a feature stands. @type {WeakMap<Element, () => unknown>} */
+const followers = new WeakMap();
+/** The one whose own button starts the feature: it is drawn once that is done. @type {Element | null} */
+let starting = null;
+
+/** Draws an element again whenever the feature starts or stops, here or anywhere else, for as long as it is on the page.
+ * @param {string} id @param {HTMLElement} el @param {() => unknown} draw */
+function followFeature(id, el, draw) {
+  el.dataset.follows = id;
+  followers.set(el, draw);
+}
 
 /** Notes how a feature stands now. @param {Feature} f */
 function noteFeature(f) {
   const { [f.id]: was, ...others } = signedOwner.modules ?? {};
   signedOwner.modules = listed(f) ? { ...others, [f.id]: f.on ? f.state : 'off' } : others;
   drawFeatures();
-  if (was !== signedOwner.modules[f.id]) featureCards.get(f.id)?.();
+  if (was === signedOwner.modules[f.id]) return;
+  for (const el of document.querySelectorAll(`[data-follows="${f.id}"]`)) if (el !== starting) void followers.get(el)?.();
 }
 
 /** Whether a feature runs, as last heard. A machine from before it could be turned off says nothing of it. @param {string} id */
@@ -13528,19 +13547,22 @@ async function stoppedFeature(id) {
 }
 
 /** Why a feature isn't running, in a line. @param {Feature & { failed: boolean }} f */
-const offWords = (f) => (f.failed ? f.reason ?? '' : `${f.title} is off`);
+const offWords = (f) => (f.failed ? f.reason ?? '' : f.state === 'starting' ? 'Turning on…' : f.state === 'stopping' ? 'Turning off…' : `${f.title} is off`);
 
 /** The button that starts a feature that isn't running. `after` draws what it is on again. @param {Feature & { failed: boolean, moving: boolean }} f @param {() => Promise<void>} after */
 function startFeature(f, after) {
   const start = btn(f.failed ? 'refresh' : 'power', f.failed ? 'Try again' : 'Turn on', { class: 'btn btn-small', disabled: f.moving, onclick: async () => {
     start.disabled = true;
     start.setAttribute('aria-busy', 'true');
-    // Its card is drawn below, once.
-    featureCards.delete(f.id);
+    starting = start.closest('[data-follows]');
     let why = '';
     try { await setFeature(f, true); } catch (err) { why = err instanceof Error ? err.message : String(err); }
+    finally { starting = null; }
     void redrawFeatures?.();
     await after();
+    // Still here when nothing changed: it can be pressed again.
+    start.disabled = false;
+    start.removeAttribute('aria-busy');
     // One that didn't start says why where this button is.
     if (why && signedOwner.modules?.[f.id] !== 'failed') toast(why, 'bad');
   } });
@@ -13554,7 +13576,7 @@ function startFeature(f, after) {
  */
 async function drawStopped(id, s, pic, draw) {
   const again = () => draw().catch((err) => s.body.replaceChildren(errorBox(err)));
-  featureCards.set(id, () => { if (s.el.isConnected) void again(); });
+  followFeature(id, s.el, again);
   const f = await stoppedFeature(id);
   if (!f) return false;
   pic.set(false);

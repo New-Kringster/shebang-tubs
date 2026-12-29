@@ -1557,6 +1557,19 @@ it('keeps a shared proxy slot while paused and releases it on removal', async ()
     assert.equal(edge.friendTargets().length, 0);
     assert.deepEqual(labels, ['music']);
     await edge.setRoutes(routes);
+    // Without sharing (src/modules/sharing/) the friend's domain is offered to no one, also by a look that was under way.
+    const lent = edge.friendProvider;
+    let go!: () => void;
+    edge.friendProvider = { ...lent, read: async () => { await new Promise<void>((ok) => { go = ok; }); return lent.read(); } };
+    const late = edge.status();
+    edge.friendProvider = undefined;
+    await edge.refreshFriend();
+    go();
+    assert.equal((await late).sharedProxy, undefined);
+    assert.equal((await edge.status()).sharedProxy, undefined);
+    assert.equal(edge.friendTargets().length, 1, 'the tub keeps its address for when sharing is back');
+    edge.friendProvider = lent;
+    assert.equal((await edge.status()).sharedProxy?.domain, 'example.org');
     await edge.removeRecord('notes', hostname);
     assert.deepEqual(labels, []);
   } finally {
