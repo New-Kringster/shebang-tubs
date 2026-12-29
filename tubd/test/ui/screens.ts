@@ -1089,6 +1089,17 @@ export const SCREENS: Screen[] = [
   { name: 'settings-restarts-ask-one', mode: 'restarts-one', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
   { name: 'settings-restarts-ask-long', mode: 'restarts-long', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
   { name: 'settings-restarts-ask-elsewhere', mode: 'restarts-elsewhere', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-ask-unknown', mode: 'restarts-unknown', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  // What the card says while it is closed: in its page's tip, from another page of Settings.
+  { name: 'settings-restarts-closed', mode: 'restarts-waiting', hash: '#/settings', ready: '.set-nav', screenOnly: true, then: async p => {
+    await p.waitForSelector('[data-section=updates][data-status="Some tubs need restarting"]', { state: 'attached' });
+    await p.locator('.set-link[data-tip*="Some tubs need restarting"]').hover();
+  } },
+  // tubd or a gateway restarts under the page: one row says what goes on, with no bar beside it.
+  { name: 'settings-restarts-cut', mode: 'restarts-running', hash: '#/settings/updates', ready: '.restarts .pending', screenOnly: true, then: async p => {
+    await p.route('**/v1/**', route => route.abort());
+    await p.waitForTimeout(4000);
+  } },
   { name: 'settings-restarts-running', mode: 'restarts-running', hash: '#/settings/updates', ready: '.restarts .pending' },
   { name: 'settings-restarts-done', mode: 'restarts-running', hash: '#/settings/updates', ready: '.restarts .pending', then: async p => {
     // It would go away after five seconds, which can be before the picture is taken.

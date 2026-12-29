@@ -290,7 +290,7 @@ try {
   writes.length=0;
 
   // What a newer tubd left to restart: a row above the channels, which asks, then follows it to the end.
-  type Look = { waiting?: object[], restarts?: object, pending?: object } | 'cut' | 'hang';
+  type Look = { waiting?: object[], restarts?: object, pending?: object, report?: object } | 'cut' | 'hang';
   let look: Look = { waiting: [], restarts: { running: false } };
   // Every read, and those that also ask what waits: that makes tubd look at every tub.
   let looks = 0, asks = 0;
@@ -330,18 +330,53 @@ try {
   };
   const says = (words: string, timeout = 8000) => row.getByText(words, { exact: true }).waitFor({ timeout });
   const waiting = [{ part: 'addresses', tubs: ['sonarr', 'notes'], elsewhere: true }, { part: 'gateway', tubs: ['notes', 'jellyfin'] }];
-  // Only opening the section asks what waits: not the overview, another page of Settings, or the card's own reads.
+  const card = page.locator('details[data-section=updates]');
+  const closed = async (text: string) => {
+    for (const until = Date.now() + 8000; await card.getAttribute('data-status') !== text && Date.now() < until;) await page.waitForTimeout(50);
+    return [await card.getAttribute('data-status'), await card.getAttribute('data-status-tone')];
+  };
+  // What waits is asked once as Settings opens, and as the section does: not by the overview, or the card's own reads.
   await page.goto('about:blank');
   await page.goto(mock.url + '/#/');
   await read(1);
+  assert.equal(asks, 0);
   await visit('account');
   await page.waitForTimeout(300);
-  assert.equal(asks, 0);
+  assert.equal(asks, 1);
+  asks = 0;
   await openWith({ waiting: [], restarts: { running: false }, pending: { command: 'update' } });
   await read(2);
   await page.waitForTimeout(300);
   assert.equal(asks, 1);
   assert.equal(await row.isVisible(), false);
+  // The closed card says that restarts wait, unless an update is ready, requested or failed.
+  const upToDate = { configured: true, channel: 'stable' }, needs = [{ part: 'gateway', tubs: ['notes'] }], idle = { running: false };
+  const openClosed = async (next: Look) => {
+    look = next;
+    await page.goto('about:blank');
+    await visit('account');
+  };
+  for (const [next, text, tone] of [
+    [{ report: upToDate, waiting: [], restarts: idle }, 'Up to date', 'ok'],
+    [{ report: upToDate, waiting: needs, restarts: idle }, 'Some tubs need restarting', 'warn'],
+    [{ report: { configured: false }, waiting: needs, restarts: idle }, 'Some tubs need restarting', 'warn'],
+    [{ report: upToDate, waiting: needs, restarts: { running: true, tub: 'notes' } }, 'Finishing update…', 'warn'],
+    [{ report: upToDate, waiting: needs, restarts: { running: false, failed: { tub: 'notes', error: 'no space left' } } }, 'Some tubs need restarting', 'warn'],
+    [{ report: upToDate, waiting: [{ part: 'head', tubs: [], elsewhere: true }], restarts: idle }, 'Finish updating connections to other machines', 'warn'],
+    [{ report: { ...upToDate, available: '0.68.0' }, waiting: needs, restarts: idle }, '0.68.0 is ready', 'ok'],
+    [{ report: { ...upToDate, message: 'The signature is wrong.' }, waiting: needs, restarts: idle }, 'No update ready', 'ok'],
+  ] as const) {
+    await openClosed(next as unknown as Look);
+    assert.deepEqual(await closed(text), [text, tone]);
+    await page.waitForTimeout(200);
+    assert.deepEqual(await closed(text), [text, tone], 'also once both reads are in');
+    assert.equal(await card.evaluate(el => (el as HTMLDetailsElement).open), false);
+  }
+  asks = 0;
+  await openClosed({ report: upToDate, waiting: needs, restarts: idle, pending: { command: 'update' } });
+  assert.deepEqual(await closed('Update requested'), ['Update requested', 'ok']);
+  await read(2);
+  assert.equal(asks, 1, 'the card reads on, and does not ask again');
   // An older tubd behind this dashboard (Tubs Desktop) says nothing about it.
   await openWith({});
   assert.equal(await row.isVisible(), false);
@@ -414,6 +449,17 @@ try {
   await saveUpdates.click();
   await read(3);
   assert.equal(await row.innerText(), 'Restarting notes…');
+  // Nothing answers for longer: the row still says it, and nothing beside it does.
+  await page.route('**/v1/session', route => route.abort());
+  await page.waitForTimeout(4000);
+  assert.equal(await row.innerText(), 'Restarting notes…');
+  assert.equal(await page.locator('.away-bar').count(), 0);
+  // On a page without the row, the bar does.
+  await row.evaluate(el => { el.style.display = 'none'; });
+  await page.locator('.away-bar:popover-open').waitFor();
+  await row.evaluate(el => { el.style.display = ''; });
+  await page.locator('.away-bar').waitFor({ state: 'detached' });
+  await page.unroute('**/v1/session');
   assert.equal(await updates.getByRole('radiogroup', { name: 'Release channel' }).isVisible(), true);
   assert.notEqual(await page.locator('details[data-section=updates]').getAttribute('data-status'), 'Unavailable');
   // A read that never ends is given up on.
@@ -539,6 +585,36 @@ try {
   await asked.getByText('Tubs on other machines may briefly lose connection.').waitFor();
   await asked.getByRole('button', { name: 'Finish update', exact: true }).waitFor();
   await page.keyboard.press('Escape');
+
+  // It can't be told what one of them affects, so the question doesn't name a few as if that were all.
+  const anyTub = 'Any tub on this or another machine may briefly lose connection.';
+  await openWith({ waiting: [{ part: 'gateway', tubs: ['notes'] }, { part: 'relay', tubs: [], elsewhere: true, unknown: true }], restarts: { running: false } });
+  await row.getByRole('button', { name: 'Review' }).click();
+  await asked.getByRole('heading', { name: 'Restart notes now?' }).waitFor();
+  await asked.getByText(anyTub, { exact: true }).waitFor();
+  assert.equal(await asked.getByText('Tubs on other machines').count(), 0);
+  await page.keyboard.press('Escape');
+  await openWith({ waiting: [{ part: 'relay', tubs: [], elsewhere: true, unknown: true }], restarts: { running: false } });
+  await says('Finish updating');
+  await row.getByRole('button', { name: 'Review' }).click();
+  await asked.getByRole('heading', { name: 'Finish updating now?' }).waitFor();
+  await asked.getByText(anyTub, { exact: true }).waitFor();
+  // It begins, and its answer is lost with the connection: no failure is made of that.
+  await page.route('**/v1/updates/finish', route => { look = { waiting: [], restarts: { running: true } }; return route.abort(); }, { times: 1 });
+  await asked.getByRole('button', { name: 'Finish update', exact: true }).click();
+  await asked.waitFor({ state: 'detached' });
+  await says('Finishing update…');
+  look = { waiting: [], restarts: { running: false } };
+  await says('Update complete');
+  await row.waitFor({ state: 'hidden' });
+  // It never arrived: that is said where it was asked.
+  await openWith({ waiting: needs, restarts: { running: false } });
+  await row.getByRole('button', { name: 'Review' }).click();
+  await page.route('**/v1/updates/finish', route => route.abort(), { times: 1 });
+  await asked.getByRole('button', { name: 'Restart', exact: true }).click();
+  await asked.getByText(/^No response from this instance/).waitFor();
+  await page.keyboard.press('Escape');
+  await asked.waitFor({ state: 'detached' });
 
   // The longest name a tub can have fits a small phone, in the row and in the question.
   await page.setViewportSize({ width: 320, height: 700 });

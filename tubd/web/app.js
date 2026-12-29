@@ -98,7 +98,10 @@ const fromTubd = (res) => !([502, 503, 504, 521, 522, 523, 524, 530].includes(re
 /** Knocks until tubd answers. A moment's gap passes unsaid; a longer one shows. */
 async function comeBack() {
   const bar = h('div', { class: 'away-bar', popover: 'manual' }, pending('Reconnecting'));
-  const say = window.setTimeout(() => {
+  const say = window.setInterval(() => {
+    // Restarts the owner started cut the connection, and their row says what goes on: once is enough.
+    if ([...document.querySelectorAll('.restarts .pending')].some((el) => el.checkVisibility())) return bar.remove();
+    if (bar.isConnected) return;
     document.body.append(bar);
     bar.showPopover();
   }, 800);
@@ -110,7 +113,7 @@ async function comeBack() {
     const res = await fetch('/v1/session', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000) }).catch(() => undefined);
     if (res && fromTubd(res)) break;
   }
-  clearTimeout(say);
+  clearInterval(say);
   bar.remove();
   away = undefined;
 }
@@ -14313,19 +14316,23 @@ function updateHours(now, save) {
 
 /**
  * What a newer tubd still has to restart, from GET /v1/updates. `waiting` is there only when asked for: tubd looks at every tub for it.
- * @typedef {{ waiting?: { tubs: string[], elsewhere?: boolean }[], restarts?: { running: boolean, tub?: string, failed?: { error: string, tub?: string } } }} Restarts
+ * @typedef {{ waiting?: { tubs: string[], elsewhere?: boolean, unknown?: boolean }[], restarts?: { running: boolean, tub?: string, failed?: { error: string, tub?: string } } }} Restarts
  */
 
-/** Asks before restarting these tubs, each once whatever parts it is in. @param {string[]} names @param {boolean} elsewhere @param {Tub[]} tubs for their icons @param {() => Promise<void>} run */
-function askRestart(names, elsewhere, tubs, run) {
+/**
+ * Asks before restarting these tubs, each once whatever parts it is in.
+ * @param {{ names: string[], elsewhere: boolean, unknown: boolean }} affected unknown: it can't be told which others it affects
+ * @param {Tub[]} tubs for their icons @param {() => Promise<void>} run
+ */
+function askRestart({ names, elsewhere, unknown }, tubs, run) {
   const [only = ''] = names;
   const mark = (/** @type {string} */ name, size = '') => tubMark(tubs.find((t) => t.name === name) ?? { name }, undefined, size);
   return confirmDialog({
-    title: !names.length ? 'Finish updating connections to other machines now?' : names.length === 1 ? `Restart ${only} now?` : `Restart these ${names.length} tubs now?`,
+    title: !names.length ? (unknown ? 'Finish updating now?' : 'Finish updating connections to other machines now?') : names.length === 1 ? `Restart ${only} now?` : `Restart these ${names.length} tubs now?`,
     // One tub is named in the title already.
     preview: !names.length ? undefined : names.length === 1 ? h('div', { class: 'ask-tubs' }, mark(only, 'big')) :
       h('ul', { class: 'ask-tubs' }, names.map((name) => h('li', {}, mark(name), h('span', {}, name)))),
-    words: elsewhere ? 'Tubs on other machines may briefly lose connection.' : undefined,
+    words: unknown ? 'Any tub on this or another machine may briefly lose connection.' : elsewhere ? 'Tubs on other machines may briefly lose connection.' : undefined,
     act: names.length ? 'Restart' : 'Finish update',
     run,
   });
@@ -14335,8 +14342,9 @@ function askRestart(names, elsewhere, tubs, run) {
  * The row for those restarts: what needs one, the tub it is at, or what failed. Hidden when there is nothing to say.
  * They can cut this page's own connection, so while they run the row keeps looking, and no answer only means not yet.
  * @param {() => HTMLElement | null} next what gets the focus if the row goes away with it
+ * @param {() => void} changed called when `status` may say something else
  */
-function restartsRow(next) {
+function restartsRow(next, changed) {
   // The same title and button throughout: words are only read aloud when they change in place, and a new button would lose the focus.
   const title = h('span', { 'aria-live': 'polite' });
   const review = btn('refresh', 'Review', { class: 'btn btn-small', onclick: () => ask() });
@@ -14347,7 +14355,9 @@ function restartsRow(next) {
   let following = false, asking = false;
   /** The timer that takes "Update complete" away, while that shows. @type {ReturnType<typeof setTimeout> | undefined} */
   let done;
-  const affected = () => ({ names: [...new Set(now.waiting?.flatMap((w) => w.tubs))].sort(), elsewhere: !!now.waiting?.some((w) => w.elsewhere) });
+  const affected = () => ({ names: [...new Set(now.waiting?.flatMap((w) => w.tubs))].sort(), elsewhere: !!now.waiting?.some((w) => w.elsewhere), unknown: !!now.waiting?.some((w) => w.unknown) });
+  /** What the card says of them while it is closed. */
+  let status = '';
   const running = () => !!now.restarts?.running;
   /** @param {Restarts} data */
   const show = (data) => {
@@ -14367,15 +14377,15 @@ function restartsRow(next) {
     if (running()) void follow();
   };
   const draw = () => {
-    const { names, elsewhere } = affected();
+    const { names, elsewhere, unknown } = affected();
     const { tub, failed } = now.restarts ?? {};
     const hidden = !done && !running() && !failed && !now.waiting?.length;
-    const key = JSON.stringify([hidden, !!done, running(), tub, failed, names, elsewhere]);
+    const key = JSON.stringify([hidden, !!done, running(), tub, failed, names, elsewhere, unknown]);
     if (key !== drawn) {
       drawn = key;
       const known = names.length > 0 || elsewhere;
       const words = done ? 'Update complete' : failed?.tub ? `Couldn’t restart ${failed.tub}` : failed || !known ? 'Couldn’t finish updating' :
-        names.length > 1 ? `${names.length} tubs need a restart to finish updating` : names.length ? `${names[0]} needs a restart to finish updating` : 'Finish updating connections to other machines';
+        names.length > 1 ? `${names.length} tubs need a restart to finish updating` : names.length ? `${names[0]} needs a restart to finish updating` : unknown ? 'Finish updating' : 'Finish updating connections to other machines';
       const held = el.contains(document.activeElement) && (running() || hidden || document.activeElement !== review);
       const busy = pending(tub ? `Restarting ${tub}…` : 'Finishing update…');
       busy.removeAttribute('role'); // the title is read aloud already
@@ -14384,6 +14394,8 @@ function restartsRow(next) {
       setText(/** @type {Element} */ (review.lastElementChild), failed || !known ? 'Try again' : 'Review');
       review.hidden = running() || !!done;
       if (held) (hidden ? next() : el)?.focus();
+      status = hidden || done ? '' : running() ? 'Finishing update…' : names.length ? 'Some tubs need restarting' : words;
+      changed();
     }
   };
   const wait = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
@@ -14405,9 +14417,11 @@ function restartsRow(next) {
     try {
       await api('POST', '/v1/updates/finish', { tubs: shown });
     } catch (err) {
-      const fresh = err instanceof ApiError && err.status === 409 ? await read(true) : null;
+      // Its answer can be lost with the connection it cuts.
+      const lost = err instanceof Unreached;
+      const fresh = lost || (err instanceof ApiError && err.status === 409) ? await read(true) : null;
       if (fresh) show(fresh);
-      if (running()) return false;
+      if (running() || (lost && fresh?.waiting && !fresh.waiting.length)) return false;
       if (!fresh || affected().names.every((name) => shown.includes(name))) throw err;
       return true;
     }
@@ -14431,21 +14445,23 @@ function restartsRow(next) {
     // Not over another page, when this one was left meanwhile.
     for (let again = true; again && !running() && el.offsetParent;) {
       again = false;
-      const { names, elsewhere } = affected();
-      if (names.length || elsewhere) await askRestart(names, elsewhere, tubs ?? [], async () => { again = await start(names); });
+      const { names, ...others } = affected();
+      if (names.length || others.elsewhere) await askRestart({ names, ...others }, tubs ?? [], async () => { again = await start(names); });
       else again = await start(names).catch((err) => { toast(err instanceof Error ? err.message : String(err), 'bad'); return false; });
     }
     asking = false;
     // The button that had the focus is gone.
     if (running()) el.focus();
   };
-  /** Its section is opened. */
-  const open = async () => {
-    const data = await read(true);
+  /** @type {Promise<void> | undefined} */
+  let looking;
+  /** What waits now: Settings or its section is opened. */
+  const look = () => (looking ??= read(true).then((data) => {
+    looking = undefined;
     if (data && !running()) show(data);
-  };
+  }));
   // While they run only the row's own reads count: one the card began before then would say they wait.
-  return { el, running, open, show: (/** @type {Restarts} */ data) => running() || show(data) };
+  return { el, running, look, status: () => status, show: (/** @type {Restarts} */ data) => running() || show(data) };
 }
 
 /** @param {() => HTMLElement} facts this instance's own readings @param {(on: boolean) => void} night the channel picked, so the scene above can follow it */
@@ -14453,7 +14469,13 @@ function updatesCard(facts, night) {
   const s = fold('refresh', 'Updates', false);
   // Beside what each read draws again, so that it stays in place.
   const drawn = h('div');
-  const restarts = restartsRow(() => drawn.querySelector(':is(input:checked, button):not(:disabled)'));
+  const restarts = restartsRow(() => drawn.querySelector(':is(input:checked, button):not(:disabled)'), () => tell());
+  /** What the updater says. An update that is ready, requested or failed comes before restarts that wait. */
+  let own = { text: '', tone: 'off', first: true };
+  const tell = () => {
+    const waits = own.first ? '' : restarts.status();
+    if (own.text) s.status(waits || own.text, waits ? 'warn' : own.tone);
+  };
   s.body.append(restarts.el, drawn);
   let generation = 0;
   const load = async () => {
@@ -14468,7 +14490,8 @@ function updatesCard(facts, night) {
       const status = data.pending ? { check: 'Check requested', rollback: 'Rollback requested' }[/** @type {string} */ (data.pending.command)] ?? 'Update requested' :
         r.configured===false ? 'No updater installed' : !data.online ? 'Waiting for the updater' : available ? available + ' is ready' :
         r.message ? 'No update ready' : r.channel === p.channel ? 'Up to date' : 'Not checked yet';
-      s.status(status, data.online ? 'ok' : 'off');
+      own = { text: status, tone: data.online ? 'ok' : 'off', first: !!(data.pending || available || (r.configured !== false && data.online && r.message)) };
+      tell();
       const channels = [['stable', 'Stable Beta'], ['nightly', 'Nightly Beta']];
       /** @param {string} label @param {string[][]} choices @param {string} value */
       const pick = (label, choices, value) => h('select', { 'aria-label': label, disabled: !!data.pending },
@@ -14568,12 +14591,15 @@ function updatesCard(facts, night) {
     } catch {
       // The restarts can cut the connection for a moment: what is on the card stays.
       if (restarts.running()) return void setTimeout(() => { if (s.el.isConnected && generation === n) void load(); }, 5000);
-      s.status('Unavailable');
-      renew(drawn,btn('refresh','Retry',{class:'btn',onclick:()=>{void restarts.open();return load();}}));
+      own = { text: 'Unavailable', tone: 'off', first: true };
+      tell();
+      renew(drawn,btn('refresh','Retry',{class:'btn',onclick:()=>{void restarts.look();return load();}}));
     }
   };
-  s.el.addEventListener('toggle', () => { if (s.el.open) void restarts.open(); });
+  s.el.addEventListener('toggle', () => { if (s.el.open) void restarts.look(); });
   void load();
+  // tubd looks at every tub for this, so the closed card asks once and not each time it reads.
+  void restarts.look();
   return s.el;
 }
 
