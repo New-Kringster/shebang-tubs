@@ -13,3 +13,7 @@ export function validLook(profile) {
   return typeof profile?.icon === 'string' && typeof profile.color === 'string' &&
     Object.hasOwn(deviceIcons, profile.icon) && Object.hasOwn(deviceColors, profile.color);
 }
+export function lookClass(profile) {
+  if (!validLook(profile)) return '';
+  return 'look-' + profile.icon + ' tint-' + deviceColors[profile.color].toLowerCase();
+}

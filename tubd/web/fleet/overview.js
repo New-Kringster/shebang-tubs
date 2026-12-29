@@ -1,8 +1,7 @@
-import { sea } from './assets/scene.js';
-import { drawSea } from './assets/tide.js';
-import { pressureBands } from './assets/pressure.js';
+import { drawSea } from '../tide.js';
+import { pressureBands } from '../pressure.js';
 import { calendar } from './readings.js';
-import { appMark, machineMark } from './marks.js';
+import { machineMark } from './marks.js';
 
 // The dashboard: one drawing for the whole fleet or for a single machine.
 const cards = [['cpu', 'CPU load', 'cpu'], ['memory', 'Memory', 'memory-stick'], ['disk', 'Disk', 'hard-drive']];
@@ -14,7 +13,7 @@ export function tubCount({ apps, running }) {
   return unknown ? running + ' running · ' + unknown + ' unknown' : running + ' of ' + apps.length + ' running';
 }
 
-export function overviewScreen({ esc, icon, button, bytes, ago, uptime }) {
+export function overviewScreen({ esc, icon, button, bytes, ago, uptime, appMark, sea }) {
   let picked;
   const round = (key, label, image, extra = '') => `<button type="button" class="round ${extra}" data-key="${key}" title="${label}" aria-label="${label}">${icon(image)}</button>`;
 
@@ -30,7 +29,7 @@ export function overviewScreen({ esc, icon, button, bytes, ago, uptime }) {
     const d = points.map((v, i) => (i ? 'L' : 'M') + Math.round(i / (points.length - 1) * 2000) / 10 + ' ' + Math.round((1 - v / top) * 380 + 10) / 10).join('');
     return `<svg class="glance" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><path class="area" d="${d}L200 40L0 40Z"/><path class="line" d="${d}"/></svg>`;
   };
-  function resource([key, name, image], i, all, many, looks) {
+  function resource(/** @type {string[]} */ [key, name, image], i, all, many, looks) {
     const total = all[key], on = open(all) === i;
     const says = !total ? 'No reading yet' : key === 'cpu' ? (many ? total.total + ' cores together' : '5 min · ' + total.total + (total.total === 1 ? ' core' : ' cores')) :
       bytes(total.used) + ' of ' + bytes(total.total);
@@ -65,7 +64,7 @@ export function overviewScreen({ esc, icon, button, bytes, ago, uptime }) {
 
   function draw({ all, looks, scope, describe, notes, waiting }) {
     const many = scope === 'fleet', { peak, busiest, apps, parts } = all;
-    const shown = [...apps].sort((a, b) => (a.state === 'stopped') - (b.state === 'stopped'));
+    const shown = [...apps].sort((a, b) => Number(a.state === 'stopped') - Number(b.state === 'stopped'));
     const days = calendar(all.machines.map(r => r.view));
     const latest = all.events[0];
     const trouble = apps.filter(a => a.current && ['problem', 'partial'].includes(a.state));

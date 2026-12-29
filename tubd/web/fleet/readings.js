@@ -1,4 +1,4 @@
-import { pressure } from './assets/pressure.js';
+import { pressure } from '../pressure.js';
 import { deviceColors, validLook } from './devices.js';
 
 // Turns what each machine reported into one picture. Nothing here reads or

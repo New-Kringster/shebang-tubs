@@ -1,5 +1,5 @@
 import { morph } from './morph.js';
-import { appMark, machineMark } from './marks.js';
+import { appMarks, machineMark } from './marks.js';
 import { isUp, looks as facesOf, readable, together } from './readings.js';
 import { overviewScreen, tubCount } from './overview.js';
 
@@ -37,13 +37,14 @@ export function ceiling(max, floor) {
 }
 const percent = n => (n < 10 ? Math.round(n * 10) / 10 : Math.round(n)) + '%';
 
-export function liveScreens({ api, esc, icon, button, primary, getState, act, controlNote, connectionNote }) {
+export function liveScreens({ api, esc, icon, button, primary, getState, controlNote, connectionNote, drawings, sea }) {
   // `scope` is what the switcher at the top left says: every machine or one.
   let page, scope = 'fleet', name, range = '1h', service, problem, follow = true, filter = '', sheet;
   let logs = {}, absent = false;
   const views = new Map(), charts = new Map(), working = new Map(), routes = new Map(), lastSeen = new Map();
   const $ = s => document.querySelector(s);
-  const overview = overviewScreen({ esc, icon, button, bytes, ago, uptime });
+  const appMark = appMarks(drawings);
+  const overview = overviewScreen({ esc, icon, button, bytes, ago, uptime, appMark, sea });
   const machineOf = id => getState().machines.find(m => m.id === id);
   const machine = () => machineOf(scope);
   const cacheKey = (id, app = '', span = range) => [id, app, span].join('/');
@@ -351,15 +352,15 @@ export function liveScreens({ api, esc, icon, button, primary, getState, act, co
   }
 
   // Scrolling up to read pauses the tail. Returning to the end resumes it.
-  document.addEventListener('scroll', event => {
+  document.addEventListener('scroll', (/** @type {any} */ event) => {
     if (event.target.id !== 'log') return;
     const box = event.target, end = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
     if (end !== follow) { follow = end; patch(); }
   }, true);
-  document.addEventListener('input', event => {
+  document.addEventListener('input', (/** @type {any} */ event) => {
     if (event.target.id === 'find-app') { filter = event.target.value; patch(); }
   });
-  document.addEventListener('change', event => {
+  document.addEventListener('change', (/** @type {any} */ event) => {
     if (event.target.id !== 'log-service') return;
     service = event.target.value || undefined;
     watchLogs();
@@ -367,7 +368,7 @@ export function liveScreens({ api, esc, icon, button, primary, getState, act, co
   });
   const leave = plot => plot?.querySelectorAll('.cursor, .tip').forEach(el => { el.hidden = true; });
   let hovered;
-  document.addEventListener('pointermove', event => {
+  document.addEventListener('pointermove', (/** @type {any} */ event) => {
     const plot = event.target.closest?.('.plot[id]');
     if (hovered !== plot) leave(hovered);
     hovered = plot;

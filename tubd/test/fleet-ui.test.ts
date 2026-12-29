@@ -1,0 +1,41 @@
+// The files of Fleet's pages, which Tubs Desktop and dash.tubs.dev each
+// serve from a copy of their own.
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fleetUI } from '../scripts/fleet-ui.ts';
+
+const files = fleetUI();
+const text = (name: string) => String(files.get(name));
+const beside = (from: string, to: string) => path.posix.normalize(path.posix.join(path.posix.dirname(from), to));
+
+test('every module and picture the pages ask for comes with them', () => {
+  const missing: string[] = [];
+  for (const name of files.keys()) {
+    const asked = name.endsWith('.js') ? [...text(name).matchAll(/^(?:import|export)[^'"]*? from '([^']+)'/gm)]
+      : name.endsWith('.css') ? [...text(name).matchAll(/url\(["']?([^"')]+)["']?\)/g)] : [];
+    for (const [, to] of asked) if (!files.has(beside(name, to!))) missing.push(name + ' asks for ' + to);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('every icon the pages draw is among them', () => {
+  const missing = [...files.keys()].filter(name => /^fleet\/.*\.js$/.test(name)).flatMap(name =>
+    [...text(name).matchAll(/icon\('([a-z0-9-]+)'\)/g)].map(m => m[1] + '.svg')).filter(icon => !files.has(icon));
+  assert.deepEqual([...new Set(missing)], []);
+});
+
+test('nothing needs a looser content policy than the apps have', () => {
+  for (const name of files.keys()) {
+    if (name.endsWith('.css')) assert(!text(name).includes('data:'), name + ' holds a picture of its own');
+    if (name.endsWith('.js')) assert(!/\beval\(|new Function/.test(text(name)), name);
+  }
+});
+
+test('the scene and the drawings of apps are read from the dashboard and its icon library', async () => {
+  const { sea } = await import('data:text/javascript,' + encodeURIComponent(text('scene.js')));
+  assert.match(sea, /^<div class="tide-sea">.*id="water".*<\/div>$/);
+  const { drawings } = await import('data:text/javascript;base64,' + Buffer.from(text('drawings.js')).toString('base64'));
+  assert(Object.keys(drawings).length > 1000);
+  assert.match(drawings.box, /^<path /);
+});

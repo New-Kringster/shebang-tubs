@@ -1,12 +1,7 @@
-import { deviceIcons, deviceColors, validLook } from './devices.js';
+import { deviceIcons, deviceColors, lookClass } from './assets/fleet/devices.js';
 
 export const setupPages = new Set(['welcome', 'setup-here', 'setup-auto', 'device', 'setup-full', 'setup-remote', 'setup-connect',
   'setup-direct', 'setup-role', 'setup-starting']);
-
-export function lookClass(profile) {
-  if (!validLook(profile)) return '';
-  return 'look-' + profile.icon + ' tint-' + deviceColors[profile.color].toLowerCase();
-}
 
 export function onboarding({ icon, esc, button, primary, submit, logo, scene, terms, choice, state, setup }) {
   const back = button('setup-back', 'Back', 'arrow-left', 'quiet');

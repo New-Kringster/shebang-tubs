@@ -14,6 +14,7 @@
   "scripts": {
     "assets": "node tools/assets.mjs",
     "start": "npm run assets && node tools/start.mjs",
+    "pretest": "npm run assets",
     "test": "node --test test/*.test.mjs",
     "smoke": "npm run assets && node test/smoke.mjs",
     "package": "npm run assets && node tools/package.mjs"
