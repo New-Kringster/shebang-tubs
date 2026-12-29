@@ -559,7 +559,7 @@ function sshFleet(mode: string) {
     agent('a1b2c3d4', 'claude@braven-agents', 1), agent('e5f6a7b8', 'codex@macbook', 2),
     agent('c0ffee01', 'claude@macbook', 2), agent('c0ffee02', 'hatch@workshop', 4),
     ...(mode === 'agents-new' ? [agent('c0ffee03', 'claude@thinkpad', 5, 'waiting'), agent('c0ffee04', 'deploy-bot')] : []),
-    ...(mode === 'agents-many' ? ['attic', 'garage', 'jetson', 'mini', 'rack'].map((n, i) => agent(`c0ffee1${i}`, `claude@${n}`, 6 + i)) : []),
+    ...(mode === 'agents-many' ? ['attic', 'garage', 'jetson', 'mini', 'rack'].map((n, i) => agent(`c0ffee1${i}`, `${['gemini', 'cursor', 'copilot', 'opencode', 'claude'][i]}@${n}`, 6 + i)) : []),
   ];
   // One line of each kind: sudo on the workshop, nothing to the MacBook for hatch.
   agents[0]!.access[mid(4)] = { ssh: true, sudo: true };
@@ -990,7 +990,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           { id: 'a1b2c3d4', name: 'claude@braven-agents', prefix: 'tubs_Qm3xA', createdAt: ago(3 * 86_400_000), lastUsedAt: ago(60_000), grant: { groups: ['apps', 'builds'], secrets: false }, ...(mode === 'agent-ask' ? { asked: { groups: ['terminal'], secrets: false, why: 'to read why the worker crashes', at: ago(120_000) } } : {}) },
           { id: 'e5f6a7b8', name: 'codex@macbook', prefix: 'tubs_9fKe2', createdAt: ago(9 * 86_400_000), lastUsedAt: ago(2 * 86_400_000) },
           ...sshFleet(mode).agents.filter((a) => a.id !== 'a1b2c3d4' && a.id !== 'e5f6a7b8')
-            .map((a, i) => ({ id: a.id, name: a.name, prefix: 'tubs_7hTr5', createdAt: ago(86_400_000), lastUsedAt: ago((i + 2) * 3_600_000), grant: { groups: ['apps', 'builds'], secrets: false } })),
+            .map((a, i) => ({ id: a.id, name: a.name, prefix: 'tubs_7hTr5', createdAt: ago(86_400_000), lastUsedAt: ago((i + 2) * 3_600_000), ...(a.name === 'hatch@workshop' ? { tools: { claude: ago(3_600_000), codex: ago(7_200_000) } } : {}), grant: { groups: ['apps', 'builds'], secrets: false } })),
         ]);
       }
       // SSH between the machines agents run on, kept until the page loads again.

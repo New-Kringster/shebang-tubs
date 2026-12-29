@@ -41,7 +41,7 @@ import { summoner } from './summon.js';
  * @typedef {{ domain: string, name: string, connected: boolean, agreed: boolean, account: boolean, beta?: boolean, mobile?: boolean }} Relay
  * @typedef {{ name: string, host?: string, also?: string, public: boolean, state: 'reserved' | 'taken' | 'waiting' | 'unavailable', error?: string }} DashAddr
  * @typedef {{ groups: string[], secrets: boolean }} Grant
- * @typedef {{ id: string, name: string, prefix: string, createdAt: string, lastUsedAt?: string, grant?: Grant, asked?: Grant & { why?: string, at: string } }} AgentKey
+ * @typedef {{ id: string, name: string, prefix: string, createdAt: string, lastUsedAt?: string, tools?: Record<string, string>, grant?: Grant, asked?: Grant & { why?: string, at: string } }} AgentKey
  * @typedef {{ mode: 'full' | 'scoped', chosen: boolean, groups: { id: string, words: string }[], defaultGrant: Grant }} Access
  * @typedef {{ userCode: string, name: string, url: string, createdAt: string, expiresAt: string }} PendingLogin
  * @typedef {{ domain: string, via: 'login' | 'sign-in' | 'token' | 'relay', tunnelName: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string }} TunnelOne
@@ -17282,6 +17282,22 @@ function grantDialog(k, after) {
   });
 }
 
+/** Whose logo each assistant shows. @type {Record<string, [string, string]>} */
+const ASSISTANTS = { claude: ['claude', 'Claude'], codex: ['openai', 'OpenAI'], gemini: ['gemini', 'Gemini'], cursor: ['cursor', 'Cursor'], copilot: ['copilot', 'GitHub Copilot'], opencode: ['opencode', 'OpenCode'] };
+
+/**
+ * The logos of the assistants that used an agent's key this month, the latest first. An agent that has not said goes
+ * by its name, and one whose name says nothing is a robot.
+ * @param {Record<string, string> | undefined} tools @param {string} name
+ */
+function assistantMarks(tools, name) {
+  const month = Date.now() - 30 * 86_400_000;
+  const used = Object.entries(tools ?? {}).filter(([t, at]) => ASSISTANTS[t] && Date.parse(at) > month).sort((a, b) => b[1].localeCompare(a[1])).map(([t]) => t);
+  const said = Object.keys(ASSISTANTS).find((t) => name.split('@')[0]?.toLowerCase().includes(t));
+  const marks = (used.length ? used : said ? [said] : []).slice(0, 3).map((t) => ASSISTANTS[t]);
+  return marks.length ? marks.map((m) => h('img', { class: `am-mark ${m?.[0]}`, src: `/brands/${m?.[0]}.svg`, alt: m?.[1] ?? '', width: 17, height: 17 })) : [icon('bot', 17)];
+}
+
 /** Agents waiting for approval, then the map of the ones signed in: where they run, what they may open. Refreshes while shown. */
 function agentList() {
   /** @type {AgentKey[]} */
@@ -17293,6 +17309,7 @@ function agentList() {
   const map = agentsMap({
     h, api, icon, menu, confirm: confirmDialog,
     tip: (el, title, words) => { hint(el, noteBody(title, words)); return el; },
+    marks: (id, name) => assistantMarks(agents.find((x) => x.id === id)?.tools, name),
     detail: (id) => {
       const k = agents.find((x) => x.id === id);
       return k ? h('div', { class: 'agent-row' },
@@ -17334,7 +17351,7 @@ function agentList() {
           h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => answerRequest(k, true, draw) }, 'Give it'))));
     }
     // The minute matters, not the second: the row under the map says when each was last used.
-    await map.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt)])]));
+    await map.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools])]));
   };
   draw().catch((err) => box.replaceChildren(errorBox(err)));
   const timer = setInterval(() => {

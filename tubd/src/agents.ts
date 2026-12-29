@@ -24,6 +24,8 @@ export interface AgentKey {
   prefix: string;
   createdAt: string;
   lastUsedAt?: string;
+  /** The assistants that used it, and when each last did: several can share one account, and so one key. */
+  tools?: Record<string, string>;
   /** What it may do while agents are scoped; unset for keys from before 0.36 (the default grant). */
   grant?: Grant;
   /** More it asked for, waiting for the owner. */
@@ -72,6 +74,9 @@ const INTERVAL = 5;
 const MAX_PENDING = 20;
 /** No 0/O, 1/I/L: read aloud and typed by people. */
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+/** How an assistant names itself: in the command line tool's user agent, or its own when it calls the API or MCP directly. */
+const TOOL = /claude|codex|gemini|cursor|copilot|opencode/i;
+const TOOL_MS = 86_400_000;
 /** How often a key's last use is written down. */
 const TOUCH_MS = 60_000;
 
@@ -150,8 +155,8 @@ export class AgentKeys {
     return this.keys.map(({ hash: _h, ...k }) => k).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  /** The agent a key belongs to, or undefined. Notes when it was used. */
-  check(token: string): AgentKey | undefined {
+  /** The agent a key belongs to, or undefined. Notes when it was used, and by which assistant. */
+  check(token: string, userAgent = ''): AgentKey | undefined {
     if (!token.startsWith('tubs_')) return undefined;
     const h = sha256(token);
     const k = this.keys.find((x) => equal(Buffer.from(x.hash, 'hex'), h));
@@ -160,6 +165,11 @@ export class AgentKeys {
     if (k.expiresAt && Date.parse(k.expiresAt) <= now) return undefined;
     if (!k.lastUsedAt || now - Date.parse(k.lastUsedAt) > TOUCH_MS) {
       k.lastUsedAt = new Date(now).toISOString();
+      void this.save().catch(() => undefined);
+    }
+    const tool = TOOL.exec(userAgent)?.[0].toLowerCase();
+    if (tool && !(now - Date.parse(k.tools?.[tool] ?? '') < TOOL_MS)) {
+      k.tools = { ...k.tools, [tool]: new Date(now).toISOString() };
       void this.save().catch(() => undefined);
     }
     const { hash: _h, ...pub } = k;

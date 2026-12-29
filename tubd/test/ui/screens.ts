@@ -1544,7 +1544,7 @@ export const SCREENS: Screen[] = [
   // The map: the picked agent's lines lit, sudo in its own colour, nothing to a root account.
   { name: 'settings-agents', hash: '#/settings/agents', ready: '.am-foot .agent-row' },
   { name: 'settings-agents-other', hash: '#/settings/agents', ready: '.am-foot .agent-row', then: async (p) => {
-    await p.getByRole('button', { name: 'hatch', exact: true }).click();
+    await p.locator('.am-pick', { hasText: 'hatch' }).click();
     await p.locator('.am-card.from', { hasText: 'workshop' }).waitFor();
   } },
   { name: 'settings-agents-new', mode: 'agents-new', hash: '#/settings/agents', ready: '.am-allow' },

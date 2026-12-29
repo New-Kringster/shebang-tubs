@@ -922,7 +922,7 @@ function identify(req: IncomingMessage, auth: Auth, agents?: Pick<AgentKeys, 'ch
   const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
   if (bearer) {
     if (auth.checkKey(bearer[1]!)) return { kind: 'key' };
-    const agent = agents?.check(bearer[1]!);
+    const agent = agents?.check(bearer[1]!, header(req, 'user-agent'));
     return agent ? { kind: 'key', agent } : 'bad-key';
   }
   const session = cookie(req, sessionName(req));

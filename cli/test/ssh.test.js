@@ -91,3 +91,20 @@ test('an instance that cannot do it, or a machine the owner removed, changes not
     }
   }
 });
+
+test('says which assistant is running it', async () => {
+  const tubd = await fakeTubd();
+  const { dir: config, cleanup } = tempConfig();
+  const none = Object.fromEntries(['AI_AGENT', 'CLAUDECODE', 'CODEX_THREAD_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'GEMINI_CLI', 'CURSOR_AGENT', 'OPENCODE', 'OPENCODE_CLIENT', 'COPILOT_CLI'].map((k) => [k, '']));
+  try {
+    for (const [env, said] of /** @type {[Record<string, string>, string][]} */ ([
+      [{}, ''], [{ CLAUDECODE: '1' }, ' (claude)'], [{ CLAUDECODE: '1', CODEX_THREAD_ID: 'x' }, ' (codex)'], [{ AI_AGENT: 'claude-code_2' }, ' (claude)'], [{ AI_AGENT: 'other' }, ''],
+    ])) {
+      await run(['status'], { config, env: { ...none, ...env, SHEBANG_TUBS_URL: tubd.url, SHEBANG_TUBS_KEY: KEY } });
+      assert.match(String(tubd.seen.at(-1)?.headers['user-agent']), new RegExp(`^shebang-tubs/[0-9.]+${said.replace(/[()]/g, '\\$&')}$`));
+    }
+  } finally {
+    await tubd.close();
+    cleanup();
+  }
+});

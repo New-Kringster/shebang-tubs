@@ -49,6 +49,7 @@ export function places(n) {
  *   menu: (label: string, items: any[]) => HTMLElement,
  *   tip: (el: HTMLElement, title: string, words: string) => HTMLElement,
  *   confirm: (o: { title: [string, string], words: string, act: string, danger?: boolean, run?: () => Promise<void> }) => Promise<boolean>,
+ *   marks: (agent: string, name: string) => Node[],
  *   detail: (agent: string) => Node | null,
  *   copyFix: (machine: Machine) => void,
  * }} ui
@@ -107,7 +108,7 @@ export function agentsMap(ui) {
   /** @param {Machine} m @param {Agent | undefined} a the picked agent */
   function controls(m, a) {
     if (m.waiting) return null;
-    if (a?.machine === m.id) return h('div', { class: 'am-here' }, 'Runs here');
+    if (a?.machine === m.id) return h('div', { class: 'am-here' }, 'This machine');
     const got = a?.access[m.id];
     const from = a ? shortName(a.name, fleet.machines.find((x) => x.id === a.machine)) : '';
     /** @param {string} name @param {'ssh' | 'sudo'} key */
@@ -125,7 +126,7 @@ export function agentsMap(ui) {
   /** @param {Machine | undefined} m @param {Agent[]} on @param {Agent | undefined} a */
   function card(m, on, a) {
     const chips = on.map((x) => h('div', { class: 'am-agent' },
-      h('button', { type: 'button', class: 'am-pick', 'aria-pressed': String(x.id === picked), onclick: () => pick(x.id) }, icon('bot', 16), h('span', {}, shortName(x.name, m))),
+      h('button', { type: 'button', class: 'am-pick', 'aria-pressed': String(x.id === picked), onclick: () => pick(x.id) }, ...ui.marks(x.id, x.name), h('span', {}, shortName(x.name, m))),
       x.state === 'waiting' || x.state === 'off' ? h('button', { type: 'button', class: 'btn btn-small btn-primary am-allow', onclick: () => void allow(x, m) }, 'Allow') : null));
     if (!m) return h('section', { class: 'am-card lost', 'aria-label': 'Agents without a machine' },
       h('header', {}, h('span', { class: 'am-ic' }, icon('bot', 20)), h('div', {}, h('strong', {}, 'No SSH yet'))),
