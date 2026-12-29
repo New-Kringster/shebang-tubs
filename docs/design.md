@@ -1419,8 +1419,12 @@ Show the current connection, capacity or schedule first.
 
 **Fleet** (`#/fleet`) is what connects this instance to other machines and
 people, taken out of Settings and Network center so it is in one place. It has
-three tabs. Machines holds the map of machines and agents, Connect, House rules and the API
-key. The map joins what several lists know of a machine into one card
+four tabs. Overview draws every link at once and changes nothing. `fleetGraph`
+in `web/fleet-map.js` works the links out from what the other pages already
+read (agents' SSH, the fleet and its leader, relay shares, the network's map,
+tubs and their addresses), so it needs no API of its own; what asks other
+machines is read every 30 seconds, the rest every 6. Machines holds the map of
+machines and agents, Connect, House rules and the API key. The map joins what several lists know of a machine into one card
 (`oneEach` in `web/agents-map.js`): the machines agents run on, this instance,
 its workers, the members of its direct fleet and the account's instances. Network holds the mesh and its map. Sharing holds what friends use. It is
 built from the same sections as Settings (`settingsSections` with `fleet`),

@@ -14,6 +14,7 @@ From `tubd/`:
 - `node test/ssh-docker.ts` after changing agents' SSH (real Docker: sshd, sudo
   and certificates between throwaway machines).
 - `node test/ui/agents-map-flow.ts` after changing the Agents map.
+- `node test/ui/fleet-overview.ts` after changing Fleet's Overview.
 - `node test/github-docker.ts` after changing deploys, history, snapshots or
   GitHub (real Docker, fake GitHub).
 - `node test/console-docker.ts` after changing the console, the host tools

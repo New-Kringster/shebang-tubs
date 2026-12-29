@@ -415,7 +415,14 @@ export const SCREENS: Screen[] = [
   { name: 'overview-unavailable', mode: 'no-stats', hash: '#/', ready: '.stress-word' },
   // The network center on this instance's mesh head, including external machines and a paused link.
   // Fleet: machines and their agents, the private network with its map, and what friends share.
-  { name: 'fleet', mode: 'connect-manage', hash: '#/fleet', ready: '.am-foot .agent-row' },
+  { name: 'fleet', mode: 'fleet-all', hash: '#/fleet', ready: '.fm-out .fm-site' },
+  { name: 'fleet-overview-all', mode: 'fleet-all', hash: '#/fleet', ready: '.fm-out .fm-more', then: async p => { await p.locator('.fm-more').first().click(); } },
+  { name: 'fleet-overview-picked', mode: 'fleet-all', hash: '#/fleet', ready: '.fm-out .fm-site', screenOnly: true, then: async p => { await p.locator('.fm-card', { hasText: 'workshop' }).first().locator('.fm-name').focus(); } },
+  { name: 'fleet-overview-follows', mode: 'fleet-joined', hash: '#/fleet', ready: '.fm-out .fm-site' },
+  { name: 'fleet-overview-guest', mode: 'sharing-guest', hash: '#/fleet', ready: '.fm-out .fm-site' },
+  { name: 'fleet-overview-many', mode: 'agents-many', hash: '#/fleet', ready: '.fm-out .fm-site' },
+  { name: 'fleet-overview-empty', mode: 'fleet-none', hash: '#/fleet', ready: '.fm-out .fm-none' },
+  { name: 'fleet-machines', mode: 'connect-manage', hash: '#/fleet/machines', ready: '.am-foot .agent-row' },
   { name: 'fleet-network', mode: 'mesh-own', hash: '#/fleet/network', ready: '.mesh-live .svc-reading', screenOnly: true, then: async p => {
     await p.frameLocator('iframe.mesh-editor').locator('.router').first().waitFor();
   } },

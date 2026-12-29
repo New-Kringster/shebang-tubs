@@ -195,15 +195,19 @@ The [network map](tubd/web/mesh/map.js) should feel like plugging in real equipm
 
 ### Fleet
 
-Fleet is one page for everything that connects this instance to other machines and people. It has three tabs across the top, on a phone too: Machines, Network and Sharing. Its sections are built like those in Settings.
+Fleet is one page for everything that connects this instance to other machines and people. It has four tabs across the top, on a phone too: Overview, Machines, Network and Sharing. Its sections are built like those in Settings.
 
-- Machines opens first: the map of machines and agents, then Connect, then House rules and the API key.
-- Each machine has one card, with its agents, its SSH and Sudo switches, and the Tubs that runs there. Join two entries only when tubd matched them or when nothing else has that name. Otherwise show both. Don't list machines anywhere else on the page.
+- Overview opens first. It is every link in one drawing ([fleet-map.js](tubd/web/fleet-map.js)), read left to right: the other machines and the friends who come in, then the head with the private network under it, then the sites on the internet, grouped by how they get out.
+- Overview only shows. Each card opens the place where it is changed, and there are no switches on it. A new kind of link gets a card and a line there.
+- The head is the fleet's leader, large, with a bright edge. When that is another machine, it stands over this one.
+- One line for each pair, in the color of the most it lets through: green is SSH, amber is sudo or root, blue is a friend coming in, white is the rest. It moves while it is on and turns to dots when it is off. Pointing at a card lights its own lines. On a phone the columns stack beside one shared line.
+- Machines is the map of machines and agents, then Connect, then House rules and the API key.
+- Each machine has one card, with its agents, its SSH and Sudo switches, and the Tubs that runs there. Join two entries only when tubd matched them or when nothing else has that name. Otherwise show both. Don't list machines anywhere else but Overview.
 - Cards on the map never touch. When they don't fit, they become rows.
 - Remote control has one switch, in Connect, beside what it allows. The card of the dashboard's host says how it stands and links there.
 - Network is the private network. Its row says where it runs and how many devices it has, with its switch and the map's four views, and the map fills the rest of the window. Without a map to show, the row is a card with its picture. On a phone the map keeps its full height and the page scrolls; a popup or panel that opens in it scrolls into view.
 - Call the computers Machines and what is on the private network Devices, so the two lists are never taken for each other.
-- Don't add a second page with a map of machines. A new kind of connection goes on one of these tabs.
+- Don't add another map of machines. A new kind of connection goes on one of these tabs.
 
 ### Tubs Desktop
 
