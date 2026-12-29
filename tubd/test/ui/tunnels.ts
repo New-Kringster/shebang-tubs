@@ -192,6 +192,17 @@ const names: [string, () => Promise<void>][] = [
     await page.locator('.toast').getByText('Docker did not answer').waitFor();
     assert.equal(await page.locator('.toast').getByText('Docker did not answer').count(), 1);
     assert.equal(await toggle(page, 'ocrelo.com').isChecked(), true);
+    // It can have gone through all the same: the page shows how things are, whether the popup was closed before or after.
+    for (const early of [true, false]) {
+      const other = (await open()).page;
+      await other.route('**/v1/tunnel/pause', async (r) => { await r.fetch(); await new Promise((done) => setTimeout(done, 900)); await r.fulfill({ status: 502, contentType: 'application/json', body: '{"error":"The answer was lost"}' }); });
+      await toggle(other, 'ocrelo.com').click();
+      await popup(other).getByRole('button', { name: 'Turn off' }).click();
+      if (!early) await popup(other).getByText('The answer was lost').waitFor();
+      await other.keyboard.press('Escape');
+      await other.locator('.tn-box[data-domain="ocrelo.com"][data-state=off]').waitFor();
+      assert.equal(await other.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'ocrelo.com', 'the switch keeps the focus');
+    }
   }],
   ['a row that has the focus keeps it when the page draws itself again', async () => {
     const { page } = await open('tunnel-off');
