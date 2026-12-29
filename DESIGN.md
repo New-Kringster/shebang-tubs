@@ -209,7 +209,7 @@ The [network map](tubd/web/mesh/map.js) should feel like plugging in real equipm
 
 ### Background
 
-The aquarium shows in full only on the sign-in screens. Keep it dim behind other pages and off the Overview. A switch in Settings › General hides it everywhere for that browser, so every page has to work on plain black too. Text over it needs a solid or blurred panel.
+Pages sit on plain black. The aquarium is off until someone turns it on in Settings › General, for that browser only. When on, it shows in full only on the sign-in screens. Keep it dim behind other pages and off the Overview. Text over it needs a solid or blurred panel.
 
 ### Actions and navigation
 
