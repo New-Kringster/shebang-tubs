@@ -40,7 +40,7 @@ A module is a folder, `tubd/src/modules/<id>/`. Its `module.ts` exports one defi
 - **What it adds goes through `ctx`,** so it can be undone in reverse order: `ctx.listen(server options, handler)`, `ctx.every(ms, fn)` and `ctx.onStop(fn)`. If `start` fails halfway, what it had added is undone too. `listen` always names the host and sets a 15 second request timeout.
 - **Its actions** look like today's, but their handler gets the module's object instead of `HandlerDeps`. The API, MCP, the command line and the docs read them from the same registry.
 - **It asks the core for things by name,** with `ctx.use(name)`, and looks up what can change each time it uses it. The CDN's address may be missing and the functions runtime may still be downloading, and plain files are served meanwhile, as now.
-- **When the core has something to tell,** it does so at a place of its own, and the module attaches to that while it is on (`src/alert-desk.ts` for alerts, `src/snapshot-shelf.ts` for snapshots, `AgentKeys.roster` for agents that leave, `src/visits.ts` for visits). The core never asks whether a module is there.
+- **When the core has something to tell,** it does so at a place of its own, and the module attaches to that while it is on (`src/alert-desk.ts` for alerts, `src/snapshot-shelf.ts` for snapshots, `AgentKeys.roster` for agents that leave, `src/visits.ts` for visits, `src/relay/share-desk.ts` for friends who use the relay). The core never asks whether a module is there.
 - **What apps use keeps answering.** Pages of tubs load a script from visitor analytics and call it, so the core serves one that does nothing while the module is off. An update doesn't move addresses either: they follow two seconds after a change.
 - **It imports** its own files, Node, and `tubd/module`, which holds what the core offers. A test fails on any other import. The core imports only the list of built-in modules.
 - **It keeps its files** in `.tubd/modules/<id>/`, through `ctx.path(name)`, and stopping never deletes them. Names a feature already used, such as `cdn.sqlite`, stay where they are.
@@ -83,7 +83,7 @@ The updates design rejects a version for every part, because every combination w
 This stage builds and tests replacing a running module from another folder. Where such a copy is kept, which copy wins when Tubs starts, and how it is fetched and signed belong to the updates design, if it takes this up. Node keeps the old code in memory until Tubs restarts. The code that loads such a copy sits with the tests (`tubd/test/load-module.ts`) until then: the updates design refuses an import it can't read in advance (`ops/imports.mjs`), and that rule is its own to change.
 
 ## What people see
-- Settings › General gains one card with a row and a switch per module. CDN & Functions came first, then private registry access, alerts, off-site copies, SSH for agents and visitor analytics. Off-site copies have their own switch in Settings › Off-site copies, so their row shows only while they aren't running.
+- Settings › General gains one card with a row and a switch per module. CDN & Functions came first, then private registry access, alerts, off-site copies, SSH for agents, visitor analytics, GitHub and sharing. Off-site copies have their own switch in Settings › Off-site copies, so their row shows only while they aren't running.
 - Turning one off asks first when something stops working, and says what, that apps using those links lose them too, and that files are kept. With nothing to lose it doesn't ask.
 - While it is off, its page leaves the sidebar and search, in the dashboard and in Desktop. Opening its old address offers to turn it on, and still lists earlier site deployments.
 - A failed module shows its reason on its row, with Try again.
@@ -100,7 +100,9 @@ Astra writes the final words.
   - If Tubs stops within two minutes of starting twice in a row, it starts without them.
 
 ## The next features
-Each moves alone, in its own change, smallest ties first: registry logins, alerts, off-site snapshots, agent SSH, analytics, GitHub, the relay, the mesh. `store.ts` is split last, once the app store has merged.
+Each moves alone, in its own change, smallest ties first: registry logins, alerts, off-site snapshots, agent SSH, analytics, GitHub, sharing with friends, the mesh. `store.ts` is split last, once the app store has merged.
+
+**The relay itself stays in the core.** It runs in containers of its own, each of its services has a switch, and the owner's apps and machines depend on it. What moved is sharing it with friends (`src/modules/sharing/`). Off, no friend gets in: the relay forgets who it let in, the channels to a friend's relay close, and a friend's domain is no longer offered. Shares, limits and addresses stay saved, a name lent out stays taken, and a friend who asks for a new one hears no. Turning Shebang Connect off still ends every share for good, whether sharing is on or not. An app here that got its MQTT or TURN login from a friend's relay keeps using it, as that connection never goes through Tubs.
 
 ## Checks
 - The host alone: undoing in reverse, a start that fails halfway, a stop that can't finish and a start after it, what an earlier run left behind, two changes at once, a replacement that fails, and a damaged `modules.json`.

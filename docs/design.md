@@ -1483,7 +1483,7 @@ House rules and the API key. The list replaced a map with one agent picked at a
 time, which was hard to follow; an agent's switches are now in its popup. It
 joins what several lists know of a machine into one row
 (`oneEach` in `web/machines.js`): the machines agents run on, this instance,
-its workers, the members of its direct fleet and the account's instances. Network holds the mesh and its map. Sharing holds what friends use. It is
+its workers, the members of its direct fleet and the account's instances. Network holds the mesh and its map. Sharing holds what friends use; it is a feature that can be turned off (`src/modules/sharing/`), which shuts friends out and keeps every share. It is
 built from the same sections as Settings (`settingsSections` with `fleet`),
 with tabs in place of the menu (`tabs` in `settingsPages`). The old addresses
 of its sections forward there (`FLEET_NAMES` in `route`). Desktop answers

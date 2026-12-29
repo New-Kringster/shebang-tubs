@@ -1909,20 +1909,6 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 `relay.ports`: List TCP and UDP mappings on this instance’s connected tubs.dev relay. Requires Shebang beta access.
 
-### `POST /v1/relay/sharing`
-
-`relay.sharing` (destructive, sensitive): Shebang Connect only. Invite creates a single-use code for 15 minutes. Claim takes just the code. Use access, revoke or leave with the guest ID from relay settings.
-
-- `kind` (invite | claim | access | revoke | leave | forward | addAddress | deleteAddress, body): operation
-- `rules` (object, body, optional): Per friend: mqtt clients, turn credentials/hour, web {domain,max} for up to 50 guest-selected subdomains, ports {port,limit,protocol}. Omit unshared services.
-- `hostname` (string, body, optional): full address for addAddress, deleteAddress or forward
-- `channel` (web | ports, body, optional): forwarding service
-- `tub` (string, body, optional): public tub to forward, empty to stop
-- `port` (integer, body, optional): target container port for TCP or UDP
-- `access` (mqtt | turn | both, body, optional): allowed relay services
-- `code` (string, body, optional): single-use Connect code
-- `peer` (string, body, optional): guest ID
-
 ### `PUT /v1/relay/settings`
 
 `relay.configure` (destructive): Use toggle with service and enabled for MQTT, TURN or ports. Choose own, join or shebang for MQTT and TURN. Use connect with enabled to list this instance in Shebang Connect. Use pair with peer and host to join a head on this account: nobody has to approve it, and cancel stops one still connecting. Review settings before joining and explicitly approve every public mapping. Use member or remove on a private head and publish or unpublish for Shebang ports. See guide/relay.md.
@@ -2205,3 +2191,17 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 ### `GET /v1/github/star`
 
 `github.star`: Whether the connected GitHub account stars New-Kringster/shebang-tubs. Read only.
+
+### `POST /v1/relay/sharing`
+
+`relay.sharing` (destructive, sensitive): Shebang Connect only. Invite creates a single-use code for 15 minutes. Claim takes just the code. Use access, revoke or leave with the guest ID from relay settings.
+
+- `kind` (invite | claim | access | revoke | leave | forward | addAddress | deleteAddress, body): operation
+- `rules` (object, body, optional): Per friend: mqtt clients, turn credentials/hour, web {domain,max} for up to 50 guest-selected subdomains, ports {port,limit,protocol}. Omit unshared services.
+- `hostname` (string, body, optional): full address for addAddress, deleteAddress or forward
+- `channel` (web | ports, body, optional): forwarding service
+- `tub` (string, body, optional): public tub to forward, empty to stop
+- `port` (integer, body, optional): target container port for TCP or UDP
+- `access` (mqtt | turn | both, body, optional): allowed relay services
+- `code` (string, body, optional): single-use Connect code
+- `peer` (string, body, optional): guest ID

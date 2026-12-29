@@ -1925,6 +1925,16 @@ export const SCREENS: Screen[] = [
   }},
   {name:'sharing-owner',mode:'sharing-owner',hash:'#/fleet/sharing',ready:'.share-row'},
   {name:'sharing-guest',mode:'sharing-guest',hash:'#/fleet/sharing',ready:'.share-panel'},
+  // The Sharing feature off (Settings > Features): its page, the domain lent to a friend, and the map.
+  {name:'sharing-off',mode:'sharing-off',hash:'#/fleet/sharing',ready:'.set-none'},
+  {name:'sharing-off-domain',mode:'sharing-off',hash:'#/settings/public',ready:'.shared-proxy',screenOnly:true,then:async p=>{
+    await p.locator('.shared-proxy').first().scrollIntoViewIfNeeded();
+  }},
+  {name:'sharing-off-fleet',mode:'sharing-off-guest',hash:'#/fleet',ready:'.fm-friends .fm-card'},
+  {name:'sharing-turn-off',mode:'sharing-owner',hash:'#/settings/features',ready:'.features .switch[aria-label="Sharing"]',screenOnly:true,then:async p=>{
+    await p.locator('.features .switch[aria-label="Sharing"]').click();
+    await p.waitForSelector('.confirm-dialog .btn-danger');
+  }},
   {name:'sharing-new',mode:'sharing-owner',hash:'#/fleet/sharing',ready:'.share-row',screenOnly:true,then:async p=>{
     await p.getByRole('button',{name:'New share'}).click();
     await p.locator('dialog [role=switch][aria-label="Web address"]').click();

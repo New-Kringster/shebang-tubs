@@ -68,7 +68,7 @@ try {
 
   // One with a switch of its own elsewhere is listed only while it isn't running.
   const names = (p: Awaited<ReturnType<typeof open>>) => p.locator('.features strong').allTextContents();
-  assert.deepEqual(await names(page), ['CDN & Functions', 'GitHub', 'Visitor analytics', 'Alerts', 'Private registry access', 'SSH for agents']);
+  assert.deepEqual(await names(page), ['CDN & Functions', 'GitHub', 'Visitor analytics', 'Alerts', 'Private registry access', 'Sharing', 'SSH for agents']);
   const away = await open('#/settings/features', 'offsite-off');
   const copies = away.locator('.features .switch[aria-label="Off-site copies"]');
   await copies.waitFor();
@@ -120,6 +120,17 @@ try {
   await pick.locator('dialog[open]').getByRole('button', { name: 'Turn on' }).click();
   await pick.locator('dialog[open] select').first().waitFor();
 
+  // Sharing off: its page in Fleet says so and turns it on, and then shows the friends it kept.
+  const friends = await open('#/fleet/sharing', 'sharing-off');
+  const shareCard = friends.locator('.fold[data-title="Sharing"]');
+  await shareCard.locator('.set-none').waitFor();
+  assert.equal(await shareCard.locator('.fold-status').textContent(), 'Off');
+  assert.equal(await shareCard.getByRole('button', { name: 'New share' }).count(), 0);
+  await shareCard.getByRole('button', { name: 'Turn on' }).click();
+  await shareCard.locator('.share-row').first().waitFor();
+  assert.equal(await shareCard.locator('.fold-status').textContent(), '');
+  await shareCard.getByRole('button', { name: 'New share' }).waitFor();
+
   // The rows take the space that was kept for them.
   const slow = await open('#/settings/features', 'features-late');
   await slow.locator('.features [aria-busy]').waitFor();
@@ -163,6 +174,29 @@ try {
     there.waitForFunction((at) => document.querySelector<HTMLInputElement>(at)?.checked, CDN),
     library.locator('.cdn-item').first().waitFor(),
   ]);
+
+  // So does everything on screen that waits for the feature, also what turned it on here before.
+  const [hubs, deploys, picker, counts] = await Promise.all([open('#/settings/github', 'github-off-shared'), open('#/tub/notes/deploys', 'github-off-shared'),
+    open('#/tubs', 'github-off-shared'), open('#/tub/flashdeck/visits', 'visits-off-shared')]);
+  await picker.locator('.page-head .btn', { hasText: 'From GitHub' }).click();
+  await Promise.all([picker.locator('dialog[open]').getByRole('button', { name: 'Turn on' }).waitFor(), deploys.locator('.source-state', { hasText: 'GitHub is off' }).waitFor(),
+    counts.locator('[data-section=visits]').getByText('Visitor analytics is off').waitFor()]);
+  const turn = (p: Awaited<ReturnType<typeof open>>, id: string, on: boolean) => p.evaluate(([id, on]) => fetch('/v1/modules/' + id, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-tubd-csrf': '1' }, body: JSON.stringify({ on }) }).then((r) => r.status), [id, on] as const);
+  const github = hubs.locator('.fold[data-title="GitHub"]');
+  await github.getByRole('button', { name: 'Turn on' }).click();
+  await Promise.all([github.getByRole('button', { name: 'Disconnect' }).waitFor(), deploys.locator('.source-card').getByRole('button', { name: 'Deploy now' }).waitFor(), picker.locator('dialog[open] select').first().waitFor()]);
+  assert.equal(await turn(deploys, 'github', false), 200);
+  await Promise.all([github.getByText('GitHub is off').waitFor(), deploys.locator('.source-state', { hasText: 'GitHub is off' }).waitFor()]);
+  await turn(counts, 'analytics', true);
+  await counts.locator('[data-section=visits] .switch').waitFor();
+
+  // A start that fails leaves its button to press again.
+  const stuck = await open('#/tub/notes/deploys', 'github-off-unsaved');
+  const again = stuck.locator('.source-card').getByRole('button', { name: 'Turn on' });
+  await again.click();
+  await stuck.locator('.toast:has-text("No space left")').waitFor();
+  await stuck.waitForFunction(() => !document.querySelector('.source-card [aria-busy]'));
+  assert.ok(await again.isEnabled());
 
   // An answer that comes late leaves the page the reader moved on to alone.
   const late = await open('#/tubs', 'cdn-off-late');

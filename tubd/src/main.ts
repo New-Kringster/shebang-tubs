@@ -228,6 +228,19 @@ await telemetry.init(onboarding.done ? consent.agreed : undefined);
 
 const fleet = new Fleet(store.stateDir, instanceSettings.uuid);
 await fleet.init();
+// Never forward a sign-in token to a custom services endpoint or from a different issuer.
+const remoteEnabled = process.env.TUBD_REMOTE_DASHBOARD === '1';
+const instanceSubject = () => remoteEnabled ? auth.fleetSubject : auth.shebangSub;
+const directory = sherlockIssuer === SHERLOCK_ISSUER && (!servicesEnv || servicesEnv === 'https://services.shebang.pro')
+  ? new InstanceDirectory(store.stateDir, instanceSubject, () => instanceSettings.name) : undefined;
+if (directory) directory.describe=async()=>{
+  const view=instanceSettings.meshHead?.kind==='own' ? await store.meshHeadView() : undefined;
+  const url=view?.own.on && view.own.ready && view.choice.kind==='own' ? view.choice.publicUrl : undefined;
+  return {mesh:url?.startsWith('https://') ? new URL(url).origin : undefined, profile:instanceSettings.profile};
+};
+const relaySettings = inDocker ? new RelaySettings(store.stateDir, edge,
+  () => consent.agreed && services?.connected && services.beta ? services : undefined, undefined, directory, id => consent.allows(id), { holds }) : undefined;
+store.relay = relaySettings;
 // The features that start and stop on their own, with what they need from here (src/modules/).
 const cdnPort = inDocker ? 7072 : Number(process.env.TUBD_CDN_PORT || 7072);
 let addressesUp!: () => void;
@@ -243,6 +256,7 @@ const modules = new ModuleHost({ stateDir: store.stateDir, registry, services: {
   'code-host': code,
   'github-app': { clientId: githubEnv === 'off' ? '' : githubEnv || undefined },
   visits,
+  relay: relaySettings,
   // This machine and the fleet's workers, to know them among the machines agents run on.
   'tubs-places': () => [{ id: 'here', host: hostAddress }, ...fleet.status().workers.map(({ id, url }) => ({ id, host: new URL(url).hostname.replace(/^\[|\]$/g, '') }))],
   'image-cleanup': { above: (percent: number) => instanceSettings.cleanAbove(percent) },
@@ -254,19 +268,6 @@ await modules.init(builtIn);
 visits.ready();
 // Its first report counts what the features know.
 if (services) telemetry.start();
-// Never forward a sign-in token to a custom services endpoint or from a different issuer.
-const remoteEnabled = process.env.TUBD_REMOTE_DASHBOARD === '1';
-const instanceSubject = () => remoteEnabled ? auth.fleetSubject : auth.shebangSub;
-const directory = sherlockIssuer === SHERLOCK_ISSUER && (!servicesEnv || servicesEnv === 'https://services.shebang.pro')
-  ? new InstanceDirectory(store.stateDir, instanceSubject, () => instanceSettings.name) : undefined;
-if (directory) directory.describe=async()=>{
-  const view=instanceSettings.meshHead?.kind==='own' ? await store.meshHeadView() : undefined;
-  const url=view?.own.on && view.own.ready && view.choice.kind==='own' ? view.choice.publicUrl : undefined;
-  return {mesh:url?.startsWith('https://') ? new URL(url).origin : undefined, profile:instanceSettings.profile};
-};
-const relaySettings = inDocker ? new RelaySettings(store.stateDir, edge,
-  () => consent.agreed && services?.connected && services.beta ? services : undefined, undefined, directory, id => consent.allows(id), { holds }) : undefined;
-store.relay = relaySettings;
 if (directory) {
   const heartbeat = () => {
     if (relaySettings) relaySettings.heartbeat();

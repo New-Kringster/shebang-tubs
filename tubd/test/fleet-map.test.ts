@@ -80,6 +80,10 @@ it('shows each way out once, and no site', () => {
 it('keeps friends together, the one who lends an address too', () => {
   const shares = [{ id: '2' }, { id: '1', name: 'Riley', connected: 1, online: true }, { id: '3', name: 'Sam', connected: 1 }];
   assert.deepEqual(graph({ relay: { directory: { shares } } }).friends.map((f) => [f.id, f.state]), [['share-1', 'on'], ['share-2', 'waiting'], ['share-3', 'off']]);
+  // With sharing off nobody gets through, whatever the directory last heard. A friend's domain is still no way out of its own.
+  const off = graph({ relay: { sharing: false, directory: { shares, shared: { name: 'Studio', rules: { web: { domain: 'example.com' } } } } }, tubs: [{ publics: [{ addresses: ['a.example.com'] }] }] });
+  assert.deepEqual(off.friends.map((f) => [f.id, f.state, f.stopped]), [['share-2', 'off', true], ['share-1', 'off', true], ['share-3', 'off', true], ['lent', 'off', true]]);
+  assert.deepEqual(off.outside, []);
   const guest = graph({ relay: { directory: { shared: { name: 'Studio' } } }, tunnel: { sharedProxy: { domain: 'example.com', name: 'Studio' } }, tubs: [{ publics: [{ addresses: ['a.example.com'] }] }] });
   assert.deepEqual([guest.friends.map((f) => [f.name, f.lends]), guest.outside], [[['Studio', true]], []]);
 });

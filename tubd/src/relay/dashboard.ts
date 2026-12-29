@@ -1,7 +1,7 @@
 // Relay settings use the owner permission group. Certificates and the node invitation stay on the
 // owner’s host. Only the public route list and an approval digest reach the UI.
-import { addressLabel, webPort, webNames, shareBindings, shareRules, type ShareRules } from './share-policy.ts';
-import { outbound, type Channel } from './forward.ts';
+import { outbound } from './forward.ts';
+import type { Forwards, SharePart } from './share-desk.ts';
 import { guestId, guestKey, type Guest } from './client.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -49,12 +49,16 @@ export class RelaySettings {
   private root: string;
   private busy = false;
   private dir: string;
-  private edge: Pick<Edge,'relayName'|'portTargets'|'reloadRelay'> & Partial<Pick<Edge,'shareTargets'|'shareDomains'|'setSharedHosts'|'friendProvider'|'friendTargets'|'friendAssignments'|'refreshFriend'>>;
+  readonly edge: Pick<Edge,'relayName'|'portTargets'|'reloadRelay'> & Partial<Pick<Edge,'shareTargets'|'shareDomains'|'setSharedHosts'|'friendProvider'|'friendTargets'|'friendAssignments'|'refreshFriend'>>;
   private hosted: () => Pick<ShebangServices,'relayPorts'> | undefined;
   private command: Cmd;
   private images?: Images;
   private allowed: (id:string)=>boolean;
-  private directory?: import('./directory.ts').InstanceDirectory;
+  readonly directory?: import('./directory.ts').InstanceDirectory;
+  private sharing?: SharePart;
+  /** Opens channels to a friend's relay for one of the tubs here. Returns what closes them. */
+  pipe: (member:Member,channel:'web'|'ports',target:{tub:string;host?:string;port:number;udp:boolean;publicPort:number;hostname?:string})=>()=>void =
+    (member,channel,{tub,host,...rest})=>outbound(member,channel,{host:host??tubAlias(tub),...rest});
 
   private async headHost() {
     const text = await this.file('config.json');
@@ -65,34 +69,22 @@ export class RelaySettings {
     if (this.directory) void this.headHost().then(host=>this.directory?.register(sub,token,host)).catch(()=>{});
   }
 
-  private pipes=new Map<string,{stamp:string;stop:()=>void}>();
-  private async forwards():Promise<Partial<Record<string,{hostname?:string;tub:string;port:number;peer:string;udp:boolean;publicPort:number}>>> {
-    return JSON.parse(await this.file('forward.json')??'{}');
-  }
-  private async refreshForwards() {
-    const saved=await this.forwards();
-    const node=JSON.parse(await this.file('node.json')??'null') as Member|null;
-    const targets=this.edge.shareTargets?.()??[];
-    const portsOn=relaySwitches(this.root).ports;
-    const managed=new Map((this.edge.friendTargets?.()??[]).map(r=>['web:'+r.hostname,r]));
-    for(const [slot,r] of managed)saved[slot]={...r,publicPort:0,udp:false};
-    for(const slot of new Set([...Object.keys(saved),...this.pipes.keys()])){
-      const key:Channel=slot==='ports'?'ports':'web';
-      const row=saved[slot], current=this.pipes.get(slot);
-      const valid=(key==='ports'?portsOn:!!row?.hostname) && node && row && node.name===row.peer && guestId.test(node.name) &&
-        (managed.has(slot)||targets.some(t=>t.tub===row.tub && (key==='ports'||t.port===row.port)));
-      const stamp=JSON.stringify([row,node?.name,node?.host]);
-      if(valid && current?.stamp===stamp) continue;
-      current?.stop();
-      this.pipes.delete(slot);
-      if(valid) this.pipes.set(slot,{stamp,stop:outbound(node,key,{host:managed.get(slot)?.host??tubAlias(row.tub),port:row.port,udp:row.udp,publicPort:row.publicPort,hostname:row.hostname})});
-    }
+  /** Starts sharing with friends. The returned function ends it: whoever used this relay is out when it resolves. */
+  attach(part: SharePart): () => Promise<void> {
+    this.sharing=part;
+    if (this.directory) this.edge.friendProvider=part.friend;
+    return async()=>{
+      if (this.sharing===part) {
+        this.sharing=undefined;
+        this.edge.friendProvider=undefined;
+        await this.edge.refreshFriend?.();
+      }
+      await this.allow([]);
+    };
   }
 
-  private async prepareShares(rules:(ShareRules|undefined)[],force:boolean) {
-    return this.applyBindings(shareBindings(rules),force);
-  }
-  private async applyBindings(entries:string[],force:boolean) {
+  /** The names and ports friends may use here, also while sharing is off. Resolves to what puts the earlier ones back. */
+  async bind(entries:string[],force=false) {
     const file=path.join(this.root,'shared-ports.json');
     const old=await this.file('shared-ports.json')??'[]';
     const next=JSON.stringify(entries);
@@ -114,6 +106,13 @@ export class RelaySettings {
   private polling=false;
   private lastGuests='';
   private guestWrite=0;
+  private leasing:Promise<unknown>=Promise.resolve();
+  /** Which friends may use the relay here for the next 45 seconds: none while sharing is off, whoever asks. */
+  allow(guests:Guest[]):Promise<void> {
+    const next=this.leasing.then(()=>this.lease(this.sharing?guests:[]));
+    this.leasing=next.catch(()=>{});
+    return next;
+  }
   private async lease(guests:Guest[]) {
     const list=JSON.stringify(guests);
     if (this.lastGuests===list && (!guests.length || this.guestWrite>Date.now()-15000)) return;
@@ -131,37 +130,16 @@ export class RelaySettings {
     if (this.busy || this.polling) return;
     this.polling=true;
     try {
-      await this.refreshForwards();
+      await this.sharing?.refresh();
       const head=await this.headHost();
       if (Date.now()-this.checked>=(head?30_000:this.joining?10_000:Infinity)) await this.settle(head).catch(()=>{});
       const result=await this.directory?.nextPair();
       if (this.busy) return;
-      await this.lease(result?.guests??[]);
-      if(result?.webHosts){
-        // The directory may retire permissions, never add local DNS names.
-        const entries:string[]=JSON.parse(await this.file('shared-ports.json')??'[]');
-        const kept=entries.filter(b=>!b.startsWith('web:')||result.webHosts!.includes(b.slice(4)));
-        if(kept.length!==entries.length&&!this.busy){
-          this.busy=true;
-          try { await this.applyBindings(kept,false); } finally { this.busy=false; }
-        }
-      }
-      if(result?.address && !this.busy && this.directory){
-        this.busy=true;
-        try {
-          const task=result.address, host=await this.headHost();
-          if(!host)return;
-          const entries:string[]=JSON.parse(await this.file('shared-ports.json')??'[]');
-          let accepted=false;
-          try{
-            const name=addressLabel(task.label,task.domain)+'.'+task.domain;
-            if(!entries.includes('domain:'+task.domain)||entries.includes('web:'+name) ||
-              entries.some(b=>b===webPort(name)+'/tcp'||b.startsWith('web:')&&webPort(b.slice(4))===webPort(name)))throw Error();
-            await this.applyBindings([...entries,'web:'+name].sort(),false);
-            accepted=true;
-          }catch{ /* no DNS or local route details go to the friend */ }
-          await this.directory.addressResult(host,task,accepted);
-        } finally {this.busy=false;}
+      if (this.sharing) await this.sharing.heard(result);
+      else {
+        await this.allow([]);
+        // A friend who asks for a name hears no, instead of waiting.
+        if (result?.address && head) await this.directory?.addressResult(head,result.address,false);
       }
       if (result?.work) await this.change({kind:'auto',peer:result.work});
     } finally { this.polling=false; }
@@ -201,21 +179,6 @@ export class RelaySettings {
     this.directory = directory;
     this.dir = dir;
     this.root = path.join(dir,'relay');
-    if(directory)edge.friendProvider={
-      read:async()=>{
-        const member=JSON.parse(await this.file('node.json')??'null') as Member|null;
-        if(!member||!guestId.test(member.name))return;
-        const shared=(await directory.sync())?.shared,web=shared?.rules?.web;
-        if(!shared||shared.id!==member.name||!web)return;
-        return {domain:web.domain,peer:member.name,labels:web.labels,max:web.max??web.labels.length,name:shared.name,avatar:shared.avatar};
-      },
-      change:async(peer,domain,label,remove)=>{
-        const rows=await this.forwards();
-        if(rows['web:'+label+'.'+domain])throw new TubError(409,'Stop the existing share in Sharing first.');
-        await directory.address(peer,domain,label,remove);
-      },
-      update:()=>this.refreshForwards()
-    };
     this.edge = edge;
     this.hosted = hosted;
     const setup = command ?? (async (args: string[], input?: string) => {
@@ -275,9 +238,40 @@ export class RelaySettings {
     } finally { this.busy=false; }
   }
 
-  private async file(name: string) {
+  /** A file of the relay's, by its name in its folder. */
+  async file(name: string) {
     try { return await readFile(path.join(this.root,name),'utf8'); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+  }
+
+  async save(name: string, text: string) {
+    const file=path.join(this.root,name);
+    await mkdir(this.root,{recursive:true,mode:0o700});
+    await writeFile(file+'.new',text,{mode:0o600});
+    await rename(file+'.new',file);
+  }
+
+  async forget(...names: string[]) {
+    for (const name of names) await rm(path.join(this.root,name),{force:true});
+  }
+
+  /** Joins the relay in this invitation. MQTT and TURN then come from there instead of from Shebang. */
+  async join(raw: string, ports=false) {
+    await this.command(['join'],raw);
+    if (!ports) await rm(hostedFile(this.dir),{force:true});
+  }
+
+  /** Which of the relay's services the owner left on. */
+  switches() { return relaySwitches(this.root); }
+
+  /** Whether a change is being made. */
+  get inUse() { return this.busy; }
+  /** Makes one change at a time. */
+  async exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.busy) throw new TubError(409,'Another relay change is in progress.');
+    this.busy=true;
+    try { return await fn(); }
+    finally { this.busy=false; }
   }
 
   private async shareUsage(turn:boolean){
@@ -317,9 +311,10 @@ export class RelaySettings {
       ...(member?.routes.length || cfg?.members.some(m=>m.routes.length) ? ['ports'] : []),
     ];
     return {
+      sharing:!!this.sharing,
       managed:this.edge.friendAssignments?.()??{},
       usage:discover&&cfg?await this.shareUsage(switches.turn).catch(()=>({})):undefined,
-      configured,switches,shareDomains:this.edge.shareDomains??[],forwards:await this.forwards(),shareTargets:this.edge.shareTargets?.()??[],
+      configured,switches,shareDomains:this.edge.shareDomains??[],forwards:JSON.parse(await this.file('forward.json')??'{}') as Forwards,shareTargets:this.edge.shareTargets?.()??[],
       // Hosted ports can coexist with a private MQTT / TURN head.
       hostedPorts:!!(beta && this.edge.relayName && configured.includes('ports') &&
         (!privateKind || existsSync(path.join(this.root,'hosted-ports')))),
@@ -347,7 +342,6 @@ export class RelaySettings {
     try {
       const state = await this.view(false);
       const { kind } = b;
-      let code:string|undefined;
       const hosted = hostedFile(this.dir);
       await mkdir(this.root,{recursive:true,mode:0o700});
       const setup=b.service;
@@ -366,53 +360,7 @@ export class RelaySettings {
         reset=async()=>{ if(old===undefined) await rm(file,{force:true}); else await writeFile(file,old,{mode:0o600}); };
         await writeFile(file,JSON.stringify(combined?{...state.switches,mqtt:state.configured.includes('mqtt')?state.switches.mqtt:kind!=='shebang'||this.allowed('mqtt'),turn:state.configured.includes('turn')?state.switches.turn:kind!=='shebang'||this.allowed('turn')}:{...state.switches,[setup]:true}),{mode:0o600});
       }
-      if(typeof b.hostname==='string' && this.edge.friendAssignments?.()[b.hostname])
-        throw new TubError(409,'Manage this address in the tub’s Services tab.');
-      if(kind==='addAddress'||kind==='deleteAddress'){
-        const member=state.member;
-        if(!this.directory||!member||!guestId.test(member.name)||b.peer!==member.name||typeof b.hostname!=='string')
-          throw new TubError(409,'Refresh your shared head.');
-        const [label,...suffix]=b.hostname.split('.'),domain=suffix.join('.');
-        try{addressLabel(label,domain);}catch{throw new TubError(400,'Enter a valid subdomain.');}
-        await this.directory.address(member.name,domain,label!,kind==='deleteAddress');
-        if(kind==='deleteAddress'){
-          const rows=state.forwards;
-          delete rows['web:'+b.hostname];
-          const file=path.join(this.root,'forward.json');
-          await writeFile(file+'.new',JSON.stringify(rows),{mode:0o600});
-          await rename(file+'.new',file);
-          await this.refreshForwards();
-        }
-      } else if(kind==='forward'){
-        const key=b.channel;
-        if(key!=='web'&&key!=='ports') throw new TubError(400,'Select web or port relay.');
-        const member=state.member;
-        if(!member || !guestId.test(member.name) || b.peer!==member.name) throw new TubError(409,'Refresh your shared head.');
-        const rows=state.forwards;
-        const hostname=key==='web'&&typeof b.hostname==='string'?b.hostname:undefined;
-        const slot=key==='ports'?'ports':'web:'+hostname;
-        if(b.tub==='') delete rows[slot];
-        else {
-          const grant=(await this.directory?.sync())?.shared;
-          const target=state.shareTargets.find(t=>t.tub===b.tub);
-          if(!grant || grant.id!==member.name || !grant.rules?.[key] || !target) throw new TubError(409,'Choose a public tub and a shared service.');
-          if(key==='ports' && !state.switches.ports){
-            if(state.configured.includes('ports')) throw new TubError(409,'Turn on Port relay first.');
-          }
-          if(key==='web'&&(!hostname||!webNames(grant.rules.web).includes(hostname)))throw new TubError(403,'Choose a shared address.');
-          const port=key==='web'?target.port:b.port;
-          if(typeof port!=='number'||!Number.isInteger(port)||port<1||port>65535) throw new TubError(400,'Choose a container port.');
-          if(key==='ports' && !state.switches.ports){
-            await writeFile(path.join(this.root,'switches.json'),JSON.stringify({...state.switches,ports:true}),{mode:0o600});
-            await writeFile(path.join(this.root,'configured.json'),JSON.stringify([...state.configured,'ports']),{mode:0o600});
-          }
-          rows[slot]={hostname,peer:member.name,tub:target.tub,port,publicPort:key==='ports'?grant.rules.ports!.port:0,udp:key==='ports'&&grant.rules.ports?.protocol==='udp'};
-        }
-        const file=path.join(this.root,'forward.json');
-        await writeFile(file+'.new',JSON.stringify(rows),{mode:0o600});
-        await rename(file+'.new',file);
-        await this.refreshForwards();
-      } else if (kind==='unmap') {
+      if (kind==='unmap') {
         const joining=state.privateKind==='join';
         const m=joining ? state.member : state.members.find(x=>x.name===b.name);
         if(!m || m.name!==b.name || !m.routes.some(r=>spec(r)===b.routes)) throw new TubError(409,'Refresh the port list.');
@@ -435,7 +383,7 @@ export class RelaySettings {
         };
         const apply=async()=>{
           if (state.privateKind==='own' || (state.privateKind==='join' && service==='ports')) await this.command(['refresh']);
-          if (service==='ports') await this.refreshForwards();
+          if (service==='ports') await this.sharing?.refresh();
           if (service==='ports' && this.edge.relayName) await this.edge.reloadRelay();
         };
         await save(JSON.stringify({...state.switches,[service]:enabled}));
@@ -445,30 +393,13 @@ export class RelaySettings {
           await apply().catch(()=>{});
           throw err;
         }
-      } else if (typeof kind==='string' && ['accept','cancel','connect','pair','auto','invite','access','revoke','claim','leave'].includes(kind)) {
+      } else if (typeof kind==='string' && ['accept','cancel','connect','pair','auto'].includes(kind)) {
         if (!this.directory) throw new TubError(409,'Instance discovery is unavailable.');
-        if ((kind==='claim' || kind==='pair' || kind==='accept') && state.privateKind) throw new TubError(409,'Retire the current relay first.');
-        if (kind==='invite'||kind==='access'||kind==='revoke') {
-          if (state.privateKind!=='own') throw new TubError(409,'Set up a private relay head first.');
-          const list=await this.directory.sync(state.member?.host);
-          if (!list?.connect) throw new TubError(409,'Enable Shebang Connect first.');
-          const policies=(list.shares??[]).filter(g=>kind==='invite'||g.id!==b.peer).map(g=>g.rules);
-          try {
-            if(b.rules && kind!=='revoke') {
-              const rules=shareRules(b.rules,kind==='access'?list.shares?.find(g=>g.id===b.peer)?.rules:undefined);
-              if(rules.web && !state.shareDomains.includes(rules.web.domain))throw Error('Choose a connected domain.');
-              policies.push(rules);
-            }
-            shareBindings(policies);
-          } catch(e){ throw new TubError(400,(e as Error).message); }
-          const config=JSON.parse(await this.file('head.json')??'{}');
-          if(kind!=='revoke') reset=await this.prepareShares(policies,config.sharing!==4);
-        }
-        if (kind==='leave' && (state.privateKind!=='join' || !state.member || !guestId.test(state.member.name) ||
-            b.peer!==state.member.name || state.member.routes.length)) throw new TubError(409,'Check the shared relay first.');
-        code=await this.directory.change(b,state.privateKind==='own' ? state.member?.host : undefined,async (name,guest)=>{
+        if ((kind==='pair' || kind==='accept') && state.privateKind) throw new TubError(409,'Retire the current relay first.');
+        await this.directory.change(b,state.privateKind==='own' ? state.member?.host : undefined,async (name,guest)=>{
           if (guest) {
             if (kind!=='auto' || state.privateKind!=='own') throw new TubError(409,'Invalid guest request.');
+            if (!this.sharing) throw new TubError(409,'Sharing is off.');
             const cfg=JSON.parse((await this.file('config.json'))!);
             return {name:guest,host:cfg.owner.host,key:guestKey(cfg.signingKey,guest),transport:randomBytes(32).toString('base64url'),routes:[]};
           }
@@ -483,41 +414,19 @@ export class RelaySettings {
           const member=config.members.find(m=>m.name===name);
           if (!member) throw new TubError(409,'The relay did not create the node.');
           return member;
-        },async raw=>{
-          await this.command(['join'],raw);
-          if (setup!=='ports') await rm(hosted,{force:true});
-        });
-        if(kind==='invite'||kind==='access') reset=undefined;
+        },raw=>this.join(raw,setup==='ports'));
         if(kind==='pair' && !await this.file('node.json')) {
           await reset?.();
           reset=undefined;
           this.joining=true;
           return await this.view();
         }
-        if(kind==='claim'){
-          const rules=(await this.directory.sync())?.shared;
-          const granted=rules?.rules;
-          const switches={mqtt:!!granted?.mqtt||rules?.access==='both'||rules?.access==='mqtt',
-            turn:!!granted?.turn||rules?.access==='both'||rules?.access==='turn',ports:state.configured.includes('ports')?state.switches.ports:!!granted?.ports};
-          await writeFile(path.join(this.root,'switches.json'),JSON.stringify(switches),{mode:0o600});
-          await writeFile(path.join(this.root,'configured.json'),JSON.stringify(['mqtt','turn',...(switches.ports||state.configured.includes('ports')?['ports']:[])]),{mode:0o600});
-        }
-        if (kind==='leave') {
-          for(const file of ['connection.json','node.json','forward.json']) await rm(path.join(this.root,file),{force:true});
-        }
-        if(kind==='connect' && !b.enabled) await rm(path.join(this.root,'forward.json'),{force:true});
-        if(kind==='leave'||(kind==='connect' && !b.enabled)) await this.refreshForwards();
         if (kind==='connect' && !b.enabled) {
-          await this.lease([]);
-          if(state.privateKind==='own') await this.prepareShares([],false);
-        }
-        if (kind==='access' || kind==='revoke') {
-          const latest=await this.directory.nextPair();
-          await this.lease(latest?.guests??[]);
-          if(kind==='revoke') {
-            const list=await this.directory.sync(state.member?.host);
-            if(list) await this.prepareShares((list.shares??[]).map(g=>g.rules),false);
-          }
+          // Every share ends with it, also those kept while sharing is off.
+          await rm(path.join(this.root,'forward.json'),{force:true});
+          await this.sharing?.refresh();
+          await this.allow([]);
+          if(state.privateKind==='own') await this.bind([]);
         }
       } else if (kind === 'shebang') {
         if (!state.beta) throw new TubError(403,'Shebang relay requires a connected beta account.');
@@ -577,8 +486,7 @@ export class RelaySettings {
       }
       if ((kind==='shebang' && setup==='ports') || kind==='publish')
         await writeFile(path.join(this.root,'hosted-ports'),'enabled\n',{mode:0o600});
-      if(kind==='leave'||kind==='claim'||kind==='addAddress'||kind==='deleteAddress')await this.edge.refreshFriend?.().catch(()=>{});
-      return {...await this.view(),...(code?{code}:{})};
+      return await this.view();
     } catch(err) {
       await reset?.();
       throw err;

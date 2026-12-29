@@ -874,23 +874,6 @@ export const instanceActions: Action[] = [
     input: {}, run: (_i,_c,d) => need(d.relaySettings,'Relay setup needs Docker.').ports(),
   }),
   action({
-    id:'relay.sharing',method:'POST',path:'/v1/relay/sharing',group:'owner',sensitive:true,destructive:true,
-    title:'Manage relay sharing',done:'Changed relay sharing ({kind})',
-    doc:'Shebang Connect only. Invite creates a single-use code for 15 minutes. Claim takes just the code. Use access, revoke or leave with the guest ID from relay settings.',
-    input:{
-      kind:s.str('operation',{enum:['invite','claim','access','revoke','leave','forward','addAddress','deleteAddress']}),
-      rules:s.opt(s.obj('Per friend: mqtt clients, turn credentials/hour, web {domain,max} for up to 50 guest-selected subdomains, ports {port,limit,protocol}. Omit unshared services.')),
-      hostname:s.opt(s.str('full address for addAddress, deleteAddress or forward',{max:253})),
-      channel:s.opt(s.str('forwarding service',{enum:['web','ports']})),
-      tub:s.opt(s.str('public tub to forward, empty to stop',{max:32})),
-      port:s.opt(s.int('target container port for TCP or UDP',{min:1,max:65535})),
-      access:s.opt(s.str('allowed relay services',{enum:['mqtt','turn','both']})),
-      code:s.opt(s.str('single-use Connect code',{max:64})),
-      peer:s.opt(s.str('guest ID',{max:32})),
-    },
-    run:(i,_c,d)=>need(d.relaySettings,'Relay setup needs Docker.').change(i),
-  }),
-  action({
     id: 'relay.configure', method: 'PUT', path: '/v1/relay/settings', group: 'owner',
     title: 'Configure relay services', done: 'Changed relay settings ({kind})', destructive: true,
     doc: 'Use toggle with service and enabled for MQTT, TURN or ports. Choose own, join or shebang for MQTT and TURN. Use connect with enabled to list this instance in Shebang Connect. Use pair with peer and host to join a head on this account: nobody has to approve it, and cancel stops one still connecting. Review settings before joining and explicitly approve every public mapping. Use member or remove on a private head and publish or unpublish for Shebang ports. See guide/relay.md.',
