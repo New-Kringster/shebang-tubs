@@ -1,6 +1,6 @@
 // Environment by key against real Docker: a deploy warns about a key tub.yaml
-// needs, setting it with apply reaches the running app, and a stopped tub stays
-// stopped. Run: node test/env-docker.ts (needs Docker, 7z and busybox:1.36).
+// needs, setting it with apply reaches the running app, tubd's own environment
+// never does, and a stopped tub stays stopped. Run: node test/env-docker.ts (needs Docker, 7z and busybox:1.36).
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -24,6 +24,8 @@ const get = async (port: number) => {
 };
 
 try {
+  // tubd's own, under the name the tub uses: the tub's comes from its .env, or from nowhere.
+  process.env.GREETING = 'from tubd';
   await store.init();
   await mkdir(src, { recursive: true });
   await writeFile(path.join(src, 'tub.yaml'), 'name: envy\npublic: { service: web, port: 80 }\nneeds: [{key: GREETING, about: "what the page says"}]\n');

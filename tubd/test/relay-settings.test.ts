@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { RelaySettings, usesHostedRelay } from '../src/relay/dashboard.ts';
@@ -47,6 +47,23 @@ test('relay choices stay owner-controlled and never return private credentials',
   await assert.rejects(settings.change(mapping),/beta/);
   await settings.change({kind:'join'});
   assert.equal(usesHostedRelay(dir),false);
+});
+
+test('the relay script is tubd\'s own and gets its settings', async t => {
+  const tubd = await mkdtemp(path.join(tmpdir(),'relay-script-'));
+  const was = process.env.TUBD_DIR;
+  process.env.TUBD_DIR = tubd;
+  t.after(async () => {
+    if (was === undefined) delete process.env.TUBD_DIR;
+    else process.env.TUBD_DIR = was;
+    await rm(tubd,{recursive:true,force:true});
+  });
+  const dir = path.join(tubd,'.tubd'), root = path.join(dir,'relay');
+  await mkdir(root,{recursive:true});
+  await writeFile(path.join(root,'pending.json'),JSON.stringify({host:'head.example.com',name:'studio',key:'a'.repeat(43),transport:'b'.repeat(43),routes:[]}));
+  const settings = new RelaySettings(dir,{relayName:'test',portTargets:()=>[],reloadRelay:async()=>{}},()=>undefined);
+  await settings.change({kind:'join',approval:(await settings.view()).invitation!.approval});
+  assert.equal(JSON.parse(await readFile(path.join(root,'connection.json'),'utf8')).host,'head.example.com');
 });
 
 test('service switches survive restart, preserve grants and roll back failed changes', async t=>{

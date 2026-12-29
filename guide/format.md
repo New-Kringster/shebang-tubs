@@ -169,6 +169,10 @@ environment:
   PUBLIC_URL: ${TUB_PUBLIC_URL:-http://localhost:3000}
 ```
 
+Put every other value in the tub's `.env`. Of the variables set on tubd
+itself, only the likes of its proxy, time zone and language reach
+compose.yaml and `init`.
+
 When the tub moves, the services that read the file are recreated. An app
 that stores full URLs (share links, webhooks, emails) compares `public_url`
 with the one it saved, and rewrites them from `previous.public_url` on start.

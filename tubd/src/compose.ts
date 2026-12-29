@@ -1,11 +1,12 @@
 // Docker Compose for one tub: its own compose.yaml plus tubd's override,
 // under the project name tub-<name> (TUBD_PROJECT_PREFIX changes tub-).
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { parseEnv } from './env.ts';
 import type { ComposeConfig } from './lint.ts';
 import { PROJECT_PREFIX } from './override.ts';
-import { run, RunError } from './run.ts';
+import { LOCALE, passedOn, run, RunError } from './run.ts';
 
 export interface ServiceStatus {
   service: string;
@@ -66,9 +67,26 @@ export class TubCompose {
    */
   unanswered: ReadonlySet<string> | undefined;
 
+  /** What Compose gets beside what every command does: the tub's TUB_* variables, and what keeps the tub's own choices the tub's. */
+  private ownEnv(): Record<string, string | undefined> {
+    // A variable Compose was started with beats the one in the tub's .env. For the time zone and language the tub's wins.
+    let dotenv = '';
+    try {
+      dotenv = readFileSync(path.join(this.tubDir, '.env'), 'utf8');
+    } catch {
+      // No .env: nothing to give way to.
+    }
+    const theirs = [...parseEnv(dotenv).keys()].filter((key) => LOCALE.test(key));
+    return {
+      ...Object.fromEntries(theirs.map((key) => [key, undefined])),
+      ...this.env,
+      // A tub is built as the folder of files it is: Docker's build tools don't look for a git repository around it.
+      BUILDX_GIT_INFO: '0',
+    };
+  }
+
   private async exec(args: string[], input?: string, onOutput?: (chunk: string) => void): Promise<string> {
-    // A tub is built as the folder of files it is: Docker's build tools don't look for a git repository around it.
-    const env: Record<string, string> = { ...this.env, BUILDX_GIT_INFO: '0' };
+    const env = this.ownEnv();
     for (;;) {
       try {
         return await run('docker', [...this.base(), ...args], { cwd: this.tubDir, env, input, ...(onOutput ? { onOutput } : {}) });
@@ -101,7 +119,7 @@ export class TubCompose {
 
   /** `docker compose logs --follow`: the caller reads stdout and kills it when done. */
   followLogs(service: string | undefined, tail: number): ChildProcess {
-    return spawn('docker', [...this.base(), 'logs', '--no-color', '--follow', '--tail', String(tail), ...(service ? [service] : [])], { cwd: this.tubDir, env: { ...process.env, ...this.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    return spawn('docker', [...this.base(), 'logs', '--no-color', '--follow', '--tail', String(tail), ...(service ? [service] : [])], { cwd: this.tubDir, env: { ...passedOn(), ...this.ownEnv() }, stdio: ['ignore', 'pipe', 'pipe'] });
   }
 
   async config(profiles: string[] = []): Promise<ComposeConfig> {

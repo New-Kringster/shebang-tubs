@@ -1092,6 +1092,11 @@ recorded file by file like any other folder, without its `.git`. Only the
 settings of tubd's own repository apply. `History.stage()` is the only place
 git is given a tub's folder.
 
+**tubd's environment.** It stays with tubd. Every command gets a short, named
+list of its variables (`src/run.ts`: paths, Docker's own settings, proxies,
+certificates, time zone and language), and Compose the tub's `TUB_*` ones on
+top. A time zone or language in the tub's `.env` wins over tubd's.
+
 **Deploys from a folder.** `deploy()` unpacks the zip and hands the folder
 to `deployStaged()`; a revert and a GitHub commit hand it a folder too. So
 every path runs the same checks, port allocation, sign-in sync and swap.
