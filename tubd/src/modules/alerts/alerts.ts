@@ -12,29 +12,11 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { TubError } from './errors.ts';
+import { setTimeout as delay } from 'node:timers/promises';
+import { ALERT_EVENTS, TubError, type Alert, type AlertEvent, type AlertInput, type AlertLimits, type AlertReceiver } from 'tubd/module';
 
-export const ALERT_EVENTS = {
-  'deploy.failed': { on: true, words: 'A deploy failed' },
-  'deploy.done': { on: false, words: 'A deploy finished' },
-  'tub.unhealthy': { on: true, words: 'A service is down, restarting or unhealthy' },
-  'tub.recovered': { on: true, words: 'A service that was down is back' },
-  'snapshot.failed': { on: true, words: 'A scheduled snapshot failed' },
-  'source.failed': { on: true, words: 'GitHub could not be reached, or its branch is gone' },
-  'preview.failed': { on: true, words: 'A pull request\'s preview would not deploy' },
-  'disk.full': { on: true, words: 'The disk is nearly full' },
-  'task.failed': { on: true, words: 'A scheduled task failed' },
-  'offsite.failed': { on: true, words: 'A snapshot could not be copied off-site' },
-  'tub.oom': { on: true, words: 'A container ran out of memory and was killed' },
-  'tub.memory': { on: true, words: 'A tub stayed close to its memory limit' },
-  'snapshot.missing': { on: true, words: 'A tub\'s scheduled snapshots stopped happening' },
-  'tunnel.down': { on: true, words: 'A public address went down: its connector stopped, or Cloudflare reports the tunnel down' },
-  'expiry.soon': { on: true, words: 'An agent key or the GitHub token expires soon' },
-  'networks.low': { on: true, words: 'Few tub networks are left: new tubs would not get one' },
-  'images.pruned': { on: false, words: 'Old images were removed to free disk space' },
-  test: { on: true, words: 'A test from Settings' },
-} as const;
-export type AlertEvent = keyof typeof ALERT_EVENTS;
+export type { Alert };
+
 export const FORMATS = ['json', 'ntfy', 'slack', 'discord', 'telegram', 'pushover', 'email'] as const;
 export type Format = (typeof FORMATS)[number];
 
@@ -83,63 +65,100 @@ export const NUMBERS = {
 } as const;
 export type NumberSetting = keyof typeof NUMBERS;
 
-export interface Alert {
-  id: string;
-  event: AlertEvent;
-  level: 'error' | 'warning' | 'info';
-  title: string;
-  detail?: string;
-  tub?: string;
-  at: string;
-  /** Sent to these channels (phone is the feed itself). */
-  sent: string[];
-}
-
 const defaults = (): AlertSettings => ({ events: {}, ...(Object.fromEntries(Object.entries(NUMBERS).map(([k, v]) => [k, v.def])) as Record<NumberSetting, number>), channels: [] });
 const KEEP = 200;
 
-export interface AlertInput {
-  tub?: string;
-  title: string;
-  detail?: string;
-  level?: Alert['level'];
-  /** What makes two alerts the same problem (default: the event and tub). */
-  key?: string;
+export interface AlertsOptions {
+  fetch?: typeof fetch;
+  /** Told the share of the disk above which old images are removed, whenever it is set. */
+  cleanAbove?: (percent: number) => Promise<unknown>;
+  /** How long a stop waits for what is being sent. */
+  closeMs?: number;
 }
 
-export class Alerts {
+export class Alerts implements AlertReceiver {
   private settings?: AlertSettings;
-  private recent?: Alert[];
+  private feed?: Alert[];
   /** Open problems: key -> when last sent. */
   private readonly open = new Map<string, number>();
   private readonly file: string;
   private readonly logFile: string;
-  private readonly fetchFn: typeof fetch;
+  private readonly opts: AlertsOptions;
   private chain: Promise<unknown> = Promise.resolve();
+  private saving: Promise<unknown> = Promise.resolve();
+  /** Cuts off what is still being sent when the stop has waited long enough. */
+  private readonly cut = new AbortController();
+  private closed = false;
 
-  constructor(stateDir: string, opts: { fetch?: typeof fetch } = {}) {
+  constructor(stateDir: string, opts: AlertsOptions = {}) {
     this.file = path.join(stateDir, 'alerts.json');
     this.logFile = path.join(stateDir, 'alerts-log.json');
-    this.fetchFn = opts.fetch ?? fetch;
+    this.opts = opts;
+  }
+
+  /** Reads the settings, and passes on the limit for the image clean-up. */
+  async start(): Promise<void> {
+    await this.opts.cleanAbove?.((await this.load()).pruneAbovePercent);
+  }
+
+  /** Lets what is being sent go out, for a few seconds at most. Nothing is saved after. */
+  async close(): Promise<void> {
+    const late = setTimeout(() => this.cut.abort(), this.opts.closeMs ?? 5000);
+    await this.chain;
+    await this.saving;
+    this.closed = true;
+    clearTimeout(late);
+    this.cut.abort();
   }
 
   private async load(): Promise<AlertSettings> {
-    this.settings ??= { ...defaults(), ...(JSON.parse(await readFile(this.file, 'utf8').catch(() => '{}')) as Partial<AlertSettings>) };
+    if (this.settings) return this.settings;
+    try {
+      const text = await readFile(this.file, 'utf8');
+      this.settings ??= { ...defaults(), ...(JSON.parse(text) as Partial<AlertSettings>) };
+    } catch (err) {
+      // Never taken for none: the next change would be written over the channels.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new TubError(500, 'The alert settings can’t be read (.tubd/alerts.json).');
+      this.settings ??= defaults();
+    }
     return this.settings;
   }
   private async log(): Promise<Alert[]> {
-    this.recent ??= JSON.parse(await readFile(this.logFile, 'utf8').catch(() => '[]')) as Alert[];
-    return this.recent;
+    if (this.feed) return this.feed;
+    let kept: Alert[] = [];
+    try { kept = JSON.parse(await readFile(this.logFile, 'utf8')) as Alert[]; } catch { /* none yet, or cut short: it is only the history */ }
+    return this.feed ??= kept;
   }
-  private async save(): Promise<void> {
-    await mkdir(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    await writeFile(tmp, JSON.stringify(this.settings, null, 2) + '\n', { mode: 0o600 });
-    await rename(tmp, this.file);
+  /** Written whole and one after another, so two changes at once can't mix. */
+  private write(file: string, text: string, mode?: number): Promise<void> {
+    const next = this.saving.then(async () => {
+      if (this.closed) return;
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(`${file}.tmp`, text, { mode });
+      await rename(`${file}.tmp`, file);
+    });
+    this.saving = next.catch(() => undefined);
+    return next;
   }
-  private async saveLog(): Promise<void> {
-    await mkdir(path.dirname(this.logFile), { recursive: true });
-    await writeFile(this.logFile, JSON.stringify(this.recent) + '\n');
+  private save(): Promise<void> {
+    return this.write(this.file, JSON.stringify(this.settings, null, 2) + '\n', 0o600);
+  }
+  private saveLog(): Promise<void> {
+    return this.write(this.logFile, JSON.stringify(this.feed) + '\n');
+  }
+
+  /** How many channels there are, once the settings were read. */
+  get channels(): number {
+    return this.settings?.channels.length ?? 0;
+  }
+
+  async limits(): Promise<AlertLimits> {
+    const { diskPercent, memoryPercent, memoryMinutes, expiryDays } = await this.load();
+    return { diskPercent, memoryPercent, memoryMinutes, expiryDays };
+  }
+
+  async recent(limit: number): Promise<Alert[]> {
+    return (await this.log()).slice(0, limit);
   }
 
   /** Settings with each channel's secret left out, unless asked for. */
@@ -148,7 +167,7 @@ export class Alerts {
     return {
       settings: { ...s, channels: s.channels.map((c) => (opts.secrets ? c : publicChannel(c))) },
       events: Object.fromEntries(Object.entries(ALERT_EVENTS).map(([e, d]) => [e, { on: this.wants(s, e as AlertEvent), words: d.words }])) as Record<AlertEvent, { on: boolean; words: string }>,
-      recent: (await this.log()).slice(0, opts.limit ?? 50),
+      recent: await this.recent(opts.limit ?? 50),
     };
   }
 
@@ -166,6 +185,7 @@ export class Alerts {
       s[k] = v;
     }
     await this.save();
+    if (want.pruneAbovePercent !== undefined) await this.opts.cleanAbove?.(s.pruneAbovePercent);
     return { ...s, channels: s.channels.map(publicChannel) };
   }
 
@@ -272,14 +292,15 @@ export class Alerts {
     const { body, headers } = render(ch, a);
     let last: Channel['last'];
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await delay(500 * 4 ** (attempt - 1), undefined, { signal: this.cut.signal }).catch(() => undefined);
       try {
-        const res = await this.fetchFn(ch.format === 'telegram' ? `https://api.telegram.org/bot${ch.secret}/sendMessage` : ch.url, { redirect: 'error', method: 'POST', headers, body, signal: AbortSignal.timeout(10_000) });
+        const res = await (this.opts.fetch ?? fetch)(ch.format === 'telegram' ? `https://api.telegram.org/bot${ch.secret}/sendMessage` : ch.url, { redirect: 'error', method: 'POST', headers, body, signal: AbortSignal.any([AbortSignal.timeout(10_000), this.cut.signal]) });
         last = { at: new Date().toISOString(), ok: res.ok, status: res.status };
         if (res.ok || res.status < 500) break;
       } catch (err) {
         last = { at: new Date().toISOString(), ok: false, error: 'delivery failed' };
       }
-      await new Promise((r) => setTimeout(r, 500 * 4 ** attempt));
+      if (this.cut.signal.aborted) break;
     }
     ch.last = last;
   }

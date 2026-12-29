@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { Alerts } from '../src/alerts.ts';
+import { Alerts } from '../src/modules/alerts/alerts.ts';
 import { setProjectPrefix } from '../src/override.ts';
 import { run } from '../src/run.ts';
 import { TubStore } from '../src/store.ts';

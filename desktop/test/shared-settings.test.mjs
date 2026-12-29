@@ -24,6 +24,9 @@ async function machine(t, name) {
     }
     if (path === 'instance') return reply({ name });
     if (path === 'disks') return reply({ on: m.disks });
+    if (path === 'modules') return reply([{ id: 'cdn', state: 'on' }, { id: 'alerts', state: m.alertsOff ? 'off' : 'on' }]);
+    if (path === 'alerts' && m.alertsOff) return res.writeHead(409).end('{"error":"Alerts is off."}');
+    if (path === 'alerts' && m.broken) return res.writeHead(500).end();
     if (path === 'alerts') return reply({ events: { ...Object.fromEntries(Object.entries(m.alerts).map(([k, on]) => [k, { on, words: words[k] }])), test: { on: true, words: 'Test' } }, secret: 'never' });
     if (path === 'rules') return reply({ on: m.on, own: m.own, common: [{ id: 'ask', text: 'Ask first' }, { id: 'quiet', text: 'Work at night' }] });
     res.writeHead(404).end();
@@ -48,6 +51,14 @@ test('shared settings are read from each machine, with only what the switches ne
     [['cloud', 'ok', true, true, true, false], ['nas', 'ok', false, true, true, false]]);
   assert(!JSON.stringify(read).includes('never'));
   assert(!read[0].items.some(i => i.key === 'alert:test'));
+});
+
+test('a machine with alerts turned off just has none to show, and one that can’t answer says so', async t => {
+  const a = await machine(t, 'cloud'), b = await machine(t, 'nas');
+  a.alertsOff = b.broken = true;
+  const [off, broken] = await readShared(await fleetOf(a, b), 'fleet');
+  assert.deepEqual([off.partial, value(off, 'alert:crash'), value(off, 'disks')], [undefined, undefined, true]);
+  assert.equal(broken.partial, true);
 });
 
 test('one change reaches every machine, and one that refuses is named and keeps its own', async t => {

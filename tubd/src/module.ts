@@ -9,6 +9,7 @@ export { TubError } from './errors.ts';
 export { s } from './actions/schema.ts';
 export { readAll } from './actions/util.ts';
 export { run } from './run.ts';
+export { ALERT_EVENTS, type Alert, type AlertDesk, type AlertEvent, type AlertInput, type AlertLimits, type AlertReceiver } from './alert-desk.ts';
 export type { CallCtx } from './actions/registry.ts';
 
 /** Where a module gets what it needs, and where it leaves everything it adds, so it can be undone. */

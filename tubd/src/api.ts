@@ -70,7 +70,7 @@ import type { Widgets } from './widgets.ts';
 import type { Checks } from './check.ts';
 import type { TubAnalytics } from './analytics.ts';
 import { MOBILE_PREFIX, mobileRoute } from './mobile-api.ts';
-import type { Alerts } from './alerts.ts';
+import type { AlertDesk } from './alert-desk.ts';
 import type { Offsite } from './offsite.ts';
 import { allowed, DEFAULT_GRANT, type Caller } from './access.ts';
 import { registry } from './actions/catalog/index.ts';
@@ -158,8 +158,8 @@ export interface HandlerDeps {
   /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
   telemetry?: Pick<import('./telemetry.ts').Telemetry, 'status' | 'set'>;
   analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic' | 'totals'>;
-  /** Alerts: their settings, channels and the recent ones. */
-  alerts?: Pick<Alerts, 'get' | 'set' | 'addChannel' | 'removeChannel' | 'test'>;
+  /** The recent alerts, for the phone app. */
+  alerts?: Pick<AlertDesk, 'recent'>;
   /** Off-site storage for snapshots: its settings and a test. */
   offsite?: Pick<Offsite, 'get' | 'set' | 'test'>;
   /** This instance as its own mesh head: the machines' routes, and its hub for the owner's actions. */

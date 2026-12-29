@@ -702,6 +702,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   const featureOn = new Map<string, boolean>();
   const features = (mode: string) => [
     { id: 'cdn', title: 'CDN & Functions', about: 'Public links for files, pages and small functions', losing: '6 links', without: 'will stop working, even in apps, but you’ll keep your files.' },
+    { id: 'alerts', title: 'Alerts', about: 'Get notified when something goes wrong with your apps or server', losing: '2 channels', without: 'and your settings will stay saved, but you’ll stop getting alerts, even in the phone app.' },
     { id: 'registries', title: 'Private registry access', about: 'Use saved logins to download private images for your apps', losing: '2 logins', without: 'will stay saved, but apps that need to download private images won’t deploy or update.' },
   ].map(({ losing, without, ...f }) => {
     const on = featureOn.get(`${mode} ${f.id}`) ?? !(f.id === 'cdn' && mode.startsWith('cdn-off')), failed = on && f.id === 'cdn' && mode === 'cdn-failed';

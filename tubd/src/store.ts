@@ -62,7 +62,7 @@ import { Restarts, unnamed, type Reach, type RestartsView } from './parts/restar
 import { runsShared, SharedSites, SiteCompose, SITE_COMPOSE_MARK } from './shared-sites.ts';
 import { Builders } from './builder.ts';
 import type { Templates } from './templates.ts';
-import type { Alerts } from './alerts.ts';
+import type { AlertDesk, AlertLimits } from './alert-desk.ts';
 import { statfs } from 'node:fs/promises';
 import { History, type Version } from './history.ts';
 import { spawn } from 'node:child_process';
@@ -90,8 +90,8 @@ export interface StoreConfig {
   templates?: Templates;
   /** Off-site copies of snapshots, to S3-compatible storage. */
   offsite?: Offsite;
-  /** Where alerts go: the phone's feed and the owner's webhooks. */
-  alerts?: Pick<Alerts, 'emit' | 'resolve' | 'isOpen' | 'get'>;
+  /** Where it reports what needs a look (src/alert-desk.ts). */
+  alerts?: Pick<AlertDesk, 'emit' | 'resolve' | 'isOpen' | 'limits'>;
   /** The BuildKit builder for Railpack plans (default one named <prefix>builder, made when first needed). */
   builders?: Pick<Builders, 'forFrontends'>;
   /** Host name or address used in tub URLs until a tub has a domain. */
@@ -4504,15 +4504,23 @@ export class TubStore {
     }
   }
 
+  /** Run every minute: looks for what to alert about while someone listens, and tidies up either way. */
+  async watch(): Promise<void> {
+    void this.departures.sweep();
+    const { alerts } = this.cfg;
+    if (!alerts) return;
+    const limits = await alerts.limits();
+    if (limits) await this.watchTubs(alerts, limits);
+    await this.watchRest(alerts);
+  }
+
   /**
    * Looks at every tub and the disk, for alerts: a service restarting,
    * unhealthy, or stopped with an error while the rest of its tub runs; and
-   * the disk above the alert threshold. Run every minute. A tub tubd is busy
-   * with, or that is stopped altogether, is left alone.
+   * the disk above the alert threshold. A tub tubd is busy with, or that is
+   * stopped altogether, is left alone.
    */
-  async watch(): Promise<void> {
-    const alerts = this.cfg.alerts;
-    if (!alerts) return;
+  private async watchTubs(alerts: NonNullable<StoreConfig['alerts']>, { diskPercent: limit }: AlertLimits): Promise<void> {
     const state = await this.state.read();
     for (const [name, rec] of Object.entries(state.tubs)) {
       if (this.activity.has(name)) continue;
@@ -4536,14 +4544,16 @@ export class TubStore {
     try {
       const fs = await statfs(this.tubsDir);
       const used = Math.round(100 * (1 - fs.bavail / fs.blocks));
-      const limit = (await alerts.get({ limit: 0 })).settings.diskPercent;
       if (used >= limit) await alerts.emit('disk.full', { title: `The disk is ${used} % full`, detail: `Tubs live in ${this.tubsDir}. Free space: delete old snapshots, prune images (POST /v1/images/prune), or move data.`, key: 'disk.full' });
       else if (alerts.isOpen('disk.full') && used < limit - 2) await alerts.resolve('disk.full', { title: `The disk is back under ${limit} % (${used} %)`, key: 'disk.full' });
     } catch {
       // statfs unsupported: no disk alerts
     }
-    void this.departures.sweep();
     await this.watchNetworks(alerts).catch((e: Error) => console.error(`tub networks: ${e.message}`));
+  }
+
+  /** The checks of src/watch.ts. */
+  private async watchRest(alerts: NonNullable<StoreConfig['alerts']>): Promise<void> {
     this.watcher ??= new Watcher({
       alerts,
       tubs: async () => {
@@ -4575,6 +4585,7 @@ export class TubStore {
         const fs = await statfs(this.tubsDir).catch(() => undefined);
         return fs && fs.blocks > 0 ? 100 * (1 - fs.bavail / fs.blocks) : undefined;
       },
+      cleanAbove: () => this.cfg.instance?.cleaningAbove,
       prune: () => this.pruneImages(),
     });
     await this.watcher.tick();

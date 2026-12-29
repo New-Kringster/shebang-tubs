@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import { Alerts, render, verifySignature, type Alert } from '../src/alerts.ts';
+import { Alerts, render, verifySignature, type Alert } from '../src/modules/alerts/alerts.ts';
 import { TubError } from '../src/errors.ts';
 
 const dirs: string[] = [];
