@@ -51,7 +51,7 @@ import { checkRepoName, type GitHub, type Pull } from './github.ts';
 import { editEnv, envView, parseEnv, type EnvView } from './env.ts';
 import { AGENT_MS, askedKeys, buildsWith, missingKeys, openSteps, readAnswer, setupOf, wants, type SetupRecord, type SetupStep } from './setup.ts';
 import type { SharedKeys, SharedKeyView } from './keys.ts';
-import type { Offsite, OffsiteCopy } from './offsite.ts';
+import type { SnapshotShelf } from './snapshot-shelf.ts';
 import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun } from './tasks.ts';
 import { branchPreviewName, checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
@@ -88,8 +88,6 @@ export interface StoreConfig {
   sharedSites?: SharedSites;
   /** The app templates catalogue. */
   templates?: Templates;
-  /** Off-site copies of snapshots, to S3-compatible storage. */
-  offsite?: Offsite;
   /** Where it reports what needs a look (src/alert-desk.ts). */
   alerts?: Pick<AlertDesk, 'emit' | 'resolve' | 'isOpen' | 'limits'>;
   /** The BuildKit builder for Railpack plans (default one named <prefix>builder, made when first needed). */
@@ -673,7 +671,8 @@ export class TubStore {
   /** The last minute the schedule was checked for, so a late tick runs what it missed once. */
   private tasksTick?: number;
   /** Off-site copies, one after another. */
-  private offsiteQueue: Promise<void> = Promise.resolve();
+  /** Who is told about each new snapshot. */
+  private readonly takers = new Set<(tub: string, id: string) => void>();
   private readonly builders: Pick<Builders, 'forFrontends'>;
   /** Tags and groups, apart from state.json. */
   private readonly organizer: Organizer;
@@ -3850,82 +3849,32 @@ export class TubStore {
       }
       const code = rec.version ?? (await this.history.head(name));
       const { snapshot } = await this.snapshots.take(name, dir, { ...opts, ...(code ? { code } : {}), exclude: meta.export.exclude, ...this.snapshotDisk(rec) });
-      this.copyOffsite(name, snapshot.id);
+      for (const tell of this.takers) tell(name, snapshot.id);
       return snapshot;
     } finally {
       if (paused.length) await compose.start(paused);
     }
   }
 
-  /** Copies a snapshot off-site in the background, one at a time; a failure alerts. */
-  private copyOffsite(name: string, id: string): void {
-    const off = this.cfg.offsite;
-    if (!off) return;
-    this.offsiteQueue = this.offsiteQueue.then(async () => {
-      if (!(await off.on())) return;
-      try {
-        await off.upload(name, id, await this.snapshots.downloadOf(name, id));
-        await this.snapshots.mark(name, id, { offsite: new Date().toISOString() }).catch(() => undefined);
-        void this.cfg.alerts?.resolve('offsite.failed', { title: 'Snapshots are being copied off-site again' });
-      } catch (err) {
-        console.error(`${name}: snapshot ${id} not copied off-site: ${(err as Error).message}`);
-        void this.cfg.alerts?.emit('offsite.failed', { tub: name, title: `A snapshot of ${name} could not be copied off-site`, detail: (err as Error).message, key: 'offsite.failed' });
-      }
-    });
-  }
-
-  /** Waits until the off-site copies started so far are done (for tests and offsite.sync). */
-  offsiteIdle(): Promise<void> {
-    return this.offsiteQueue;
-  }
-
-  /**
-   * Copies each tub's snapshots that are not off-site yet (after switching
-   * it on, or after the storage was away), newest first, and waits. Only the
-   * newest `keep` per tub count: the bucket keeps no more than that.
-   */
-  async offsiteSync(): Promise<{ copied: string[] }> {
-    if (!this.cfg.offsite || !(await this.cfg.offsite.on())) throw new TubError(409, 'switch off-site copies on first (offsite.set)');
-    const state = await this.state.read();
-    // Only the newest `keep` per tub: an older one would be let go as soon as it arrived.
-    const { keep } = await this.cfg.offsite.get();
-    const copied: string[] = [];
-    for (const name of Object.keys(state.tubs)) {
-      for (const s of (await this.snapshots.list(name)).slice(0, keep)) {
-        if (s.offsite) continue;
-        this.copyOffsite(name, s.id);
-        copied.push(`${name}/${s.id}`);
-      }
-    }
-    await this.offsiteIdle();
-    const left = [];
-    for (const c of copied) {
-      const [n, id] = c.split('/') as [string, string];
-      if (!(await this.snapshots.get(n, id).catch(() => undefined))?.offsite) left.push(c);
-    }
-    if (left.length) throw new TubError(502, `${left.length} of ${copied.length} were not copied: see offsite.get for the last error`);
-    return { copied };
-  }
-
-  /** The off-site copies of a tub's snapshots (or every tub's), newest first. */
-  async offsiteList(name?: string): Promise<OffsiteCopy[]> {
-    if (!this.cfg.offsite) throw new TubError(501, 'this tubd has no off-site storage');
-    return this.cfg.offsite.list(name);
-  }
-
-  /** Fetches an off-site copy back as one of the tub's snapshots, to restore as usual. */
-  offsitePull(name: string, id: string, by?: string): Promise<Snapshot> {
-    const off = this.cfg.offsite;
-    if (!off) return Promise.reject(new TubError(501, 'this tubd has no off-site storage'));
-    return this.busy(name, 'fetching a snapshot', async () => {
-      await this.known(name);
-      const have = await this.snapshots.get(name, id).catch(() => undefined);
+  /** The snapshots, for whoever keeps copies of them elsewhere. */
+  readonly shelf: SnapshotShelf = {
+    onTaken: (fn) => {
+      this.takers.add(fn);
+      return () => void this.takers.delete(fn);
+    },
+    tubs: async () => Object.keys((await this.state.read()).tubs),
+    list: (tub) => this.snapshots.list(tub),
+    file: (tub, id) => this.snapshots.downloadOf(tub, id),
+    copied: (tub, id, at) => this.snapshots.mark(tub, id, { offsite: at }),
+    takeIn: (tub, id, fetch, by) => this.busy(tub, 'fetching a snapshot', async () => {
+      await this.known(tub);
+      const have = await this.snapshots.get(tub, id).catch(() => undefined);
       if (have) return have;
-      const tmp = path.join(this.stateDir, 'staging', `pull-${name}-${id}.zip`);
+      const tmp = path.join(this.stateDir, 'staging', `pull-${tub}-${id}.zip`);
       try {
-        await off.download(name, id, tmp);
+        await fetch(tmp);
         const at = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z/.exec(id);
-        return await this.snapshots.adopt(name, id, tmp, {
+        return await this.snapshots.adopt(tub, id, tmp, {
           at: at ? `${at[1]}-${at[2]}-${at[3]}T${at[4]}:${at[5]}:${at[6]}.${at[7]}Z` : new Date().toISOString(),
           reason: 'manual',
           ...(by ? { by } : {}),
@@ -3935,8 +3884,8 @@ export class TubStore {
       } finally {
         await rm(tmp, { force: true });
       }
-    });
-  }
+    }),
+  };
 
   /**
    * Puts a snapshot's data back (data/, restore/ and .env); with `code`, the

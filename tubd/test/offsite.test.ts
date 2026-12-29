@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import { decryptFile, encryptFile, Offsite } from '../src/offsite.ts';
+import { decryptFile, encryptFile, Offsite } from '../src/modules/offsite/offsite.ts';
 
 const dirs: string[] = [];
 after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))));
@@ -43,6 +43,6 @@ describe('off-site copies', () => {
     assert.equal(v.endpoint, 'https://s3.example.com');
     assert.equal(v.prefix, 'home');
     assert.ok(!JSON.stringify(v).includes('SK') && !JSON.stringify(v).includes('"pp"'));
-    assert.equal(await o.on(), true);
+    assert.equal(o.active, true);
   });
 });

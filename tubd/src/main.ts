@@ -65,7 +65,6 @@ import { DEFAULT_GITHUB_CLIENT, GitHub } from './github.ts';
 import { Templates } from './templates.ts';
 import { SharedKeys } from './keys.ts';
 import { AlertDesk } from './alert-desk.ts';
-import { Offsite } from './offsite.ts';
 import { registry } from './actions/catalog/index.ts';
 import { ModuleHost } from './modules/host.ts';
 import { builtIn } from './modules/index.ts';
@@ -167,7 +166,6 @@ const mobile = new MobileConnect({
   network: () => edge.network,
 });
 const alerts = new AlertDesk();
-const offsite = new Offsite(path.join(dir, '.tubd'));
 const templates = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(dir, '.tubd'));
 // Without the other parts in this image, sites and the mesh run on those of the signed list.
 const build = await readBuild(root);
@@ -176,7 +174,7 @@ const parts = build && new SlimParts(build, new PartStore(path.join(dir, '.tubd'
 const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), holds, parts, id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) }) : undefined;
 const store = new TubStore({
   siteLoopback: process.env.TUBD_DESKTOP === '1' && process.env.TUBD_SITE_LOOPBACK === '1',
-  sitesBin: parts ?? process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), gatewayImage: parts && (() => parts.image('gateway')), alerts, agents, offsite, templates, holds, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
+  sitesBin: parts ?? process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), gatewayImage: parts && (() => parts.image('gateway')), alerts, agents, templates, holds, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
 // The dashboard doesn't wait for a slow download: that goes on in the background.
 await parts?.start(20_000);
 await store.init();
@@ -249,6 +247,7 @@ const modules = new ModuleHost({ stateDir: store.stateDir, registry, services: {
   // The config that the docker and compose commands run from here read.
   'docker-login': { run: (args: string[], input: string) => run('docker', args, { input }), config: path.join(process.env.DOCKER_CONFIG ?? path.join(os.homedir(), '.docker'), 'config.json') },
   'alert-desk': alerts,
+  snapshots: store.shelf,
   'image-cleanup': { above: (percent: number) => instanceSettings.cleanAbove(percent) },
   'cdn-address': cdnPlace,
   'cdn-place': { port: cdnPort, host: inDocker ? '0.0.0.0' : '127.0.0.1', runtimeDir: inDocker ? store.stateDir : undefined },
@@ -344,7 +343,6 @@ const handler = createHandler({
   widgets,
   checks,
   alerts,
-  offsite,
 });
 await store.syncDashboard().catch((e: Error) => console.error(`dashboard not published: ${e.message}`));
 // The CDN's address before the routes are set, or they would drop it for a moment.

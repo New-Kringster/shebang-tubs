@@ -1104,7 +1104,7 @@ const SETTINGS_WORDS = {
   keys: 'Give a key once and every app that needs it gets it.',
   connect: 'Reach this machine from your other computers.',
   sharing: 'Share relays and mesh tunnels with other Tubs owners.',
-  offsite: 'A second copy of every snapshot, in a bucket of yours.',
+  offsite: 'Save a copy of every snapshot in your own S3 bucket.',
 };
 
 /** The page of sections showing now, so moving between its sections doesn't build the page again. @type {{ key: string, show: (id: string | undefined, focus?: boolean) => void, title: () => string } | undefined} */
@@ -12435,6 +12435,7 @@ function offsiteCard(open) {
   const pic = banner(s, 'bottle');
   /** @typedef {{ on: boolean, endpoint: string, region: string, bucket: string, prefix: string, accessKeyId: string, secretAccessKey: boolean, encrypted: boolean, keep: number, last?: { at: string, ok: boolean, tub?: string, error?: string } }} OffsiteView */
   const draw = async () => {
+    if (await drawStopped('offsite', s, pic, draw)) return;
     /** @type {OffsiteView} */
     const o = await api('GET', '/v1/offsite');
     if (!o) return;
@@ -13452,7 +13453,10 @@ function updateOwner(me) {
 
 // ---- Features that turn on and off --------------------------------------------
 
-/** @typedef {{ id: string, title: string, on: boolean, state: 'off' | 'starting' | 'on' | 'stopping' | 'failed', reason?: string, about?: string, losing?: string, without?: string }} Feature */
+/** @typedef {{ id: string, title: string, on: boolean, state: 'off' | 'starting' | 'on' | 'stopping' | 'failed', reason?: string, about?: string, ownSwitch?: true, losing?: string, without?: string }} Feature */
+
+/** One with a switch of its own elsewhere is listed only while it isn't running. @param {Feature} f */
+const listed = (f) => !f.ownSwitch || f.state !== 'on';
 
 /** The page of a feature that is off leaves the sidebar, and Desktop's with it (desktop/src/seed.cjs). */
 function drawFeatures() {
@@ -13460,10 +13464,48 @@ function drawFeatures() {
   if (page) page.hidden = signedOwner.modules?.cdn === 'off';
 }
 
+/** The cards in Settings that belong to one feature, drawn again when it starts or stops. @type {Map<string, () => void>} */
+const featureCards = new Map();
+
 /** Notes how a feature stands now. @param {Feature} f */
 function noteFeature(f) {
-  signedOwner.modules = { ...signedOwner.modules, [f.id]: f.on ? f.state : 'off' };
+  const { [f.id]: was, ...others } = signedOwner.modules ?? {};
+  signedOwner.modules = listed(f) ? { ...others, [f.id]: f.on ? f.state : 'off' } : others;
   drawFeatures();
+  if (was !== signedOwner.modules[f.id]) featureCards.get(f.id)?.();
+}
+
+/**
+ * Draws a feature's own card while the feature isn't running: why, and the button that starts it.
+ * Resolves false while it runs, when the card has its own things to show.
+ * @param {string} id @param {ReturnType<typeof fold>} s @param {{ set: (on: boolean) => void }} pic @param {() => Promise<void>} draw
+ */
+async function drawStopped(id, s, pic, draw) {
+  featureCards.set(id, () => { if (s.el.isConnected) draw().catch((err) => s.body.replaceChildren(errorBox(err))); });
+  // A machine from before this feature could be turned off says nothing of it.
+  if ((signedOwner.modules?.[id] ?? 'on') === 'on') return false;
+  /** @type {Feature | undefined} */
+  const f = (await api('GET', '/v1/modules')).find((/** @type {Feature} */ m) => m.id === id);
+  if (!f) return false;
+  noteFeature(f);
+  if (f.state === 'on') return false;
+  const failed = f.on && f.state === 'failed', moving = f.state === 'starting' || f.state === 'stopping';
+  pic.set(false);
+  s.status(failed ? 'Failed to start' : moving ? '' : 'Off', failed ? 'bad' : 'off');
+  const start = btn(failed ? 'refresh' : 'power', failed ? 'Try again' : 'Turn on', { class: 'btn btn-small', disabled: moving, onclick: async () => {
+    start.disabled = true;
+    start.setAttribute('aria-busy', 'true');
+    // It is drawn below, once.
+    featureCards.delete(id);
+    let why = '';
+    try { await setFeature(f, true); } catch (err) { why = err instanceof Error ? err.message : String(err); }
+    void redrawFeatures?.();
+    await draw().catch((err) => s.body.replaceChildren(errorBox(err)));
+    // One that didn't start says why on its card.
+    if (why && signedOwner.modules?.[id] !== 'failed') toast(why, 'bad');
+  } });
+  s.body.replaceChildren(sectionAct(start), h('p', { class: 'muted small set-none' }, failed ? f.reason ?? '' : f.about ?? ''));
+  return true;
 }
 
 /** A feature was turned on or off, perhaps by an agent or in another window: the sidebar and the page here follow. */
@@ -13529,7 +13571,7 @@ function featuresCard() {
     list.forEach(noteFeature);
     const failed = list.find((m) => m.state === 'failed');
     f.status(failed ? `${failed.title} isn’t running` : '', failed ? 'bad' : 'off');
-    swap(body, ...list.map(row));
+    swap(body, ...list.filter(listed).map(row));
     // Turned on or off somewhere else just now.
     if (list.some((m) => m.state === 'starting' || m.state === 'stopping')) setTimeout(() => { if (body.isConnected) draw().catch(() => undefined); }, 1000);
     return list;

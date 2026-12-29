@@ -128,8 +128,8 @@ export const instanceActions: Action[] = [
         shebangAvatar: photo === undefined ? me.shebangAvatar : photo ?? undefined,
         ...(sub ? { shebangAccount: { sub, clientId } } : {}),
         access: d.settings?.access ?? 'scoped',
-        // How each feature stands, so the dashboard draws only the pages of those that are on.
-        ...(d.modules ? { modules: Object.fromEntries(d.modules.list().map((m) => [m.id, m.on ? m.state : 'off'])) } : {}),
+        // How each feature in Settings stands, so the dashboard draws only the pages of those that are on.
+        ...(d.modules ? { modules: Object.fromEntries(d.modules.list().filter((m) => !m.ownSwitch || m.state !== 'on').map((m) => [m.id, m.on ? m.state : 'off'])) } : {}),
       };
     },
   }),
@@ -1327,49 +1327,6 @@ export const instanceActions: Action[] = [
     },
   }),
   action({
-    id: 'offsite.get', method: 'GET', path: '/v1/offsite', group: 'read',
-    title: 'Show off-site storage',
-    doc: 'Where snapshots are copied off-site (an S3-compatible bucket): {on, endpoint, region, bucket, prefix, accessKeyId, secretAccessKey (whether set), encrypted, keep, last}. Each snapshot, once taken, is copied there; the newest keep per tub stay.',
-    input: {},
-    run: (_i, _c, d) => offsiteOf(d).get(),
-  }),
-  action({
-    id: 'offsite.set', method: 'PUT', path: '/v1/offsite', group: 'settings',
-    title: 'Change off-site storage', done: 'Changed off-site storage',
-    doc: 'Sets where snapshots are copied: endpoint (https://s3.<region>.amazonaws.com, https://<account>.r2.cloudflarestorage.com, a MinIO URL), region (auto for R2), bucket, prefix (default tubs), accessKeyId, secretAccessKey, passphrase (encrypts each copy; keep it somewhere else too, as a copy can\'t be read without it), keep (copies per tub, default 30) and on. Fields left out keep their value. Run offsite.test after, then offsite.sync to copy the snapshots there now.',
-    input: {
-      on: s.opt(s.bool('copy each new snapshot')),
-      endpoint: s.opt(s.str('the storage\'s URL')),
-      region: s.opt(s.str('the bucket\'s region; auto for R2')),
-      bucket: s.opt(s.str('the bucket')),
-      prefix: s.opt(s.str('the folder in the bucket')),
-      accessKeyId: s.opt(s.str('the access key id')),
-      secretAccessKey: s.opt(s.str('the secret key; never shown again')),
-      passphrase: s.opt(s.str('encrypts the copies; empty: plain zips')),
-      keep: s.opt(s.int('copies kept per tub', { min: 1, max: 1000 })),
-    },
-    run: (i, _c, d) => offsiteOf(d).set(i),
-  }),
-  action({
-    id: 'offsite.test', method: 'POST', path: '/v1/offsite/test', group: 'settings',
-    title: 'Test off-site storage', doc: 'Writes, reads back and deletes a small object in the bucket: {ok, ms}, or why it failed.',
-    input: {},
-    run: (_i, _c, d) => offsiteOf(d).test(),
-  }),
-  action({
-    id: 'offsite.sync', method: 'POST', path: '/v1/offsite/sync', group: 'settings',
-    title: 'Copy snapshots off-site now', done: 'Copied snapshots off-site',
-    doc: 'Copies every snapshot not off-site yet, and waits: {copied: ["tub/id"]}.',
-    input: {},
-    run: (_i, _c, d) => d.store.offsiteSync(),
-  }),
-  action({
-    id: 'offsite.list', method: 'GET', path: '/v1/offsite/copies', group: 'read',
-    title: 'List off-site copies', doc: 'The snapshot copies in the bucket, newest first: [{tub, id, key, bytes, at, encrypted}], for one tub or every one (also tubs no longer here).',
-    input: { tub: s.opt(s.str('only this tub\'s', { in: 'query' })) },
-    run: (i, _c, d) => d.store.offsiteList(i.tub),
-  }),
-  action({
     id: 'keys.list', method: 'GET', path: '/v1/keys', group: 'read',
     title: 'Show the shared keys',
     doc: 'Keys kept once for every tub (an OpenAI or Stripe key, an SMTP password), never with their values: {keys: [{key, about?, length, setAt, setBy?, tubs}], wanted: [{key, tubs, about?}]}. tubs: the tubs whose .env holds that value. wanted: keys tubs\' tub.yaml needs that neither their .env nor the shared keys have: ask the owner for those once and keys.set them.',
@@ -1415,11 +1372,6 @@ function grants(d: D) {
 
 function dashOf(d: D) {
   return typeof d.store.dashboardAddress === 'function' ? d.store.dashboardAddress() : { name: 'tub', public: true, state: 'unavailable' as const, host: undefined, also: undefined };
-}
-
-function offsiteOf(d: D): NonNullable<D['offsite']> {
-  if (!d.offsite) throw new TubError(501, 'off-site storage is not set up on this instance');
-  return d.offsite;
 }
 
 function guideBase(c: C, d: D): string {

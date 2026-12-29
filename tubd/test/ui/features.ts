@@ -66,6 +66,33 @@ try {
   await logins.click();
   await page.waitForFunction(() => document.querySelector<HTMLInputElement>('.features .switch[aria-label="Private registry access"]:not(:disabled)')?.checked);
 
+  // One with a switch of its own elsewhere is listed only while it isn't running.
+  const names = (p: Awaited<ReturnType<typeof open>>) => p.locator('.features strong').allTextContents();
+  assert.deepEqual(await names(page), ['CDN & Functions', 'Alerts', 'Private registry access']);
+  const away = await open('#/settings/features', 'offsite-off');
+  const copies = away.locator('.features .switch[aria-label="Off-site copies"]');
+  await copies.waitFor();
+  assert.equal(await copies.isChecked(), false);
+  await copies.click();
+  await copies.waitFor({ state: 'detached' });
+  const unread = await open('#/settings/features', 'offsite-failed');
+  await unread.locator('.features :text("The off-site settings can’t be read")').waitFor();
+
+  // Its own card says the same, and turns it on: no error, and nothing only an agent could use.
+  const card = (p: Awaited<ReturnType<typeof open>>) => p.locator('.fold[data-title="Off-site copies"]');
+  const own = await open('#/settings/offsite', 'offsite-off-card');
+  await card(own).getByRole('button', { name: 'Turn on' }).waitFor();
+  assert.equal(await card(own).locator('.fold-status').textContent(), 'Off');
+  assert.equal(await card(own).locator('.form-error').count(), 0);
+  assert.deepEqual((await names(own)).at(-1), 'Off-site copies');
+  await card(own).getByRole('button', { name: 'Turn on' }).click();
+  await card(own).getByRole('button', { name: 'Change' }).waitFor();
+  await own.waitForFunction(() => ![...document.querySelectorAll('.features strong')].some((x) => x.textContent === 'Off-site copies'));
+  const cut = await open('#/settings/offsite', 'offsite-failed');
+  await card(cut).getByRole('button', { name: 'Try again' }).click();
+  await card(cut).locator(':text("The off-site settings can’t be read")').waitFor();
+  await card(cut).getByRole('button', { name: 'Try again', disabled: false }).waitFor();
+
   // The rows take the space that was kept for them.
   const slow = await open('#/settings/features', 'features-late');
   await slow.locator('.features [aria-busy]').waitFor();

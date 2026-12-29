@@ -16,6 +16,8 @@ export interface ModuleView {
   id: string;
   title: string;
   about: string;
+  /** Turned on and off elsewhere: only of interest here while it isn't running. */
+  ownSwitch?: true;
   /** What the owner chose. */
   on: boolean;
   state: ModuleState;
@@ -237,12 +239,12 @@ export class ModuleHost {
   }
 
   private view(e: Entry): ModuleView {
-    const { id, title, about, without = 'will stop working.' } = e.module;
+    const { id, title, about, ownSwitch, without = 'will stop working.' } = e.module;
     let losing: string | undefined;
     if (e.state === 'on') {
       try { losing = e.module.losing?.(e.self as object); } catch { /* only a hint */ }
     }
-    return { id, title, about, on: e.on, state: e.state, ...(e.state === 'failed' ? { reason: e.reason } : {}), ...(losing ? { losing, without } : {}) };
+    return { id, title, about, ...(ownSwitch ? { ownSwitch } : {}), on: e.on, state: e.state, ...(e.state === 'failed' ? { reason: e.reason } : {}), ...(losing ? { losing, without } : {}) };
   }
 
   private turn<T>(e: Entry, change: () => Promise<T>): Promise<T> {

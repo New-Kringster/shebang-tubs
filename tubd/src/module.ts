@@ -9,6 +9,8 @@ export { TubError } from './errors.ts';
 export { s } from './actions/schema.ts';
 export { readAll } from './actions/util.ts';
 export { run } from './run.ts';
+export type { Snapshot } from './snapshots.ts';
+export type { SnapshotShelf } from './snapshot-shelf.ts';
 export { ALERT_EVENTS, type Alert, type AlertDesk, type AlertEvent, type AlertInput, type AlertLimits, type AlertReceiver } from './alert-desk.ts';
 export type { CallCtx } from './actions/registry.ts';
 
@@ -40,6 +42,8 @@ export interface Module<T extends object = object> {
   title: string;
   /** What it is for, on its row in Settings. A few words, no full stop. */
   about: string;
+  /** The owner turns what it does on and off in a place of its own. Settings › Features leaves it out while it runs. */
+  ownSwitch?: true;
   actions: readonly ModuleAction<T>[];
   /** Files it kept in the state folder itself from before it was a module. They stay there. */
   older?: readonly string[];
