@@ -5,10 +5,12 @@ import * as hostTerminal from './host.js';
 import { sea } from './assets/scene.js';
 import { drawings, logos } from './assets/drawings.js';
 import { lookClass } from './assets/fleet/devices.js';
-import { liveScreens, bytes } from './assets/fleet/live.js';
+import { liveScreens } from './assets/fleet/live.js';
+import { hero, lastContact, machineList, scene } from './assets/fleet/machines.js';
 import { palette } from './assets/fleet/palette.js';
 import { opens, readable } from './assets/fleet/readings.js';
 import { machineMark } from './assets/fleet/marks.js';
+import { isSection, rail } from './assets/fleet/rail.js';
 import { settingsScreen } from './assets/fleet/settings.js';
 import { switcher } from './assets/fleet/switcher.js';
 const $ = (s) => document.querySelector(s);
@@ -25,7 +27,6 @@ const submit = (label, disabled = false) => `<button class="btn btn-primary prim
 const choice = (key, title, text, img, style = '') => `<button class="choice${style ? ' ' + style : ''}" data-key="${key}">
   <span class="icon-box">${icon(img)}</span><span><b>${title}</b><small>${text}</small></span>${icon('chevron-right')}</button>`;
 const heading = (title, actions = '') => `<header><h1>${title}</h1><div class="actions">${actions}</div></header>`;
-const scene = `<div class="sea" aria-hidden="true"><div class="waves"></div><div class="sailor"></div><div class="water"></div><div class="kelp"></div><div class="bubbles"></div><div class="fan"></div></div>`;
 let state,
   page = 'fleet',
   source = 'desktop',
@@ -52,11 +53,10 @@ let state,
   sshDraft,
   defaultsDraft,
   commandCopied = false;
-const machineDetails = new Set();
 // The account's label when it has neither a name nor an email. In a sentence it reads better as "your shebang account".
 const UNNAMED = 'Shebang account';
 const accountWords = (unnamed, before = '') => !state.account || state.account === UNNAMED ? unnamed : before + esc(state.account);
-const tabs = desktopTools.map(({ key, label, icon }) => [key, label, key === 'account' ? 'connect' : icon]);
+const tabs = desktopTools.map(({ key, label, icon }) => ({ key, label, icon: key === 'account' ? 'connect' : icon, foot: ['defaults', 'account'].includes(key) }));
 let said;
 function notice(text, error = false, key, id) {
   said = text && error ? [text, true, key, id] : undefined;
@@ -155,13 +155,13 @@ const setupScreen = () => onboarding({ icon, esc, button, primary, submit, logo,
 const deviceBadge = (profile, fallback) => lookClass(profile)
   ? '<span aria-hidden="true" class="icon-box device-look ' + lookClass(profile) + '"></span>'
   : '<span class="icon-box">' + icon(fallback) + '</span>';
-const machineBadge = m => machineMark(live.faces().get(m.id), 'icon-box');
 
 const live = liveScreens({ api, esc, icon, button, primary, drawings, logos, sea, getState: () => state, controlNote: () => controlNote(), connectionNote: () => connectionNote() });
 // Under the shared settings: what only Desktop can change.
 const moreLink = (key, label, image, id = '') => `<button type="button" class="more-link" data-key="${key}" data-id="${esc(id)}">${icon(image)}${label}${icon('chevron-right')}</button>`;
 const settingsLinks = m => !m ? moreLink('defaults', 'Defaults for new machines', 'settings-2') : m.origin?.startsWith('http:') ? moreLink('access', 'Remote control', 'connect', m.id) : '';
 const nativePages = new Set(['overview', 'tubs', 'app', 'settings']);
+const machineRows = machineList({ esc, icon, button, faces: () => live.faces() });
 const settings = settingsScreen({ api, esc, icon, button, live, getState: () => state, accept: next => accept(next, true), isShown: () => page === 'settings', links: settingsLinks });
 // The page of a machine's own dashboard, only while it is on screen.
 const embedded = () => page === 'dashboard' ? state.dashboard : undefined;
@@ -178,14 +178,6 @@ const findAnything = palette({ esc, icon, getState: () => state, faces: () => li
 
 // Machine sections and Desktop tools live in the same rail. Labels,
 // icons and actions are local, including when viewing a remote machine.
-const sections = [
-  ['overview', 'Overview', 'compass'],
-  ['tubs', 'Tubs', 'layout-grid'],
-  ['cdn', 'CDN', 'globe', 'CDN & Functions'],
-  ['mesh', 'Fleet', 'ship'],
-  ['settings', 'Settings', 'settings'],
-];
-const primaryKeys = ['overview', 'tubs', 'fleet', 'settings'];
 const narrow = matchMedia('(max-width: 760px)');
 let expanded = false;
 function expandRail(value) {
@@ -204,26 +196,9 @@ function navigation() {
   const id = viewing(), machine = state.machines.find(m => m.id === id);
   const active = page === 'dashboard' ? embedded().navigation ? embedded().navigation.current : going : page === 'app' ? 'tubs' :
     page === 'host' ? 'terminal' : ['overview', 'tubs', 'settings', 'terminal', 'defaults', 'account'].includes(page) ? page : 'fleet';
-  const extra = key => !primaryKeys.includes(key);
-  const item = ([key, title, img, label = title]) => {
-    return `<button type="button" class="nav-item${key === 'account' && state.account ? ' signed-in' : ''}${extra(key) ? ' secondary' : ''}"
-      data-key="${sections.some(([own]) => own === key) ? 'go-' + key : key}" data-id="" data-nav="${key}" aria-label="${label}" title="${label}"
-      ${key === active ? 'aria-current="page"' : ''}>${icon(img)}<span>${title}</span></button>`;
-  };
   // A machine's network and CDN are pages of its own dashboard.
-  const known = sectionsOf.get(id) ?? ['mesh'];
-  const available = sections.filter(([key]) => !['cdn', 'mesh'].includes(key) || opens(machine, state.computer) && known.includes(key));
-  const selected = [...available, ...tabs].find(([key]) => key === active && extra(key));
-  const more = `<button type="button" class="nav-item more-tools" data-key="more-tools"
-      aria-label="${expanded ? 'Show fewer tools' : selected ? selected[1] + ' · More tools' : 'More tools'}" aria-expanded="${expanded}"
-      ${selected && narrow.matches && !expanded ? 'aria-current="page"' : ''}>
-      ${icon(expanded ? 'chevron-down' : selected?.[2] || 'ellipsis')}<span>${expanded ? 'Less' : selected?.[1] || 'More'}</span>
-      ${selected && !expanded ? icon('chevron-up') : ''}</button>`;
-  return `<div class="rail combined${expanded ? ' expanded' : ''}">
-      ${available.map(item).join('')}<span class="rail-break"></span>
-      ${tabs.slice(0, 2).map(item).join('')}
-      <span class="nav-spacer"></span>${tabs.slice(2).map(item).join('')}${more}
-    </div>`;
+  const has = opens(machine, state.computer) ? sectionsOf.get(id) ?? ['mesh'] : [];
+  return rail({ icon, tools: tabs.map(t => t.key === 'account' ? { ...t, on: !!state.account } : t), current: active, has, expanded, narrow: narrow.matches });
 }
 
 function controls() {
@@ -275,13 +250,13 @@ function drawFrame() {
   if (id !== markId) marks.clear();
   markId = id;
   const inSetup = document.body.classList.contains('onboarding');
-  const rail = navigation(), bar = inSetup ? '' : controls();
+  const nav = navigation(), bar = inSetup ? '' : controls();
   const focus = document.activeElement;
   const restore = focus?.closest('#controls, nav.nav') && focus.dataset.key;
   document.body.classList.toggle('with-machine', !!bar);
-  if (rail !== lastRail) {
-    $('nav').innerHTML = rail;
-    lastRail = rail;
+  if (nav !== lastRail) {
+    $('nav').innerHTML = nav;
+    lastRail = nav;
   }
   if (bar !== lastBar) {
     $('#controls').hidden = !bar;
@@ -317,7 +292,7 @@ function nearbyScreen() {
     ? `<p>Choose the address shown on your server.</p><div class="choices">${rows}</div>`
     : `<p role="status">No installers nearby. Leave the installer running to see it here.</p>`, 'return-pair');
 }
-function computerCard(hero = false) {
+function computerCard(first = false) {
   const pc = state.computer;
   if (!pc || pc.stage === 'running' || state.machines.some(m => m.here && !m.owned)) return '';
   const existing = pc.existing && 'Open existing Tubs';
@@ -325,7 +300,7 @@ function computerCard(hero = false) {
   const retry = pc.stage === 'error';
   const stopped = pc.stage === 'stopped';
   const title = running ? pc.title || 'Checking this computer…' : stopped ? state.machines.find(m => m.owned)?.name || 'This computer' :
-    retry ? pc.title || 'Run Tubs here' : existing ? 'Tubs is already here' : pc.stage === 'incomplete' ? pc.title : hero ? 'Run Tubs on this computer' : 'This computer';
+    retry ? pc.title || 'Run Tubs here' : existing ? 'Tubs is already here' : pc.stage === 'incomplete' ? pc.title : first ? 'Run Tubs on this computer' : 'This computer';
   const text = pc.description || (running ? 'Looking for a local Docker engine.' :
     existing ? 'Open your local dashboard with its existing settings and sign-in.' :
     stopped ? 'Dashboard stopped. Your tubs keep running.' :
@@ -335,11 +310,11 @@ function computerCard(hero = false) {
     primary('restore-engine', 'Set up Docker', 'download') : retry ? button('checkHere', 'Check again', 'refresh-cw') : existing ?
     primary('useExisting', existing, 'arrow-right') : start;
   const body = `<h2>${esc(title)}</h2><p>${esc(text)}</p>
-    <div class="actions">${actions}${hero ? button('add', 'Add machine', 'plus', running ? 'quiet' : actions ? '' : 'primary') : ''}</div>
+    <div class="actions">${actions}${first ? button('add', 'Add machine', 'plus', running ? 'quiet' : actions ? '' : 'primary') : ''}</div>
     ${existing ? `<details class="separate"><summary>Run a separate instance</summary>
       <small>Use Docker to run a new private dashboard. Your existing one stays running.</small>${start}</details>` : ''}`;
-  return hero
-    ? `<section class="panel hero computer" aria-live="polite"><div>${logo}${body}</div>${scene}</section>`
+  return first
+    ? hero(logo + body, 'computer', true)
     : `<section class="panel computer inline-computer" aria-live="polite"><span class="icon-box">${icon('laptop')}</span><div>${body}</div></section>`;
 }
 const offlineMessage = 'Can’t reach Shebang Connect. Tubs will keep trying.';
@@ -381,21 +356,17 @@ function fleet() {
       state.restoring ? '' : state.expired ? 'Sign in again to see your machines.' : 'You’re still signed in. Show your machines on this computer when you’re ready.';
     const action = locked ? retryKeychain() : state.unavailable ? retryDashboard() : state.restoring ? '' :
       state.expired ? primary('signIn', 'Sign in with Shebang', 'arrow-up-right') : primary('discover', 'Show machines here', 'connect');
-    return heading('Machines', button('add', 'Add machine', 'plus')) + `<section class="panel hero"><div>${logo}
+    return heading('Machines', button('add', 'Add machine', 'plus')) + hero(`${logo}
       <div role="status"><h2>${title}</h2>${detail ? `<p>${detail}</p>` : ''}</div>
-      <div class="actions">${action}</div></div>${scene}</section>`;
+      <div class="actions">${action}</div>`);
   }
   const header = heading('Machines', state.machines.length ? add : '') + fleetConnection() + controlNote();
   const machines = state.machines.filter(m => !m.owned || state.computer?.stage === 'running');
   if (state.computer && !state.machines.length) return header + computerCard(true);
   if (!state.machines.length)
-    return (
-      header +
-      `<section class="panel hero">
-    <div>${logo}
+    return header + hero(`${logo}
       <h2>Add a machine</h2><p>Install Tubs on a new server or open an existing dashboard.</p>
-      <div class="actions">${add}${button('existing', 'Add existing', 'server')}</div></div>${scene}</section>`
-    );
+      <div class="actions">${add}${button('existing', 'Add existing', 'server')}</div>`);
   return header + `<div class="machines">${computerCard()}${machines.map(machine).join('')}</div>
     ${state.desktopMode === 'remote' && !state.hasController ? moreLink('run-here', 'Run apps on this computer too', 'laptop') : ''}`;
 }
@@ -408,65 +379,28 @@ function machine(m) {
   const host = m.origin && !m.gateway && new URL(m.origin).host;
   const address = host && !m.here && host !== m.name ? ' · ' + host : '';
   const linked = m.remoteId && ['online', 'offline', 'disabled'].includes(m.remoteStatus);
-  const [glyph, status, tone = ''] = ({
-    Online: ['circle-check', 'Online', 'ok'],
-    Offline: ['cloud-off', 'Offline', 'warn'],
-    Disabled: ['lock-keyhole', 'Remote control off'],
-    'Sign in': ['key-round', 'Needs sign-in'],
-    Unchecked: ['circle-dashed', 'Not checked'],
-  })[m.status];
   const action = (key, label, image, style = '') => button(key, label, image, style, m.id, m.name);
-  const contact = m.status === 'Online' ? 'Now' : m.lastContact ? new Date(m.lastContact).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'No contact yet';
-  const reachable = m.status === 'Online' || m.remoteStatus === 'online';
-  const running = m.tubs?.filter(t => t.state !== 'stopped').length;
-  const current = live.scope === m.id;
   const open = m.owned && state.computer?.desktop && m.status === 'Sign in'
     ? action('resumeHere', 'Sign in', 'key-round', 'primary')
     : m.origin && m.status === 'Sign in' && m.remoteStatus !== 'online' ? action('dashboard', 'Sign in', 'key-round', 'primary')
     : m.origin || m.remoteStatus === 'online' ? action('scope', 'View', 'arrow-right', 'primary')
     : local ? action('link', 'Sign in', 'key-round', 'primary') : '';
-  const details = machineDetails.has(m.id);
-  const hint = m.status === 'Disabled' ? 'Turn it on in Fleet → Connect on ' + m.name + '.'
-    : m.status === 'Offline' ? 'Check the machine’s connection.'
-    : m.expectLeader && m.direct && m.role !== 'leader' ? 'This machine isn’t a leader. Check Fleet → Connect.'
-    : m.access === 'basic' ? 'Update Tubs on this machine for full access.'
-    : m.glance?.cpu !== undefined && reachable ? 'CPU ' + Math.round(m.glance.cpu) + '%' + (m.glance.memory ? ' · ' + bytes(m.glance.memory.used).replace(' ', '\u00a0') + '\u00a0RAM' : '') : '';
-  return `<section class="panel machine"${current ? ' data-current' : ''} data-machine="${esc(m.id)}" aria-labelledby="name-${esc(m.id)}">
-    <div class="machine-top">
-      <div class="row identity">${machineBadge(m)}<div>
-        <h2 id="name-${esc(m.id)}">${esc(m.name)}</h2>
-        ${route ? `<small>${route}</small>` : ''}${m.leads && !['off', 'offline'].includes(m.access) ? `<small class="leads">${icon('crown')}Tub leader</small>` : ''}
-      </div></div>
-      <div class="health"><span class="status ${tone}">${icon(glyph)}${status}</span>${hint ? `<small>${esc(hint)}</small>` : ''}</div>
-      <div class="actions">
-        ${open}
-        ${m.origin ? action('terminal', 'Terminal', 'terminal', 'icon') : ''}
-        <button type="button" class="btn btn-icon" title="Machine details" aria-label="Machine details · ${esc(m.name)}"
-          aria-controls="details-${esc(m.id)}" aria-expanded="${details}" data-key="details" data-id="${esc(m.id)}">${icon('ellipsis')}</button>
-      </div>
-    </div>
-    <div class="machine-details" id="details-${esc(m.id)}" ${details ? '' : 'hidden'}>
-      <div class="meta">
-        <div>Connection<b>${esc(m.here ? 'On this computer' : m.path === 'Loopback' ? 'Private address' : route || m.path)}${esc(address)}</b></div><div>Last contact<b>${esc(contact)}</b></div>
-        ${m.origin ? `<div>Remote control<b>${esc(m.remoteStatus === 'online' ? 'On' : m.remoteStatus === 'offline' ? 'Offline' : m.remoteStatus === 'disabled' ? 'Off' : 'Not checked')}</b></div>` : ''}
-      </div>
-      ${m.leader?.members.length ? `<div class="direct-peers"><b>In this fleet</b>
-        ${m.leader.members.map(peer => `<span>${deviceBadge(peer.profile, 'server')}${esc(peer.name)}${peer.role === 'leader' ? icon('crown') : ''}</span>`).join('')}</div>` : ''}
-      <div class="actions">
-        ${m.origin && open && !open.includes('data-key="dashboard"') ? action('dashboard', 'Open dashboard', 'arrow-right') : ''}
+  return machineRows.row(m, {
+    current: live.scope === m.id, route, open,
+    tools: m.origin ? action('terminal', 'Terminal', 'terminal', 'icon') : '',
+    hint: m.expectLeader && m.direct && m.role !== 'leader' ? 'This machine isn’t a leader. Check Fleet → Connect.' : '',
+    meta: [['Connection', (m.here ? 'On this computer' : m.path === 'Loopback' ? 'Private address' : route || m.path) + address], ['Last contact', lastContact(m)],
+      ...m.origin ? [['Remote control', { online: 'On', offline: 'Offline', disabled: 'Off' }[m.remoteStatus] ?? 'Not checked']] : []],
+    more: m.leader?.members.length ? `<div class="direct-peers"><b>In this fleet</b>
+        ${m.leader.members.map(peer => `<span>${deviceBadge(peer.profile, 'server')}${esc(peer.name)}${peer.role === 'leader' ? icon('crown') : ''}</span>`).join('')}</div>` : '',
+    actions: `${m.origin && open && !open.includes('data-key="dashboard"') ? action('dashboard', 'Open dashboard', 'arrow-right') : ''}
         ${m.origin?.startsWith('http:') ? action('access', 'Remote control', 'connect') : ''}
         ${!local && !m.gateway && m.status !== 'Disabled' ? action('portal', 'Open in browser', 'arrow-up-right') : ''}
         ${remote && !m.origin ? action('terminal', 'Host SSH', 'terminal') : ''}
         ${m.owned && state.computer?.update ? action('updateHere', 'Update dashboard', 'refresh-cw') : ''}
         ${linked && m.origin?.startsWith('http:') && m.remoteStatus !== 'offline' ? action('leave-fleet', 'Remove from Fleet…', 'unplug', 'quiet') : ''}
-        ${m.owned ? action('stopHere', 'Stop dashboard', 'power', 'quiet') : local ? action('remove', linked ? 'Forget saved address' : 'Remove', 'trash-2', 'quiet') : ''}
-      </div>
-    </div>
-    ${m.tubs?.length ? `<div class="app-chips" aria-label="Apps on ${esc(m.name)}, ${running} of ${m.tubs.length} running">
-      ${m.tubs.toSorted((a, b) => (a.state === 'stopped') - (b.state === 'stopped')).slice(0, 8).map(t => `<button type="button" class="app-chip" data-key="open" data-id="${esc(m.id + '/' + t.name)}">
-        <span class="app-state" data-state="${['running', 'problem', 'partial', 'busy'].includes(t.state) ? t.state : 'stopped'}"><i aria-hidden="true"></i></span>${esc(t.name)}${t.state === 'stopped' ? '<small>Stopped</small>' : ''}</button>`).join('')}
-      ${m.tubs.length > 8 ? `<button type="button" class="app-chip" data-key="scope" data-id="${esc(m.id)}">${m.tubs.length - 8} more</button>` : ''}</div>` : ''}
-  </section>`;
+        ${m.owned ? action('stopHere', 'Stop dashboard', 'power', 'quiet') : local ? action('remove', linked ? 'Forget saved address' : 'Remove', 'trash-2', 'quiet') : ''}`,
+  });
 }
 
 function progress(step) {
@@ -775,7 +709,7 @@ function terminals() {
   return (
     heading('Terminal') +
     `<section class="panel terminal-picker">
-    <label>Machine<span class="row machine-picker">${machineBadge(machine)}<select id="terminal-instance">${options}</select></span></label>
+    <label>Machine<span class="row machine-picker">${machineMark(live.faces().get(machine.id), 'icon-box')}<select id="terminal-instance">${options}</select></span></label>
     ${machine.here ? '' : `<div class="segments"><button data-key="ssh" aria-pressed="${host}">${icon('terminal')}Host SSH</button>
       <button data-key="tubs" aria-pressed="${!host}" ${!machine.origin ? 'disabled aria-describedby="service-lock"' : ''}>
         ${icon(machine.origin ? 'boxes' : 'lock-keyhole')}Tub services</button></div>`}
@@ -1018,7 +952,7 @@ function render(next = page) {
   const before = previous?.closest('button[data-key]');
   const canRestore = !change && before;
   if (change && page === 'fleet') {
-    machineDetails.clear();
+    machineRows.details.clear();
   }
   // Keep the live region outside the part of the page being replaced.
   if ($('#notice').closest('main')) notice('');
@@ -1253,7 +1187,7 @@ async function act(key, id, form) {
     if (key === 'resume-view') return await show(form.page, form.id, form.name);
     // It can be reached again. What was on screen continues on its dashboard.
     if (key === 'reopen') return await show(page, id, live.name);
-    if (key.startsWith('go-') && sections.some(([own]) => 'go-' + own === key)) {
+    if (key.startsWith('go-') && isSection(key.slice(3))) {
       if (!await leave()) return;
       return await show(key.slice(3), viewing());
     }
@@ -1274,12 +1208,12 @@ async function act(key, id, form) {
       }
       // The page stays the same and only the machine changes.
       const at = start === 'dashboard' ? state.dashboard?.navigation?.current ?? going : start;
-      return await show(sections.some(([key]) => key === at) ? at : 'overview', id);
+      return await show(isSection(at) ? at : 'overview', id);
     }
     if (key === 'machine-details') {
       if (!await leave()) return;
       render('fleet');
-      machineDetails.add(id);
+      machineRows.details.add(id);
       render();
       return document.getElementById('details-' + id)?.closest('section').scrollIntoView({ block: 'nearest' });
     }
@@ -1453,7 +1387,7 @@ async function act(key, id, form) {
       return;
     }
     if (key === 'details') {
-      const seen = machineDetails;
+      const seen = machineRows.details;
       const trigger = actionButton(key, id);
       if (seen.has(id)) seen.delete(id);
       else seen.add(id);
