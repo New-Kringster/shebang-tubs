@@ -276,6 +276,7 @@ export class Edge {
   private readonly traefikDir: string;
   private readonly fetchFn: Fetch;
   private readonly cdnChoice?: string;
+  private readonly cdnFile: string;
   private id = '';
   /** A finished Cloudflare sign-in waiting for the owner to pick a domain. */
   private signedIn?: { grant: Grant; zones: string[] };
@@ -285,6 +286,7 @@ export class Edge {
     this.file = path.join(stateDir, 'tunnel.json');
     this.idFile = path.join(stateDir, 'instance-id');
     this.cdnChoice = opts.cdnHost;
+    this.cdnFile = path.join(stateDir, 'cdn-host');
     this.explicitWww = !opts.reserved || opts.reserved === DEFAULT_RESERVED;
     this.reserved = new Set(opts.reserved ?? DEFAULT_RESERVED);
     this.cloudflare = opts.cloudflare ?? ((t) => new Cloudflare(t));
@@ -317,6 +319,7 @@ export class Edge {
       this.id = randomBytes(3).toString('hex');
       await writeFile(this.idFile, this.id + '\n');
     }
+    this.heldCdn = (await readFile(this.cdnFile, 'utf8').catch(() => '')).trim() || undefined;
     this.friendRecords=JSON.parse(await readFile(this.friendFile,'utf8').catch(()=>'{}'));
     const text = await readFile(this.file, 'utf8').catch(() => '');
     const saved = text ? (JSON.parse(text) as TunnelConfig | { tunnels: TunnelConfig[]; proxies?: ProxyConfig[] }) : undefined;
@@ -530,8 +533,9 @@ export class Edge {
     if (want && !cfg.relay && label === 'www' && this.explicitWww && this.dashboard?.label !== 'www') return 'www.' + cfg.zone.name;
     if (!LABEL.test(label)) throw new TubError(400, `an address must be lowercase letters, digits and dashes (${LABEL})`);
     if (this.reserved.has(label)) throw new TubError(409, `${label}.${cfg.zone.name} is reserved`);
-    if ((cfg.relay ? label + '-' + cfg.relay.name : label) + '.' + cfg.zone.name === this.publishedCdn)
-      throw new TubError(409, 'This address serves the CDN.');
+    const asked = (cfg.relay ? label + '-' + cfg.relay.name : label) + '.' + cfg.zone.name;
+    if (asked === this.publishedCdn) throw new TubError(409, 'This address serves the CDN.');
+    if (asked === this.heldCdn && asked === this.cdnHost) throw new TubError(409, 'This address is reserved for the CDN.');
     if (cfg.relay) {
       // tubs.dev is one level deep: <label>-<instance name>.tubs.dev.
       const full = `${label}-${cfg.relay.name}`;
@@ -1021,6 +1025,8 @@ export class Edge {
   }
 
   private publishedCdn?: string;
+  /** The address the CDN had last. Kept while it is off, also through a restart, so no tub takes it and its links work again. */
+  private heldCdn?: string;
   get cdnHost() {
     if (this.dashboard && this.cdnChoice) {
       // While its domain is not connected the CDN has no address: falling back to another one would change every link.
@@ -1037,11 +1043,31 @@ export class Edge {
     const host = this.cdnHost;
     if (!host || this.cdnReady) return;
     if (routes.some(r => r.hostname === host)) throw new TubError(409, host + ' is already in use.');
+    // Before Cloudflare is asked: a tub must not take the name while this fails and is tried again.
+    if (this.heldCdn !== host) {
+      await writeFile(this.cdnFile, host + '\n');
+      this.heldCdn = host;
+    }
     await this.attachDashboard();
     await this.addRecord('_cdn', host);
     this.publishedCdn = host;
     try { await this.setRoutes(routes); }
     catch (e) { this.publishedCdn = undefined; throw e; }
+  }
+  /** The CDN is off: its address leaves the routes. The name and its DNS record stay. */
+  async withdrawCdn() {
+    const host = this.publishedCdn;
+    if (!host) return;
+    this.publishedCdn = undefined;
+    if (!this.enabled) return;
+    // Still published when the routes can't be set, so asking again tries again.
+    try { await this.enqueueRoutes(); } catch (e) { this.publishedCdn = host; throw e; }
+  }
+  /** The CDN is on and has nothing to serve: a tub may take the name. */
+  async releaseCdn() {
+    if (this.publishedCdn || !this.heldCdn) return;
+    await rm(this.cdnFile, { force: true });
+    this.heldCdn = undefined;
   }
 
   private dashboardRoute(hostname: string): Route {

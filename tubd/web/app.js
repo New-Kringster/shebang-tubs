@@ -54,7 +54,7 @@ import { summoner } from './summon.js';
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'mesh' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
- * @typedef {{ id: number, at: string, actor: 'owner' | 'agent' | 'github' | 'tubd', agent?: string, summary: string, tub?: string, ok: boolean, error?: string, ms: number }} Receipt
+ * @typedef {{ id: number, at: string, actor: 'owner' | 'agent' | 'github' | 'tubd', agent?: string, summary: string, tub?: string, feature?: string, ok: boolean, error?: string, ms: number }} Receipt
  * @typedef {{ password: boolean, sherlock: boolean, desktop?: boolean }} Methods
  * @typedef {{ sha: string, short: string, at: string, message: string, by?: string, files: string[], moreFiles?: number, github?: string }} Version
  * @typedef {{ id: string, at: string, reason: string, by?: string, bytes: number, code?: string, note?: string, offsite?: string }} Snapshot
@@ -1072,6 +1072,7 @@ const SETTINGS_WORDS = {
   key: 'The key scripts use. Agents should sign in instead.',
   about: 'This instance: its name, version and ports.',
   updates: 'When this instance updates itself, and to which release.',
+  features: 'Turn parts of Tubs on or off.',
   account: 'How you sign in to this dashboard.',
   keys: 'Give a key once and every app that needs it gets it.',
   connect: 'Reach this machine from your other computers.',
@@ -1438,6 +1439,7 @@ async function pullReceipts() {
   receipts = [...fresh, ...receipts].slice(0, 500);
   newestId = Math.max(newestId, ...fresh.map((r) => r.id));
   if (!first) {
+    if (fresh.some((r) => r.feature)) void pullFeatures();
     for (const r of [...fresh].reverse()) {
       if (r.actor !== 'agent') continue;
       printSlip(r.summary, { who: 'agent' }).done(r.ok, r.error, r.ms);
@@ -3358,7 +3360,50 @@ function folderDialog(o) {
   });
 }
 
+/** The CDN's page while it isn't running: why, and the button that starts it. @returns {Promise<void>} */
+async function showCdnOff() {
+  const mine = visit;
+  /** @type {Feature | undefined} */
+  const cdn = (await api('GET', '/v1/modules')).find((/** @type {Feature} */ m) => m.id === 'cdn');
+  if (!cdn) throw new Error('This Tubs has no CDN.');
+  noteFeature(cdn);
+  // Another page was opened meanwhile.
+  if (mine !== visit) return;
+  if (cdn.state === 'on') return showCdn();
+  const failed = cdn.state === 'failed' && cdn.on;
+  const error = h('div', { role: 'alert' });
+  const start = btn(failed ? 'refresh' : 'power', failed ? 'Try again' : 'Turn on', { class: 'btn btn-primary', onclick: async () => {
+    start.disabled = true;
+    start.setAttribute('aria-busy', 'true');
+    error.replaceChildren();
+    try {
+      await setFeature(cdn, true);
+      if (root.isConnected) await showCdn();
+    } catch (err) {
+      error.replaceChildren(errorBox(err));
+      start.disabled = false;
+      start.removeAttribute('aria-busy');
+    }
+  } });
+  const legacy = h('div');
+  const root = h('div', { class: 'cdn' }, h('div', { class: 'empty cdn-off' }, picture('cloud', { as: 'page', on: false }).el,
+    h('h1', {}, failed ? 'CDN & Functions isn’t running' : 'CDN & Functions is off'),
+    h('p', { class: 'muted' }, failed ? cdn.reason ?? '' : 'Your files are still here. Turn it on to restore their links.'), start, error), legacy);
+  render(root);
+  await earlierSites(legacy);
+}
+
+/** Sites deployed before the library stay within reach, apart from what is uploaded. @param {HTMLElement} into */
+async function earlierSites(into) {
+  const old = /** @type {Tub[]} */ (await api('GET', '/v1/tubs').catch(() => []));
+  const sites = old.filter(t => t.site && !t.site.kv && placeOf(t) === 'list');
+  if (sites.length) into.append(h('details', { class: 'panel cdn-legacy' }, h('summary', {}, 'Earlier site deployments · ' + sites.length),
+    sites.map(t => h('p', {}, t.publicUrl || t.url ? h('a', { href: t.publicUrl || t.url, target: '_blank', rel: 'noopener noreferrer' }, t.name, icon('external', 14)) : t.name))));
+}
+
+/** @returns {Promise<void>} */
 async function showCdn() {
+  if (signedOwner.modules && signedOwner.modules.cdn !== 'on') return showCdnOff();
   const address = h('p', { class: 'muted small' }, 'Checking address…');
   const results = h('div', { class: 'cdn-results' }, skelRows(3));
   const search = h('input', { type: 'search', placeholder: 'Search paths', 'aria-label': 'Search CDN paths' });
@@ -3628,7 +3673,11 @@ async function showCdn() {
     });
   }
   upload.disabled = create.disabled = true;
-  await refresh();
+  try { await refresh(); } catch (err) {
+    // Turned off somewhere else, or it didn't start.
+    if (err instanceof ApiError && err.status === 409 && root.isConnected) return showCdnOff();
+    throw err;
+  }
   if (!root.isConnected) return;
   // Folders open in place, each with an address of its own.
   sectionPage = { key: 'cdn', title: () => folder ? lastPart(folder) : '', show: () => {
@@ -3641,11 +3690,7 @@ async function showCdn() {
     refresh().catch(() => undefined);
   } };
   poll(async () => { if (items.some(i => i.expires && i.expires <= Date.now())) await refresh(); });
-  // Keep pre-library deployments reachable without mixing their controls with CDN uploads.
-  const old = /** @type {Tub[]} */ (await api('GET', '/v1/tubs').catch(() => []));
-  const sites = old.filter(t => t.site && !t.site.kv && placeOf(t) === 'list');
-  if (sites.length) legacy.append(h('details', { class: 'panel cdn-legacy' }, h('summary', {}, 'Earlier site deployments · ' + sites.length),
-    sites.map(t => h('p', {}, t.publicUrl || t.url ? h('a', { href: t.publicUrl || t.url, target: '_blank', rel: 'noopener noreferrer' }, t.name, icon('external', 14)) : t.name))));
+  await earlierSites(legacy);
 }
 
 async function showTubs() {
@@ -4094,7 +4139,7 @@ const TUB_SECTION_NAMES = /** @type {[string, string, string?][]} */ ([
 ]);
 /** Settings' sections, in words. */
 const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
-  ['updates', 'Updates'],
+  ['updates', 'Updates'], ['features', 'Features'],
   ['public', 'Web addresses'], ['signin', 'Sign-in for your apps'], ['services', 'Shebang services'],
   ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'],
   ['keys', 'Shared keys'], ['relay', 'App services'], ['disks', 'Disks'], ['about', 'About this instance'], ['profile', 'Name and icon'],
@@ -4154,7 +4199,7 @@ function openGoTo() {
   };
   const base = /** @type {GoItem[]} */ ([
     { label: 'Overview', ic: 'compass', words: 'overview home', go: to('#/'), rank: 0 },
-    { label: 'CDN & Functions', ic: 'cloud', words: 'upload files assets pages functions', go: to('#/cdn'), rank: 0 },
+    ...(signedOwner.modules?.cdn === 'off' ? [] : [{ label: 'CDN & Functions', ic: 'cloud', words: 'upload files assets pages functions', go: to('#/cdn'), rank: 0 }]),
     { label: 'Tubs', ic: 'grid', words: 'tubs apps all', go: to('#/tubs'), rank: 0 },
     { label: 'Metrics', sub: 'This machine\'s CPU, memory, load and disk over the last week', ic: 'chart', words: 'metrics usage monitoring cpu memory load disk graph over time', go: to('#/metrics'), rank: 0 },
     { label: 'Templates', sub: 'Ready-made apps to deploy', ic: 'box', words: 'templates apps ready-made catalogue install new', go: to('#/templates'), rank: 0 },
@@ -13295,7 +13340,7 @@ function shebangMark(size) {
 }
 
 /** @typedef {{ sub: string, clientId?: string }} ShebangAccount */
-/** @typedef {{ username?: string, methods?: Methods, shebangName?: string, shebangEmail?: string, shebangAvatar?: string, shebangAccount?: ShebangAccount }} DashboardOwner */
+/** @typedef {{ username?: string, methods?: Methods, shebangName?: string, shebangEmail?: string, shebangAvatar?: string, shebangAccount?: ShebangAccount, modules?: Record<string, string> }} DashboardOwner */
 /** @type {DashboardOwner} */
 let signedOwner = {};
 // The account frame can change the photo after the login snapshot was taken.
@@ -13349,6 +13394,98 @@ function updateOwner(me) {
   const rail = document.querySelector('[data-nav=account]');
   rail?.querySelector('.account-portrait')?.remove();
   if (me.methods?.sherlock || me.username) rail?.append(ownerMark(me));
+  drawFeatures();
+}
+
+// ---- Features that turn on and off --------------------------------------------
+
+/** @typedef {{ id: string, title: string, on: boolean, state: 'off' | 'starting' | 'on' | 'stopping' | 'failed', reason?: string, losing?: string }} Feature */
+
+/** What each feature is for. @type {Record<string, string>} */
+const FEATURE_WORDS = { cdn: 'Public links for files, pages and small functions' };
+
+/** The page of a feature that is off leaves the sidebar, and Desktop's with it (desktop/src/seed.cjs). */
+function drawFeatures() {
+  const page = /** @type {HTMLElement | null} */ (document.querySelector('.rail [data-nav=cdn]'));
+  if (page) page.hidden = signedOwner.modules?.cdn === 'off';
+}
+
+/** Notes how a feature stands now. @param {Feature} f */
+function noteFeature(f) {
+  signedOwner.modules = { ...signedOwner.modules, [f.id]: f.on ? f.state : 'off' };
+  drawFeatures();
+}
+
+/** A feature was turned on or off, perhaps by an agent or in another window: the sidebar and the page here follow. */
+async function pullFeatures() {
+  /** @type {Feature[] | undefined} */
+  const list = await api('GET', '/v1/modules').catch(() => undefined);
+  if (!list) return;
+  const was = signedOwner.modules?.cdn;
+  list.forEach(noteFeature);
+  void redrawFeatures?.();
+  // Not under an open question or something half written.
+  if (was !== signedOwner.modules?.cdn && cdnRoute(location.hash) && !document.querySelector('dialog[open]') && !lostWork()) {
+    // The whole page changes, not a part of it.
+    sectionPage = undefined;
+    route();
+  }
+}
+
+/** Draws the rows in Settings again, while they are on screen. @type {(() => Promise<void>) | undefined} */
+let redrawFeatures;
+
+/** Turns a feature on or off, asking first when something stops working with it. Resolves false when the owner keeps it.
+ * @param {Feature} f @param {boolean} on */
+async function setFeature(f, on) {
+  const change = async () => noteFeature(await api('PUT', '/v1/modules/' + f.id, { on }));
+  if (!on && f.losing) return confirmDialog({ title: ['Turn off', f.title], act: 'Turn off', danger: true, run: change,
+    words: [notable(f.losing), ' will stop working, even in apps, but you’ll keep your files.'] });
+  await change();
+  return true;
+}
+
+/** Settings › General: each part of Tubs that can be left out, with its switch. */
+function featuresCard() {
+  const f = fold('layers', 'Features');
+  const body = h('div', { class: 'features' }, skelRows(1));
+  f.body.append(body);
+  /** @param {Feature} m */
+  const row = (m) => {
+    const failed = m.state === 'failed', moving = m.state === 'starting' || m.state === 'stopping';
+    const line = h('span', { dataset: failed ? { tone: 'bad' } : {} }, failed ? m.reason ?? '' : moving ? pending(m.state === 'starting' ? 'Turning on…' : 'Turning off…') : FEATURE_WORDS[m.id] ?? '');
+    const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: m.on, disabled: moving, 'aria-label': m.title }));
+    const change = async (/** @type {boolean} */ on) => {
+      const asks = !on && !!m.losing;
+      // It stays as it is while the question is open.
+      if (asks) sw.checked = true;
+      else line.replaceChildren(pending(on ? 'Turning on…' : 'Turning off…'));
+      sw.disabled = !asks;
+      let why = '';
+      try { await setFeature(m, on); } catch (err) { why = err instanceof Error ? err.message : String(err); }
+      const now = (await draw()).find((x) => x.id === m.id);
+      // A feature that didn't start says why on its row.
+      if (why && now?.state !== 'failed') toast(why, 'bad');
+    };
+    const go = (/** @type {boolean} */ on) => void change(on).catch((err) => swap(body, errorBox(err)));
+    sw.addEventListener('change', () => go(sw.checked));
+    return identityCard(null, m.title, line, ...(failed ? [btn('refresh', 'Try again', { class: 'btn btn-small', onclick: () => go(m.on) })] : []), sw);
+  };
+  const draw = async () => {
+    /** @type {Feature[]} */
+    const list = await api('GET', '/v1/modules');
+    list.forEach(noteFeature);
+    const failed = list.find((m) => m.state === 'failed');
+    f.status(failed ? `${failed.title} isn’t running` : '', failed ? 'bad' : 'off');
+    swap(body, ...list.map(row));
+    // Turned on or off somewhere else just now.
+    if (list.some((m) => m.state === 'starting' || m.state === 'stopping')) setTimeout(() => { if (body.isConnected) draw().catch(() => undefined); }, 1000);
+    return list;
+  };
+  // A row whose own change is under way, or asks first, is drawn when that is through.
+  redrawFeatures = async () => { if (body.isConnected && !body.querySelector('.switch:disabled') && !document.querySelector('dialog[open]')) await draw().catch(() => undefined); };
+  draw().catch((err) => swap(body, errorBox(err)));
+  return f.el;
 }
 
 /** The provider owns the fields, verification and deletion confirmation.
@@ -14055,10 +14192,11 @@ async function settingsSections(redraw, o = {}) {
   const sec = (id, make, half) => (want(id) ? [{ id, el: make(), ...(half ? { half } : {}) }] : []);
   // What is used least sits last on its page.
   const pages = [
-    { id: 'general', title: 'General', icon: 'gear', about: 'Name, icon and updates', secs: [
+    { id: 'general', title: 'General', icon: 'gear', about: 'Name, icon, updates and features', secs: [
       ...sec('about', () => about.el),
       ...sec('profile', () => profile.el),
       ...sec('updates', () => asFold(updatesCard(facts, scene?.night ?? (() => {})))),
+      ...sec('features', () => asFold(featuresCard())),
       ...sec('source', () => source.el),
     ] },
     { id: 'account', title: 'Account', icon: 'user', about: 'Your sign-in, GitHub and Shebang services', secs: [

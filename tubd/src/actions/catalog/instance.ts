@@ -129,6 +129,8 @@ export const instanceActions: Action[] = [
         shebangAvatar: photo === undefined ? me.shebangAvatar : photo ?? undefined,
         ...(sub ? { shebangAccount: { sub, clientId } } : {}),
         access: d.settings?.access ?? 'scoped',
+        // How each feature stands, so the dashboard draws only the pages of those that are on.
+        ...(d.modules ? { modules: Object.fromEntries(d.modules.list().map((m) => [m.id, m.on ? m.state : 'off'])) } : {}),
       };
     },
   }),

@@ -1,7 +1,7 @@
 // Exercise the new library and stop/start ordering with the real dashboard.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
-import { Cdn } from '../../src/cdn.ts';
+import { Cdn } from '../../src/modules/cdn/cdn.ts';
 import { startMock } from './mock.ts';
 const mock = await startMock();
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });

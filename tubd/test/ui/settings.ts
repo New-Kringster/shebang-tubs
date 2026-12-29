@@ -54,7 +54,7 @@ try {
   await page.context().addCookies([{ name: 'mock', value: 'shebang-owner', url: mock.url }]);
   await visit('account');
   // Five pages, whatever Advanced says, and every section on one of them.
-  const pages = { general: ['about', 'profile', 'updates', 'source'], account: ['account', 'github', 'services'],
+  const pages = { general: ['about', 'profile', 'updates', 'features', 'source'], account: ['account', 'github', 'services'],
     apps: ['signin', 'keys'], network: ['public', 'relay'],
     storage: ['snapshots', 'offsite', 'disks'] };
   const current = () => page.locator('.set-link[aria-current]').getAttribute('data-page');
