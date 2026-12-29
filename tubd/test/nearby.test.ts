@@ -32,6 +32,16 @@ it('prefers dash.tubs.dev to a private address that this page is not on', () => 
   assert.deepEqual(from('studio.example.com', office[0]!), own);
 });
 
+it('knows a private IPv6 address from a public one', () => {
+  const at = (url: string): Place[] => [{ kind: 'worker', id: 'w', name: 'office', online: true, url }, { kind: 'other', name: 'office', account: id }];
+  const portal = `https://dash.tubs.dev/#/m/${id}/`;
+  for (const url of ['http://[2001:db8::7]:7070', 'http://[2606:4700::1111]:7070']) assert.equal(from('studio.example.com', ...at(url))[0]![2], url + '/#/');
+  for (const url of ['http://[fd12:3456::7]:7070', 'http://[fe80::1]:7070', 'http://[::1]:7070', 'http://[fd7a:115c:a1e0::9]:7070']) assert.equal(from('studio.example.com', ...at(url))[0]![2], portal, url);
+  assert.equal(from('[fd12:3456::1]', ...at('http://[fd12:3456::7]:7070'))[0]![2], 'http://[fd12:3456::7]:7070/#/');
+  // The mesh is a network of its own, over either protocol.
+  assert.equal(from('100.96.0.1', ...at('http://[fd7a:115c:a1e0::9]:7070'))[0]![2], 'http://[fd7a:115c:a1e0::9]:7070/#/');
+});
+
 it('leads nowhere when a machine is off or has no address', () => {
   assert.deepEqual(from('studio.example.com', { kind: 'worker', id: 'w', name: 'office', online: false, url: 'https://office.example.com' },
     { kind: 'member', member: 'm', name: 'kitchen' }), [['office', 'Offline', undefined], ['kitchen', 'View in Fleet', undefined]]);

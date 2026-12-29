@@ -117,6 +117,44 @@ const names: [string, () => Promise<void>][] = [
     assert.equal(await page.locator('#controls').isVisible(), false);
     assert.equal(await page.evaluate(() => document.body.classList.contains('with-machine')), false);
   }],
+  ['a bar that is slow to load, or a browser that keeps nothing, holds nothing up', async () => {
+    const context = await browser.newContext(), page = await context.newPage();
+    await context.addCookies([{ name: 'mock', value: 'fleet-all', url: mock.url }]);
+    await context.addInitScript(() => localStorage.setItem('tubs.several', String(Date.now())));
+    let go = () => {};
+    const held = new Promise<void>((done) => { go = done; });
+    await page.route('**/fleet/bar.css', async (route) => { await held; await route.continue(); });
+    await page.goto(mock.url + '/#/tubs');
+    await page.locator('#main h1, #main .tubs-head').first().waitFor({ timeout: 5000 });
+    go();
+    await page.locator(picker).getByText('braven-agents').waitFor();
+    await context.close();
+    const full = await open('fleet-all', '#/', { before: () => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; } });
+    await full.locator(picker).getByText('braven-agents').waitFor();
+    await full.context().close();
+  }],
+  ['an answer that comes after a newer one changes nothing', async () => {
+    const context = await browser.newContext(), page = await context.newPage();
+    await context.addCookies([{ name: 'mock', value: 'fleet-all', url: mock.url }]);
+    await page.clock.install();
+    let go = () => {}, asked = 0;
+    const held = new Promise<void>((done) => { go = done; });
+    await page.route('**/v1/fleet?*', async (route) => {
+      if (asked++) return route.continue();
+      await held;
+      await route.fulfill({ json: { workers: [], instances: [] } });
+    });
+    await page.goto(mock.url + '/#/settings');
+    while (asked < 2) await page.clock.runFor(31_000);
+    await page.locator(picker).getByText('braven-agents').waitFor();
+    const late = page.waitForResponse((r) => r.url().includes('/v1/fleet?'));
+    go();
+    await late;
+    await page.clock.runFor(1000);
+    await page.click(picker);
+    await row(page, 'office').waitFor();
+    await context.close();
+  }],
   ['Desktop and dash.tubs.dev have a bar of their own', async () => {
     const page = await open('fleet-all', '#/', { before: () => { new MutationObserver((_, o) => { if (document.documentElement) { document.documentElement.dataset.tubsDesktop = 'true'; o.disconnect(); } }).observe(document, { childList: true }); } });
     await page.waitForTimeout(700);
