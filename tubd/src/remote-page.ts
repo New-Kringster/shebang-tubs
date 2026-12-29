@@ -26,7 +26,7 @@ export function approvalPage(status: Status, name = 'This machine') {
   <title>Manual approval · Tubs</title><link rel="icon" href="data:,"><style nonce="${nonce}">${css}</style></head>
   <body class="onboarding"><main><section class="setup-shell setup-admin">${header}
   <form class="setup-page">
-    <a class="back" href="/#/settings/connect">← Back to Connect</a>
+    <a class="back" href="/#/fleet/connect">← Back to Connect</a>
     <h1>Manual approval</h1>
     <div class="device-state"><b>${machine}</b>
       <div class="state" data-tone="${status.online ? 'ok' : status.enabled ? 'warn' : 'off'}">${status.online ? 'Remote control on' : status.enabled ? 'Waiting for Connect' : 'Remote control off'}</div>

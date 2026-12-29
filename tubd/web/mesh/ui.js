@@ -196,6 +196,9 @@ export function until(iso) {
   return `in ${Math.round(s / 86400)} d`;
 }
 
+/** Fleet's page scrolls around this frame: bring all of it into view for what just opened in it. */
+export const showFrame = () => window.frameElement?.scrollIntoView({ block: 'nearest' });
+
 export const ms = (v) => (v === undefined || v === null ? '' : `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`);
 
 /** How a rule's selector reads: a network, one machine, or every machine. */
@@ -325,6 +328,7 @@ export function dialog(title, build, actions = []) {
   });
   document.body.append(d);
   d.showModal();
+  showFrame();
   d.querySelector('input, select, textarea')?.focus();
   return { close, el: d };
 }

@@ -639,7 +639,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
             });
           const register = () => done.register?.(token => deps.registerInstance?.(done.who.sub,token));
           mode = done.mode;
-          if (mode === 'fleet') return backTo(res, '/#/settings/connect');
+          if (mode === 'fleet') return backTo(res, '/#/fleet/connect');
           const started = Date.now();
           const account = shebangLabel(done.who);
           if (mode === 'link') {
@@ -657,7 +657,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
           return backTo(res, '/#/');
         } catch (err) {
           if (!(err instanceof TubError || err instanceof AuthError)) console.error(err);
-          if ((mode as ShebangMode) === 'fleet') return backTo(res, '/#/settings/connect', 'Could not connect. Check the linked account and try again.');
+          if ((mode as ShebangMode) === 'fleet') return backTo(res, '/#/fleet/connect', 'Could not connect. Check the linked account and try again.');
           return backTo(res, mode === 'link' ? '/#/settings' : '/', (err as Error).message);
         }
       }

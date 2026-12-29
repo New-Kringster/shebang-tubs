@@ -10,10 +10,11 @@ try {
     p.setDefaultTimeout(7000);
     const writes:string[]=[];
     await p.context().addCookies([{name:'mock',value:'mesh-off',url:mock.url}]);
-    await p.goto(mock.url+'/#/settings/mesh');
-    await p.waitForSelector('.mesh-setup-open');
+    await p.goto(mock.url+'/#/settings/relay');
     await p.waitForSelector('.service-setup');
-    assert.equal(await p.locator('.svc-inc').getByRole('button',{name:/^Set up /}).count(),4);
+    assert.equal(await p.locator('.svc-inc').getByRole('button',{name:/^Set up /}).count(),3);
+    await p.goto(mock.url+'/#/fleet/mesh');
+    await p.waitForSelector('.mesh-setup-open');
     assert.equal(await p.locator(':is([data-section=mesh], [data-section=relay]) [role=switch]').count(),0);
     await p.click('.mesh-setup-open');
     await p.locator('.mesh-heads .kind').last().click();
@@ -21,6 +22,7 @@ try {
     assert.equal(await p.locator('.mesh-head-fields details input').inputValue(),'https://studio.example.com');
     await p.keyboard.press('Escape');
     await p.context().addCookies([{name:'mock',value:'relay-host',url:mock.url}]);
+    await p.goto(mock.url+'/#/settings/relay');
     await p.route('**/v1/relay/apps**',async r=>{
       if (r.request().method()==='DELETE') {
         writes.push(r.request().url().slice(mock.url.length));

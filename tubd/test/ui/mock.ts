@@ -832,7 +832,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
             link.enabled = input.scope === 'manage';
           }
           fleetLinks.set(mode, link);
-          if (p === '/v1/connect/sign-in') return json(200, { url: '/?mock-connected=1#/settings/connect' });
+          if (p === '/v1/connect/sign-in') return json(200, { url: '/?mock-connected=1#/fleet/connect' });
         }
         return json(200, { ...link, fullAvailable: true, online: link.enabled && mode !== 'connect-starting', retiring: mode === 'connect-retiring' });
       }

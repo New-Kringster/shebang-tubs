@@ -53,10 +53,10 @@ try {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.context().addCookies([{ name: 'mock', value: 'shebang-owner', url: mock.url }]);
   await visit('account');
-  // Six pages, whatever Advanced says, and every section on one of them.
+  // Five pages, whatever Advanced says, and every section on one of them.
   const pages = { general: ['about', 'profile', 'updates', 'source'], account: ['account', 'github', 'services'],
-    apps: ['signin', 'keys'], network: ['public', 'mesh', 'relay', 'connect', 'sharing'],
-    agents: ['agents', 'rules', 'key'], storage: ['snapshots', 'offsite', 'disks'] };
+    apps: ['signin', 'keys'], network: ['public', 'relay'],
+    storage: ['snapshots', 'offsite', 'disks'] };
   const current = () => page.locator('.set-link[aria-current]').getAttribute('data-page');
   const open = () => page.locator('.set-sec[open]').evaluateAll(all => all.map(el => (el as HTMLElement).dataset.section));
   assert.equal(await page.locator('.set-nav .adv-toggle').count(), 0);
@@ -81,11 +81,11 @@ try {
     });
     assert(seen, section + ' is in view');
   }
-  // Moving within the page: the address follows what is used, and Desktop still finds Connect at its own.
+  // Moving within the page: the address follows what is used.
   await page.goto('about:blank');
   await page.goto(mock.url + '/#/settings/network');
-  await page.locator('[data-section=connect] .fold-body :is(button, a, input, summary)').first().focus();
-  assert.equal(new URL(page.url()).hash, '#/settings/connect');
+  await page.locator('[data-section=relay] .fold-body :is(button, a, input, summary)').first().focus();
+  assert.equal(new URL(page.url()).hash, '#/settings/relay');
   await page.click('.set-link[data-page=network]');
   await page.waitForFunction(() => scrollY === 0 && location.hash === '#/settings/network');
   // No sideways scrolling at any width. A phone lists the pages first, and each has a way back.
@@ -94,7 +94,7 @@ try {
     const phone = width <= 860;
     await page.evaluate(() => { location.hash = '#/settings'; });
     await page.waitForSelector('.settings-page.at-menu');
-    assert.equal(await page.locator('.set-link:visible').count(), 6);
+    assert.equal(await page.locator('.set-link:visible').count(), 5);
     assert.equal(await page.locator('.set-stage').isVisible(), !phone);
     for (const id of Object.keys(pages)) {
       if (phone && await page.locator('.set-back:visible').count()) await page.locator('.set-back:visible').click();
@@ -180,8 +180,8 @@ try {
   assert.equal(await page.locator('.rules input[type=checkbox]').count(), 7);
   assert.equal(await page.locator('.rules input:checked').count(), 6);
   // The row says who, what they may do and when they last did; the rest is asked for with Revoke.
-  assert.equal(await page.locator('.agent-list .agent-meta').count(), 0);
-  await page.locator('.agent-list').getByText('Revoke').first().click();
+  assert.equal(await page.locator('.agents-box .agent-meta').count(), 0);
+  await page.locator('.am-foot').getByText('Revoke').click();
   const metadata = page.locator('dialog .agent-meta');
   await metadata.waitFor();
   assert.deepEqual(await metadata.locator('dt').allTextContents(), ['Signed in', 'Last used', 'Key']);

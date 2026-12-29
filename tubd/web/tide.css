@@ -2757,7 +2757,7 @@ body .workspace .settings-page .fold-body .address-list .shared-proxies > .tunne
   }
 }
 
-/* Network center uses the Settings navigation above the editor, including on phones. */
+/* A project's machines on the network map, over the whole page. */
 .workspace .network-workspace {
   height: var(--workspace-height, calc(100dvh - 2 * var(--gutter)));
   min-height: 550px;
@@ -2766,36 +2766,52 @@ body .workspace .settings-page .fold-body .address-list .shared-proxies > .tunne
   gap: var(--gutter);
 }
 .workspace .network-workspace .page-head { margin: 0; }
-.workspace .network-workspace .sectioned {
-  display: grid; grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr); min-height: 0;
-}
-.workspace .network-workspace .secnav {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  position: static; overflow: visible;
-}
-.workspace .network-workspace .secnav-item .secnav-text { display: flex; }
+.workspace .network-workspace .sectioned { display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; }
 .mesh-editor { display: block; border: 0; width: 100%; height: 100%; border-radius: var(--tile-radius); }
-@media (max-width: 860px) {
-  .workspace .network-workspace .secnav-item {
-    flex-direction: row; justify-content: center; gap: 6px;
-    padding: 0 2px; min-height: 42px; border-radius: 18px; background: none;
-  }
-  .workspace .network-workspace .secnav-item[aria-current] { background: #efefeb; }
-  .workspace .network-workspace .secnav-title { font-size: 13px; }
-}
 @media (max-width: 760px) {
   .workspace .network-workspace { height: calc(100dvh - 106px); min-height: 530px; }
   .workspace .network-workspace .page-head { padding: 0 3px; gap: 4px; }
   .workspace .network-workspace h1 { font-size: clamp(19px, 5.6vw, 24px); }
   .workspace .network-workspace .page-head .btn { padding-inline: 10px; font-size: 12px; }
 }
-@media (max-width: 540px) {
-  .workspace .network-workspace .secnav-icon { display: none; }
-  .workspace .network-workspace .secnav-item { min-height: 36px; }
-}
 
-.network-workspace .mesh-editor:only-child { grid-row: 1 / -1; }
+/* ---- Fleet: Settings' cards under three tabs, each the full width --------------- */
+.workspace .settings-page.tabbed { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.workspace .settings-page.tabbed > .set-nav { position: static; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; padding: 7px; border-radius: 36px; background: #131313; box-shadow: inset 0 1px #ffffff0f; }
+.tabbed .set-link, .tabbed .set-link[aria-current] { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; padding: 0 10px; border: 0; border-radius: 26px; box-shadow: none; }
+.tabbed .set-link + .set-link { box-shadow: none; }
+.tabbed .set-link[aria-current] { background: #efefeb; color: #050505; }
+.tabbed .set-link > .icon { display: none; }
+.tabbed .set-page { max-width: none; }
+.tabbed .set-stage { min-height: 0; }
+/* The map gets what the head, the tabs and its own row leave of the window. */
+.mesh-views { position: relative; z-index: 1; display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: #ffffff0d; }
+.mesh-views[hidden] { display: none; }
+.mesh-views a { display: grid; place-items: center; min-height: 34px; padding: 0 15px; border-radius: 999px; color: var(--ink-2); font-size: 13.5px; font-weight: 600; text-decoration: none; }
+.mesh-views a:hover { background: var(--hover); color: var(--ink); }
+.mesh-views a[aria-current] { background: #ffffff24; color: var(--ink); }
+.mesh-views a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.mesh-frame { height: max(480px, calc(var(--workspace-height, calc(100dvh - 2 * var(--gutter))) - 252px)); margin: 12px calc(8px - var(--pad)) 0; }
+.mesh-frame[hidden] { display: none; }
+body .workspace .set-page > details.mesh-live { padding: 14px var(--pad) 8px; }
+body .workspace .set-page > .mesh-live.pictured > summary { position: absolute; width: 1px; min-height: 0; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.mesh-live > :not(summary, .fold-body) { display: none; }
+body .workspace .set-page > .mesh-live > .fold-body { padding: 0; }
+body .workspace .set-page .mesh-live .svc-inc { grid-template-columns: 32px minmax(0, 1fr) auto minmax(0, 1fr) auto; border: 0; }
+body .workspace .set-page .mesh-live .svc-inc > .mesh-views { grid-area: 1 / 3; }
+body .workspace .set-page .mesh-live .svc-inc > .service-usage { grid-area: 1 / 4; }
+body .workspace .set-page .mesh-live .svc-inc > :last-child { grid-column: 5; }
+@media (max-width: 860px) {
+  body .workspace .set-page .mesh-live .svc-inc { grid-template-columns: 32px minmax(0, 1fr) auto auto; }
+  body .workspace .set-page .mesh-live .svc-inc > .service-usage { grid-area: 1 / 3; }
+  body .workspace .set-page .mesh-live .svc-inc > :last-child { grid-column: 4; }
+  body .workspace .set-page .mesh-live .svc-inc > .mesh-views { grid-area: 2 / 1 / 3 / -1; margin-top: 10px; }
+  .mesh-live .mesh-views a { flex: 1; min-height: 40px; padding: 0 4px; }
+  .mesh-frame { height: max(440px, calc(100dvh - 220px)); }
+  /* Clear of the bar at the bottom. */
+  .mesh-frame .mesh-editor { scroll-margin-bottom: 104px; }
+}
+@media (max-width: 760px) { .tabbed .set-link { gap: 6px; min-height: 44px; font-size: 13.5px; } .tabbed .set-link .icon { width: 17px; } }
 
 /* Let the aquarium show through the dashboard, keeping menus and dialogs solid. */
 body:not(.at-door, .onboarding) {
@@ -4320,7 +4336,6 @@ body .workspace .set-page .set-sec .relay-box > :has(> p:only-child) { grid-colu
 /* The control, or the count where there is none, ends level with every other. */
 body .workspace .set-page .svc-inc > :last-child { grid-column: 4; justify-self: end; }
 .set-sec .svc-inc > .service-actions { z-index: 1; gap: 14px; }
-@media (max-width: 640px) { .set-sec .svc-inc .mesh-center { display: none; } }
 
 /* Short things of one kind stand two to a line. */
 @media (min-width: 1180px) {

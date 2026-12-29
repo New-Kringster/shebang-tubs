@@ -14,7 +14,7 @@ function self(c: CallCtx): string {
 
 /** Even with full access: an agent must not open machines to itself, or give itself sudo. */
 function ownerOnly(c: CallCtx): void {
-  if (c.caller.kind !== 'owner') throw new TubError(403, 'only the owner changes this, on the Agents page in Settings');
+  if (c.caller.kind !== 'owner') throw new TubError(403, 'only the owner changes this, on the Fleet page');
 }
 
 export const sshActions: Action[] = [

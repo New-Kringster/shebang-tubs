@@ -9,7 +9,7 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
   page.setDefaultTimeout(6000);
   await page.context().addCookies([{ name: 'mock', value: 'mesh-hosted', url: mock.url }]);
-  await page.goto(mock.url + '/#/mesh');
+  await page.goto(mock.url + '/#/fleet/network');
   const frame = page.frameLocator('iframe.mesh-editor');
   const end = frame.locator('.tunnel-body');
   await end.waitFor();

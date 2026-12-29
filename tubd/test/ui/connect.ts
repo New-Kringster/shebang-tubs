@@ -66,7 +66,7 @@ try {
     assert.equal(await page.locator('.account-stat').count(),8);
     await compare.click();
     assert.equal(await page.locator('.limits-panel').evaluate(el=>el.hasAttribute("inert")),true);
-    await open('relay-hosted','mesh');
+    await open('relay-hosted','relay');
     const email=page.locator('[data-service=email]');
     assert.equal(await email.getByText(/Set up|Configure/).count(),0);
     await email.locator('.svc-name').click();
@@ -95,7 +95,7 @@ try {
     await page.locator('.beta-open').waitFor();
     assert.equal(await page.locator('.limits-disclosure,.access-table').count(),0);
     assert.deepEqual(await page.locator('.svc-inc [data-hosted]').evaluateAll(xs=>xs.map(x=>x.getAttribute('data-hosted'))),['sbis','mesh']);
-    await open('no-services','mesh');
+    await open('no-services','relay');
     assert.equal(await page.locator('[data-section=relay] .switch').count(),0);
     assert.doesNotMatch(await page.locator('[data-section=relay] .svc-incs').innerText(),/Shebang|unavailable/);
     await page.locator('[data-service=turn] .service-setup').click();
@@ -125,7 +125,7 @@ try {
     await disabled;
     await page.waitForSelector('.connect-card:not([inert]) .switch');
     assert.deepEqual(writes.pop(),{kind:'connect',enabled:false});
-    await page.goto(mock.url+'/?mode=relay-connect#/settings/mesh');
+    await page.goto(mock.url+'/?mode=relay-connect#/settings/relay');
     await page.click('[data-service=mqtt] .service-setup');
     assert.equal(await page.locator('[data-section=mesh] .connect-card').count(),0);
     await page.waitForSelector('.places [data-kind=shebang] .picture');
@@ -136,7 +136,7 @@ try {
     await page.locator('dialog').getByRole('button',{name:'Connect',exact:true}).click();
     await page.waitForSelector('.relay-dialog',{state:'detached'});
     assert.deepEqual(writes.pop(),{kind:'pair',service:'broker',peer:'east',host:'relay.example.com'});
-    await open('relay-host','mesh');
+    await open('relay-host','relay');
     await page.click('[data-service=mqtt] .svc-name');
     await page.waitForSelector('.grant-row .mark');
     assert.match(await page.locator('.grant-stats').first().innerText(),/3 clients connected · 1,284 messages published since restart/);
@@ -206,7 +206,7 @@ try {
     assert.deepEqual((await posted).postDataJSON(),{label:'chiambucket-archive-v4',service:'v4',domain:'example.com'});
     await page.context().grantPermissions(['clipboard-read','clipboard-write']);
     for(const service of ['broker','ports']){
-      await open('relay-empty','mesh');
+      await open('relay-empty','relay');
       await page.click('[data-service='+(service==='ports'?'ports':'mqtt')+'] .service-setup');
       await page.click('.places [data-kind=own]');
       const prompt=await page.getByLabel('Local setup prompt').inputValue();

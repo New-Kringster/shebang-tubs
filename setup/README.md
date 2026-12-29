@@ -38,15 +38,15 @@ They grant no remote control, SSH, sudo or automatic public address.
 - **Keep this machine in Fleet** links the signed-in account when account
   machines are visible. **Allow remote control** separately enables listing,
   starting and stopping tubs. If the service is unavailable, finish
-  linking under **Settings → Connect** in the private dashboard.
+  linking under **Fleet → Connect** in the private dashboard.
 - **Use a direct leader invitation** takes a private, single-use link
-  created under **Settings → Connect → Invite a device**. The leader's
+  created under **Fleet → Connect → Invite a device**. The leader's
   HTTPS address must be reachable from the server. To keep a second copy,
   the leader must permit a backup in the invitation. Choose the leader
   role and save that server's own reachable **Backup address** in Connect.
 - Leave both off for a standalone installation. A browser-only setup
   also offers the role under device setup. Existing owners can choose
-  or change their role in **Settings → Connect**.
+  or change their role in **Fleet → Connect**.
 
 The direct fleet link lasts 30 minutes. The shorter installer invitation
 and the generic installer's eight-digit code only authorize owner setup.

@@ -19,11 +19,11 @@ if (process.isMainFrame) {
       if (owned) document.documentElement.dataset.tubsOwned = 'true';
       if (location.protocol === 'http:') {
         document.addEventListener('click', e => {
-          if (e.isTrusted && location.hash === '#/settings/connect' && e.target.closest?.('button[data-open-connect]'))
+          if (e.isTrusted && location.hash === '#/fleet/connect' && e.target.closest?.('button[data-open-connect]'))
             ipcRenderer.send('instance-connect');
         }, true);
         ipcRenderer.on('connect-return', () => {
-          if (location.origin === origin && location.hash === '#/settings/connect')
+          if (location.origin === origin && location.hash === '#/fleet/connect')
             document.querySelector('.connect-body')?.dispatchEvent(new Event('desktop-connect-return'));
         });
       }
@@ -35,7 +35,7 @@ if (process.isMainFrame) {
         overview: '[data-nav=overview]',
         tubs: '[data-nav=tubs]',
         cdn: '[data-nav=cdn]',
-        mesh: '[data-nav=mesh]',
+        mesh: '[data-nav=fleet]',
         settings: '[data-nav=settings]',
         search: '#goto',
         activity: '#receipts',
@@ -174,7 +174,8 @@ if (process.isMainFrame) {
         const badge = nav.querySelector('#unseen:not([hidden])');
         const navigation = available() ? {
           keys,
-          current: nav.querySelector('[data-nav][aria-current="page"]')?.dataset.nav,
+          // Desktop's own "fleet" is its list of every machine.
+          current: nav.querySelector('[data-nav][aria-current="page"]')?.dataset.nav.replace('fleet', 'mesh'),
           unread: badge?.textContent?.slice(0, 3),
           failed: badge?.dataset.tone === 'bad',
         } : null;

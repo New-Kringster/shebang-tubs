@@ -12,7 +12,7 @@ try {
   page.setDefaultTimeout(4500);
   const mode=mobile?'mesh-private':'mesh-hosted';
   await page.context().addCookies([{name:'mock',value:mode,url:mock.url}]);
-  await page.goto(mock.url+'/#/mesh');
+  await page.goto(mock.url+'/#/fleet/network');
   const frame=page.frameLocator('iframe.mesh-editor');
   const source=frame.locator('[data-handle="default"]').last();
   const open=()=>mobile?source.tap():source.click();

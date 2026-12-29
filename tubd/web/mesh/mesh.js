@@ -3,7 +3,7 @@
 // through /v1/hub, the same API agents use.
 import { createMap } from './map.js';
 import { endpointPicker, rackColor, validColor, vlanColors, vlanInk } from './vlan.js';
-import { ago, api, bytes, clear, confirmAction, copyable, dialog, deviceLabel, failed, field, glyph, h, machineIcon, ms, notable, osName, ownHead, hosted, pathOf, pathSentence, portsLabel, rate, RELAY_WHY, s, selectorLabel, statusDot, toast, until, whenSignedOut } from './ui.js';
+import { ago, api, bytes, clear, confirmAction, copyable, dialog, deviceLabel, failed, field, glyph, h, machineIcon, ms, notable, osName, ownHead, hosted, pathOf, pathSentence, portsLabel, rate, RELAY_WHY, s, selectorLabel, showFrame, statusDot, toast, until, whenSignedOut } from './ui.js';
 
 const PAGES = [
   { id: 'topology', path: '/mesh/', label: 'Network center', icon: 'M4 6h5v4H4zM15 6h5v4h-5zM9.5 15h5v4h-5zM6.5 10v2.5h11V10M12 12.5V15' },
@@ -31,8 +31,14 @@ const app = document.getElementById('app');
 
 // --- start -----------------------------------------------------------------------------------
 
+/** Signed out, or the mesh runs somewhere else now: the page around it looks again. */
+function lost() {
+  if (window.frameElement?.dispatchEvent(new window.parent.CustomEvent('mesh-lost', { bubbles: true, cancelable: true })) !== false)
+    window.parent.location.replace('/#/fleet/network');
+}
+
 whenSignedOut(() => {
-  if (ownHead) return window.parent.location.replace('/#/settings/mesh');
+  if (ownHead) return lost();
   if (state.me?.signedIn) {
     state.me = { signedIn: false };
     renderSignedOut();
@@ -47,10 +53,10 @@ async function start() {
       return location.replace('/#' + path.replace(/\/$/, ''));
     }
     const session = await api('/v1/session').catch(() => null);
-    if (!session) return window.parent.location.replace('/#/settings/mesh');
+    if (!session) return lost();
     state.me = { signedIn: true, email: session.username };
     const { choice } = await api('/v1/mesh/head');
-    if (hosted !== (choice.kind === 'shebang' && choice.via === 'hub')) return window.parent.location.replace('/#/settings/mesh');
+    if (hosted !== (choice.kind === 'shebang' && choice.via === 'hub')) return lost();
     if (choice.kind === 'join') state.remote = choice.headName || new URL(choice.server).hostname;
   } else state.me = await fetch('/mesh/auth/me', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => ({ signedIn: false }));
   if (!state.me.signedIn) return renderSignedOut();
@@ -62,7 +68,7 @@ async function start() {
     .catch(() => {});
   await Promise.all([refresh(), membership]);
   if (ownHead && !state.hub) {
-    clear(app).append(h('div', { class: 'booting' }, hosted ? 'Could not reach Shebang MESH. Check your account in ' : 'This instance’s mesh head is unavailable. ', h('a', { href: '/#/settings/mesh', target: '_parent' }, 'Mesh settings')));
+    clear(app).append(h('div', { class: 'booting' }, hosted ? ['Could not reach Shebang MESH. Check your account in ', h('a', { href: '/#/settings/services', target: '_parent' }, 'Shebang services'), '.'] : 'The mesh server on this machine is unavailable.'));
     return;
   }
   route();
@@ -270,6 +276,7 @@ function select(sel, render = true, { back = false } = {}) {
   renderPanel();
   if (changed && (state.page === 'devices' || state.page === 'rules')) renderPage();
   if (sel && changed) document.getElementById('panel')?.focus({ preventScroll: true });
+  if (sel && !prev) showFrame();
   if (!sel && prev) {
     // Back to what opened the panel; a refresh may have redrawn it, so look it up by its key.
     const back = returnFocus?.el?.isConnected ? returnFocus.el : returnFocus?.key ? document.querySelector(`[data-key="${CSS.escape(returnFocus.key)}"]`) : null;
@@ -1632,7 +1639,7 @@ function newTunnel(join=false, source=null) {
     h('p',{},'Link the same Shebang account here and enable Connect.'),
     h('div',{class:'row-actions'},
       h('a',{class:'btn',href:'/#/settings/account',target:'_parent'},'Account'),
-      h('a',{class:'btn',href:'/#/settings/connect',target:'_parent'},'Open Connect'))
+      h('a',{class:'btn',href:'/#/fleet/connect',target:'_parent'},'Open Connect'))
   ]:h('p',{},'Enable Shebang Connect to share tunnels.'));
   const input=h('input',{maxlength:join?64:48,autocomplete:'off',placeholder:join?'Paste code':'Studio link'});
   dialog(join?'Join tunnel':'New tunnel',close=>[
@@ -1766,7 +1773,7 @@ function pageDevices(page) {
     if (!d.nodes.length) return clear(body).append(emptyState('server', 'No machines yet', 'Make a join code and run the command it gives on the machine.', h('button', { class: 'btn primary', onclick: () => addMachineDialog() }, glyph('plus', 15), 'Add device')));
     if (!groups.length) return clear(body).append(emptyState('search', 'Nothing matches', 'Try another word, or show all machines.'));
     clear(body).append(h('div', { class: 'table-wrap' }, h('table', { class: 'machines' },
-      h('thead', {}, h('tr', {}, ['Machine', 'Address', 'Status', 'Now', 'Transferred', 'Connects from'].map((c, i) => h('th', { class: i === 3 || i === 4 ? 'num' : undefined }, c)))),
+      h('thead', {}, h('tr', {}, [ownHead ? 'Device' : 'Machine', 'Address', 'Status', 'Now', 'Transferred', 'Connects from'].map((c, i) => h('th', { class: i === 3 || i === 4 ? 'num' : undefined }, c)))),
       groups.map((g) => h('tbody', {},
         h('tr', { class: 'group-row' }, h('td', { colspan: 6 },
           vlanAccent(h(g.go ? 'button' : 'span', { class: 'group-title', type: g.go ? 'button' : undefined, onclick: g.go ? () => select(g.go) : undefined }, glyph(g.icon, 14), g.title), g.go?.name),
@@ -1780,7 +1787,7 @@ function pageDevices(page) {
           return h('tr', { class: ['clickable', state.selection?.type === 'node' && state.selection.name === n.name && 'selected'], tabindex: 0, dataset: { key: `node:${n.name}` }, onclick: () => select({ type: 'node', name: n.name }), onkeydown: pressKeys(() => select({ type: 'node', name: n.name })) },
             h('td', {}, h('span', { class: 'name-cell' }, statusDot(n), glyph(machineIcon(n), 15), h('span', {}, h('span', { class: 'cell-title' }, n.name), n.localTub && ownHead ? h('span', { class: 'cell-sub' }, 'This instance') : n.tubInstance ? h('span', { class: 'cell-sub' }, n.tubInstance) : n.hostname && n.hostname !== n.name ? h('span', { class: 'cell-sub' }, n.hostname) : null))),
             h('td', { class: 'mono' }, n.address),
-            h('td', { class: ['status-cell', st.tone] }, n.disabled ? 'Switched off' : n.online ? `Online, ${ms(n.latencyMs)}` : n.lastHandshakeAt ? `Offline ${ago(n.lastHandshakeAt).replace(' ago', '')}` : 'Never connected'),
+            h('td', { class: ['status-cell', st.tone] }, n.disabled ? 'Switched off' : n.online ? ['Online', ms(n.latencyMs)].filter(Boolean).join(', ') : n.lastHandshakeAt ? `Offline ${ago(n.lastHandshakeAt).replace(' ago', '')}` : 'Never connected'),
             h('td', { class: 'num' }, bps ? h('span', { class: 'rate-cell' }, rateBar(bps / peak), rate(bps)) : h('span', { class: 'muted' }, 'idle')),
             h('td', { class: 'num muted' }, `${bytes(n.rxBytes)} in, ${bytes(n.txBytes)} out`),
             h('td', { class: 'mono muted' }, n.endpoint ?? ''),
@@ -1790,11 +1797,11 @@ function pageDevices(page) {
     )));
   };
   page.append(
-    pageHead('Machines', `${d.nodes.length} machine${d.nodes.length === 1 ? '' : 's'} on ${d.networks.length} network${d.networks.length === 1 ? '' : 's'}; ${online} online${off ? `, ${off} switched off` : ''}.`,
+    pageHead(ownHead ? 'Devices' : 'Machines', `${d.nodes.length} ${ownHead ? 'device' : 'machine'}${d.nodes.length === 1 ? '' : 's'} on ${d.networks.length} network${d.networks.length === 1 ? '' : 's'}; ${online} online${off ? `, ${off} switched off` : ''}.`,
       h('button', { class: 'btn primary', onclick: () => addMachineDialog() }, glyph('plus', 15), 'Add device')),
     h('div', { class: 'filters' },
       segmented([['all', `All ${d.nodes.length}`], ['tubs', 'Tubs', 'tub'], ['online', `Online ${online}`], ['offline', `Offline ${d.nodes.length - online - off}`], ['off', `Switched off ${off}`]], machinesView.show, (v) => ((machinesView.show = v), paint()), 'Show'),
-      searchBox('Find a machine', (q) => ((machinesView.q = q), paint())),
+      searchBox(ownHead ? 'Find a device' : 'Find a machine', (q) => ((machinesView.q = q), paint())),
     ),
     body,
   );
@@ -2094,6 +2101,8 @@ async function tubConnection(params, owner) {
 
 const params = new URLSearchParams(location.search);
 const project = ownHead && params.get('project');
+// Fleet shows this inside a card already.
+if (ownHead && !project) document.documentElement.classList.add('in-card');
 const projectMachines = new Set();
 function inProject(node) {
   return node.project ? node.project.name === project : projectMachines.has(node.name);

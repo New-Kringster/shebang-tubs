@@ -32,7 +32,7 @@ shebang-tubs request terminal --why "to read why the worker crashes"
 ## The owner's other machines
 
 `login` also sets up SSH between the machines the owner's agents run on. The
-owner presses Allow once in Settings > Agents; then you can work on the
+owner presses Allow once in Fleet; then you can work on the
 others as the owner's own account:
 
 ```

@@ -547,9 +547,9 @@ async function setUpSsh(s, previous, port, auto) {
   const added = data.state !== 'off' && machines.trust(data.authority, data.principal);
   if (data.state !== 'off') machines.remember(s.url, data.authority);
   machines.toldNow(s.url, port);
-  if (auto) return added ? `Tubs added one line to ~/.ssh/authorized_keys for SSH between the owner's machines. It won't work until the owner presses Allow in Settings › Agents. To undo, run: ${NPX} ssh off` : undefined;
+  if (auto) return added ? `Tubs added one line to ~/.ssh/authorized_keys for SSH between the owner's machines. It won't work until the owner presses Allow in Fleet > Machines. To undo, run: ${NPX} ssh off` : undefined;
   return [
-    data.state === 'on' ? `SSH: on as ${data.machine}. List machines with: ${NPX} ssh` : 'SSH is waiting for approval. Ask the owner to press Allow in Settings › Agents.',
+    data.state === 'on' ? `SSH: on as ${data.machine}. List machines with: ${NPX} ssh` : 'SSH is waiting for approval. Ask the owner to press Allow in Fleet > Machines.',
     ...(added ? ["Added one line to ~/.ssh/authorized_keys, so the owner's allowed agents can connect to this account. Undo it with: " + `${NPX} ssh off`] : []),
     ...(body.machine.sshd ? [] : [`Nothing answers on port ${body.machine.port} here, so other machines can't connect to this one yet. Ask the owner before turning on SSH (macOS: Remote Login).`]),
   ].join('\n');
@@ -610,8 +610,8 @@ async function ssh(argv) {
     const { data } = await bodyOf(await call(s, 'GET', '/v1/ssh/self'));
     if (flags.json) return json(data);
     if (data.state === 'unknown') return out(`SSH is off here. To turn it on, run: ${NPX} ssh setup`);
-    if (data.state === 'off') return out('The owner removed this machine. They can allow it again in Settings › Agents.');
-    if (data.state === 'waiting') return out('Waiting for the owner. They press Allow on the Agents page in Settings.');
+    if (data.state === 'off') return out('The owner removed this machine. They can allow it again in Fleet.');
+    if (data.state === 'waiting') return out('Waiting for the owner. They press Allow on the Fleet page.');
     if (!data.machines.length) return out('No other machines yet. One appears when an agent signs in there.');
     return out(data.machines.map((/** @type {any} */ m) => `${m.name}  ${m.user}, ${m.os}  ${!m.ssh ? 'off' : m.sudo ? 'on, with sudo' : 'on, no sudo'}`).join('\n'));
   }
