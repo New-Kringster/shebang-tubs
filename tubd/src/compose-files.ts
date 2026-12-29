@@ -1,0 +1,126 @@
+// The compose files a tub is made of. Compose's resolved config, which lint.ts
+// checks, shows what came of `include` and `extends`, but not which files they
+// named, nor a service whose profile is off. So those are looked up here, from
+// file to file as Compose does it, before Compose reads any of them.
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { parseAllDocuments, visit } from 'yaml';
+import { outsideTub, PROVIDER, staysBehind, type LintIssue } from './lint.ts';
+
+type Values = Record<string, unknown>;
+/** Where a value was found: the file, the folder its paths start from, and whether `include` led there. */
+interface Place {
+  file: string;
+  base: string;
+  included: boolean;
+}
+
+/** What Compose fetches instead of looking in the folder, also when a file there has that name. */
+const FETCHED = /^github\.com\/|^[^/]*@[^/]*:|:\/\//;
+
+const listOf = (v: unknown): unknown[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);
+const mapOf = (v: unknown): Values => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Values) : {});
+
+/** The documents in a compose file, read as YAML the way Compose does. undefined when it is none. */
+async function documentsIn(file: string): Promise<Values[] | undefined> {
+  const at = await stat(file).catch(() => undefined);
+  // Compose says itself which file is missing.
+  if (!at) return [];
+  if (!at.isFile()) return undefined;
+  try {
+    const text = await readFile(file, 'utf8');
+    // UTF-16, which Compose reads and this doesn't.
+    if (text.includes('\0')) return undefined;
+    const docs = [...parseAllDocuments(text, { merge: true, customTags: ['binary'], logLevel: 'silent' })].map((doc) => {
+      if (doc.errors.length) throw doc.errors[0]!;
+      visit(doc, { Scalar: (_, node) => void (node.value instanceof Uint8Array && (node.value = Buffer.from(node.value).toString())) });
+      return (doc.toJS() ?? {}) as unknown;
+    });
+    return docs.every((d) => typeof d === 'object' && !Array.isArray(d)) ? (docs as Values[]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Checks the compose files of the tub in `tubDir`: each is in its folder, and
+ * no service in them starts a program. `fill` fills in the variables of the
+ * tub's own .env, as Compose does (TubCompose.fillIn).
+ *
+ * An issue with a service only counts while that service is on, as with what
+ * lintTub checks. One without always counts.
+ */
+export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<T>): Promise<LintIssue[]> {
+  const issues = new Map<string, LintIssue>();
+  const seen = new Set<string>();
+  /** Services another one starts from: what they say counts there, on or not. */
+  const bases = new Set<string>();
+  const tell = (message: string, service?: string) => void issues.set(`${service} ${message}`, { level: 'error', ...(service ? { service } : {}), message });
+
+  /** A value as text. Compose knows the variables of an included file, and this doesn't. */
+  const plain = (key: string, value: unknown, from: Place, service?: string): string | undefined => {
+    if (typeof value === 'string' && !(from.included && value.includes('$'))) return value;
+    tell(`${key} ${typeof value === 'string' ? value : JSON.stringify(value)} can't be checked: ${typeof value === 'string' ? 'it has a variable in it, in a file that is included itself' : 'it is no path'}`, service);
+    return undefined;
+  };
+  /** The full path of what a key names, if that is in the tub's folder. */
+  const within = (key: string, value: unknown, from: Place, service?: string): string | undefined => {
+    const text = plain(key, value, from, service);
+    if (text === undefined) return undefined;
+    const at = path.resolve(from.base, text);
+    if (!FETCHED.test(text) && !outsideTub(tubDir, at)) return at;
+    tell(staysBehind(`${key} ${text}`), service);
+    return undefined;
+  };
+
+  /** What a compose file says of other files, a document at a time. */
+  const read = async (key: string, { file, included }: Place, service?: string): Promise<{ include?: unknown; services: Record<string, Values> }[]> => {
+    const docs = await documentsIn(file);
+    if (!docs) tell(`${key} ${path.relative(tubDir, file)} can't be checked: it is no compose file tubd can read`.trimStart(), service);
+    const named = (docs ?? []).map((doc) => ({
+      include: doc.include,
+      services: Object.fromEntries(Object.entries(mapOf(doc.services)).map(([name, svc]) => {
+        const { provider, extends: from } = mapOf(svc);
+        return [name, { provider: !!provider, extends: from }];
+      })),
+    }));
+    return !included && JSON.stringify(named).includes('$') ? fill(named) : named;
+  };
+
+  const checkService = async (svc: Values, from: Place, name: string): Promise<void> => {
+    if (svc.provider) tell(`${name} ${PROVIDER}`);
+    if (!svc.extends) return;
+    const { file, service } = typeof svc.extends === 'string' ? { file: undefined, service: svc.extends } : mapOf(svc.extends);
+    let there = from;
+    if (file === undefined || file === null) {
+      if (typeof service === 'string') bases.add(service);
+    } else {
+      const at = within('extends', file, from, name);
+      if (!at) return;
+      there = { file: at, base: path.dirname(at), included: from.included };
+    }
+    const base = plain('extends', service, from, name);
+    const step = JSON.stringify([name, there.file, there.base, base]);
+    if (base === undefined || seen.has(step)) return;
+    seen.add(step);
+    for (const doc of await read('extends', there, name)) await checkService(mapOf(doc.services[base]), there, name);
+  };
+
+  const checkFile = async (key: string, from: Place): Promise<void> => {
+    const step = JSON.stringify([from.file, from.base]);
+    if (seen.has(step)) return;
+    seen.add(step);
+    for (const doc of await read(key, from)) {
+      for (const entry of listOf(doc.include)) {
+        const inc = typeof entry === 'string' ? { path: entry } : mapOf(entry);
+        const files = listOf(inc.path).map((p) => within('include', p, from));
+        const base = inc.project_directory ? within('include project_directory', inc.project_directory, from) : files[0] && path.dirname(files[0]);
+        if (base) for (const file of files) if (file) await checkFile('include', { file, base, included: true });
+      }
+      for (const [name, svc] of Object.entries(doc.services)) await checkService(svc, from, name);
+    }
+  };
+
+  for (const file of ['compose.yaml', 'compose.override.yaml']) await checkFile('', { file: path.join(tubDir, file), base: tubDir, included: false });
+  return [...issues.values()].map((i) => (i.service && bases.has(i.service) ? { level: i.level, message: `${i.service}: ${i.message}` } : i));
+}

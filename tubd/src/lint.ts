@@ -11,6 +11,7 @@ export interface ComposeConfig {
 export interface ComposeService {
   image?: string;
   build?: unknown;
+  provider?: unknown;
   ports?: { published?: string | number; target: number; protocol?: string }[];
   volumes?: { type: string; source?: string; target: string }[];
   privileged?: boolean;
@@ -20,6 +21,17 @@ export interface ComposeService {
 /** Host files plain compose projects bind read-only for the time zone. */
 const HOST_CLOCK = new Set(['/etc/localtime', '/etc/timezone']);
 const DOCKER_SOCKET = /(^|\/)docker\.sock$/;
+
+/** What is said of a service that is no container: Compose runs the program its `provider` names. */
+export const PROVIDER = 'uses provider, which starts a program on this machine instead of a container';
+
+/** Whether a path leads out of the tub's folder. */
+export function outsideTub(tubDir: string, file: string): boolean {
+  const rel = path.relative(tubDir, file);
+  return rel.startsWith('..') || path.isAbsolute(rel);
+}
+/** What is said of a file that is not in the tub's folder. */
+export const staysBehind = (what: string): string => `${what} is outside the tub folder, so it would not travel with the tub`;
 
 export interface LintIssue {
   level: 'error' | 'warning';
@@ -54,6 +66,7 @@ export function lintTub({ tubDir, config, meta, takenPorts, keptVolumes = new Se
   for (const [name, svc] of Object.entries(services)) {
     // tubd's own mesh sidecar (added by its override, not the tub's): not the tub's to check.
     if (name === MESH_SERVICE) continue;
+    if (svc.provider) issues.push({ level: 'error', service: name, message: PROVIDER });
     for (const v of svc.volumes ?? []) {
       if (v.type === 'volume' && v.source && keptVolumes.has(v.source)) {
         // tubd binds it to data/volumes/<name>: it travels.
@@ -70,15 +83,8 @@ export function lintTub({ tubDir, config, meta, takenPorts, keptVolumes = new Se
         // The host's clock settings, read-only in countless compose files: harmless, and tubd sets TZ anyway.
       } else if (v.type === 'bind' && v.source && DOCKER_SOCKET.test(v.source)) {
         issues.push({ level: 'error', service: name, message: `mounts the Docker socket (${v.source}), which would give the tub control of every tub on this machine` });
-      } else if (v.type === 'bind' && v.source) {
-        const rel = path.relative(tubDir, v.source);
-        if (rel.startsWith('..') || path.isAbsolute(rel)) {
-          issues.push({
-            level: 'error',
-            service: name,
-            message: `bind mount ${v.source} is outside the tub folder, so it would not travel with the tub`,
-          });
-        }
+      } else if (v.type === 'bind' && v.source && outsideTub(tubDir, v.source)) {
+        issues.push({ level: 'error', service: name, message: staysBehind(`bind mount ${v.source}`) });
       }
     }
 

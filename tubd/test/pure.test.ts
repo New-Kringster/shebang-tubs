@@ -92,6 +92,11 @@ describe('lintTub', () => {
     assert.deepEqual(issues, [{ level: 'warning', service: 'app', message: 'anonymous volume at /app/node_modules is not kept with the tub; name it if its data matters' }]);
   });
 
+  it('blocks a service that starts a program instead of a container', () => {
+    const issues = lintTub({ tubDir: dir, meta, takenPorts: new Map(), config: config({ app: {}, db: { provider: { type: 'x' } } }) });
+    assert.deepEqual(issues, [{ level: 'error', service: 'db', message: 'uses provider, which starts a program on this machine instead of a container' }]);
+  });
+
   it("blocks another tub's host port but ignores the public service's own ports", () => {
     const issues = lintTub({
       tubDir: dir,

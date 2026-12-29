@@ -97,6 +97,10 @@ what breaks portability or collides with another tub:
   volumes, which live in `/var/lib/docker` and would not travel);
 - a fixed host port already used by another tub.
 
+It also refuses a service with `provider`, which is a program on the machine
+and no container. Compose files brought in with `include` or `extends` are
+checked too (`compose-files.ts`), and have to be in the tub folder.
+
 Everything else is at most a warning.
 
 **Connections survive a move.** Services find each other by name on the

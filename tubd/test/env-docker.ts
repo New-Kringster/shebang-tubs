@@ -1,10 +1,12 @@
 // Environment by key against real Docker: a deploy warns about a key tub.yaml
 // needs, setting it with apply reaches the running app, tubd's own environment
-// never does, and a stopped tub stays stopped. Run: node test/env-docker.ts (needs Docker, 7z and busybox:1.36).
+// never does, a stopped tub stays stopped, and a compose file that starts a
+// program is refused. Run: node test/env-docker.ts (needs Docker, 7z and busybox:1.36).
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { TubError } from '../src/errors.ts';
 import { setProjectPrefix } from '../src/override.ts';
 import { run } from '../src/run.ts';
 import { TubStore } from '../src/store.ts';
@@ -57,8 +59,31 @@ try {
   step('the next deploy keeps the values');
   await store.deploy('envy', zip, undefined, 'agent');
   assert.match(await readFile(path.join(root, 'tubs', 'envy', '.env'), 'utf8'), /^GREETING=later$/m);
+
+  // What a deploy of these files is refused for. Paths are given as variables, which only Compose fills in.
+  const odd = path.join(root, 'odd');
+  const refusal = async (files: Record<string, string>) => {
+    await rm(odd, { recursive: true, force: true });
+    for (const [name, text] of Object.entries({ 'tub.yaml': 'name: odd\n', '.env': 'WHERE=parts\nUP=..\n', ...files })) {
+      await mkdir(path.dirname(path.join(odd, name)), { recursive: true });
+      await writeFile(path.join(odd, name), text);
+    }
+    const packed = path.join(root, 'odd.zip');
+    await rm(packed, { force: true });
+    await run('7z', ['a', '-tzip', '-bso0', '-bsp0', packed, '.'], { cwd: odd });
+    const err = await store.deploy('odd', packed, undefined, 'agent').then(() => undefined, (e: unknown) => e);
+    assert.ok(err instanceof TubError && err.status === 422, String(err));
+    return err.issues!.map((i) => (i.service ? `${i.service}: ${i.message}` : i.message));
+  };
+
+  step('a program instead of a container is refused');
+  const parts = { 'parts/base.yaml': 'services: { base: { provider: { type: helper } } }\n' };
+  const says = 'uses provider, which starts a program on this machine instead of a container';
+  assert.deepEqual(await refusal({ 'compose.yaml': 'services: { helper: { provider: { type: helper } } }\n' }), [`helper ${says}`]);
+  assert.deepEqual(await refusal({ ...parts, 'compose.yaml': 'services: { web: { image: "busybox:1.36" }, helper: { profiles: [later], extends: { file: "${WHERE}/base.yaml", service: base } } }\n' }), [`helper ${says}`]);
   console.log('ok');
 } finally {
   await store.remove('envy').catch(() => undefined);
+  await store.remove('odd').catch(() => undefined);
   await rm(root, { recursive: true, force: true }).catch(() => undefined);
 }

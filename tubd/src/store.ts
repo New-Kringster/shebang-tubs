@@ -9,6 +9,7 @@ import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
 import { extractTubZip, OUTSIDE_MARK, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
 import { TubCompose, type ServiceStatus } from './compose.ts';
+import { lintFiles } from './compose-files.ts';
 import { ImageScans } from './scans.ts';
 import { databaseTransfer } from './database.ts';
 import { dockerExec, dockerRun, SHELL, type ExecOptions, type ExecResult, type ExecSession } from './terminal.ts';
@@ -2965,9 +2966,15 @@ export class TubStore {
       // Checked before its owner has answered: a value the compose file insists on may still be missing.
       const unanswered = new Set(missingKeys(meta, parseEnv(await readText(path.join(staging, '.env')))));
       const staged = () => Object.assign(this.compose(name, staging, { port, ...recPorts, domain, addresses }), { unanswered });
-      const config = await staged().config();
+      const checked = await lintFiles(staging, (values) => staged().fillIn(values));
+      const refused = () => new TubError(422, 'the tub did not pass checks', checked);
+      if (checked.some((i) => !i.service)) throw refused();
+      const config = await staged().config().catch((err: unknown) => {
+        throw checked.length ? refused() : err;
+      });
       const raw = parse(await readFile(path.join(staging, 'compose.yaml'), 'utf8')) as unknown;
       const issues = lintTub({ tubDir: staging, config, meta, takenPorts: takenPorts(state, name), keptVolumes: new Set(namedVolumes(raw)) });
+      issues.push(...checked.filter((i) => i.service! in config.services));
       if (packed?.pack === 'dockerfile' || packed?.pack === 'railpack') {
         issues.push({
           level: 'warning',

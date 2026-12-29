@@ -10,7 +10,8 @@ export can be loaded somewhere else.
 - Or plain named volumes. tubd keeps them in `data/volumes/<name>`, so they
   travel too.
 - Refused: external volumes, volumes with a driver, the Docker socket, and
-  host paths outside the folder.
+  host paths outside the folder. So are compose files outside it (`include`,
+  `extends`) and services with `provider`.
 - A deploy replaces everything but `data/`, `restore/` and `.env`, so
   anything that should last goes in the code or under `data/`.
 - For newest-first lists, break timestamp ties with a sequence. With an

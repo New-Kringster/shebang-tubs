@@ -52,10 +52,12 @@ export class TubCompose {
     this.replanSubnets = opts.replanSubnets;
   }
 
-  private base(): string[] {
+  /** `own` false: without the tub's compose files, for a file on stdin. */
+  private base(own = true): string[] {
+    if (!own) return ['compose', '-p', this.project, '--project-directory', this.tubDir, '-f', '-'];
     // compose.override.yaml is read by plain `docker compose up`, so it is read here too, before tubd's own.
-    const own = path.join(this.tubDir, 'compose.override.yaml');
-    return ['compose', '-p', this.project, '-f', path.join(this.tubDir, 'compose.yaml'), ...(existsSync(own) ? ['-f', own] : []), '-f', this.overrideFile];
+    const override = path.join(this.tubDir, 'compose.override.yaml');
+    return ['compose', '-p', this.project, '-f', path.join(this.tubDir, 'compose.yaml'), ...(existsSync(override) ? ['-f', override] : []), '-f', this.overrideFile];
   }
 
   /** The tub waits for its owner's setup (TubRecord.setup): nothing starts it, whoever asks. */
@@ -86,11 +88,11 @@ export class TubCompose {
     };
   }
 
-  private async exec(args: string[], input?: string, onOutput?: (chunk: string) => void): Promise<string> {
+  private async exec(args: string[], input?: string, onOutput?: (chunk: string) => void, base = this.base()): Promise<string> {
     const env = this.ownEnv();
     for (;;) {
       try {
-        return await run('docker', [...this.base(), ...args], { cwd: this.tubDir, env, input, ...(onOutput ? { onOutput } : {}) });
+        return await run('docker', [...base, ...args], { cwd: this.tubDir, env, input, ...(onOutput ? { onOutput } : {}) });
       } catch (err) {
         const key = err instanceof RunError ? /required variable ([A-Za-z_][A-Za-z0-9_]*) is missing a value/.exec(err.stderr)?.[1] : undefined;
         if (!key || env[key] !== undefined || !(this.held || this.unanswered?.has(key))) throw err;
@@ -126,6 +128,13 @@ export class TubCompose {
   async config(profiles: string[] = []): Promise<ComposeConfig> {
     const p = profiles.flatMap((x) => ['--profile', x]);
     return JSON.parse(await this.exec([...p, 'config', '--format', 'json'])) as ComposeConfig;
+  }
+
+  /** The same values, with the variables in them filled in as Compose does it in the tub's compose files. */
+  async fillIn<T>(values: T): Promise<T> {
+    const out = await this.exec(['config', '--format', 'json'], JSON.stringify({ services: {}, 'x-values': values }), undefined, this.base(false));
+    // Compose writes a $ as $$, so its output can be read again.
+    return (JSON.parse(out, (_, v: unknown) => (typeof v === 'string' ? v.replaceAll('$$', '$') : v)) as { 'x-values': T })['x-values'];
   }
 
   /**
