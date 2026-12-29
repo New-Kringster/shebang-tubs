@@ -66,6 +66,21 @@ CMD ssh-keygen -A >/dev/null && head -c 16 /dev/urandom | od -An -tx1 | tr -d ' 
   assert.match(await tubs('desk', 'ssh shelf sudo -n id -u'), /^0\nexit 0/);
   assert.match(await tubs('shelf', 'ssh desk sudo -n id -u'), /no new privileges[^]*exit 1/);
 
+  step('nobody runs setup: an agent from before SSH joins, and a new address is passed on');
+  await ssh.forget(byName.shelf!);
+  await on('shelf', 'braven', 'rm -r ~/.config/shebang-tubs/ssh ~/.ssh');
+  assert.match(await tubs('shelf', 'status'), /Agent: [^]*Tubs added one line[^]*exit 0/);
+  assert.match(await tubs('desk', 'ssh shelf whoami'), /^braven\nexit 0/, 'the certificate from before still opens it: same machine, same authority');
+  assert.match(await tubs('shelf', 'ssh desk whoami'), /not allowed this agent yet[^]*exit 1/);
+  await ssh.allow(byName.shelf!);
+  assert.match(await tubs('shelf', 'ssh desk whoami'), /^braven\nexit 0/);
+  await docker('network', 'create', `${tag}-2`);
+  await docker('network', 'connect', `${tag}-2`, `${tag}-shelf`);
+  const second = (await docker('inspect', '-f', `{{(index .NetworkSettings.Networks "${tag}-2").IPAddress}}`, `${tag}-shelf`)).trim();
+  assert.doesNotMatch(await tubs('shelf', 'status'), /Tubs added/);
+  await on('desk', 'braven', 'rm -f ~/.config/shebang-tubs/ssh/pass-*');
+  assert.ok((await ssh.certificate(byName.desk!, 'shelf')).addresses.includes(second));
+
   step('an account that is root stays closed until it is opened');
   assert.match(await tubs('desk', 'ssh tower whoami'), /has not given this agent SSH to tower[^]*exit 1/);
   await ssh.set(byName.desk!, machine('tower'), { ssh: true });
@@ -84,12 +99,13 @@ CMD ssh-keygen -A >/dev/null && head -c 16 /dev/urandom | od -An -tx1 | tr -d ' 
   await on('desk', 'braven', 'echo "ssh-ed25519 AAAAmine me" >> ~/.ssh/authorized_keys');
   assert.match(await tubs('desk', 'ssh off'), /exit 0/);
   assert.equal(await on('desk', 'braven', 'cat ~/.ssh/authorized_keys'), 'ssh-ed25519 AAAAmine me\nexit 0\n');
+  assert.doesNotMatch(await tubs('desk', 'status'), /Tubs added/, 'and it stays off');
   await ssh.set(byName.tower!, machine('desk'), { ssh: true });
   assert.match(await tubs('tower', 'ssh desk whoami', 'root'), /Permission denied[^]*exit 255/);
   console.log('ok');
 } finally {
   await Promise.all(['desk', 'shelf', 'tower'].map((name) => docker('rm', '-f', `${tag}-${name}`).catch(() => undefined)));
-  await docker('network', 'rm', tag).catch(() => undefined);
+  for (const net of [tag, `${tag}-2`]) await docker('network', 'rm', net).catch(() => undefined);
   server.close();
   await rm(root, { recursive: true, force: true });
 }

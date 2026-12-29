@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { fakeTubd, KEY, run, tempConfig } from './helpers.js';
 
 const mod = new URL('../src/ssh.js', import.meta.url).href;
 const CA = `ssh-ed25519 ${'A'.repeat(68)}`, OTHER = `ssh-ed25519 ${'B'.repeat(68)}`, ME = 'tubs-0123456789abcdef';
@@ -37,3 +38,56 @@ test('writes nothing when the answer is not an authority', () => withHome((home,
     assert.throws(() => js(`m.trust(${JSON.stringify(ca).replace('\\\\n', '\\n')}, ${JSON.stringify(me)})`));
   assert.throws(() => statSync(file));
 }));
+
+test('sets itself up after any command, once, and not where it was turned down', async () => {
+  const tubd = await fakeTubd({ ssh: { authority: CA, principal: ME, machine: 'desk', state: 'waiting' } });
+  const { dir: config, cleanup } = tempConfig();
+  const lines = () => { try { return readFileSync(path.join(config, '.ssh', 'authorized_keys'), 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
+  const signedIn = path.join(config, 'shebang-tubs');
+  try {
+    // Signed in before SSH: a key, and nothing about SSH.
+    mkdirSync(signedIn, { recursive: true });
+    writeFileSync(path.join(signedIn, 'credentials.json'), JSON.stringify({ default: tubd.url, instances: { [tubd.url]: { key: KEY, name: 'tester@box' } } }), { mode: 0o600 });
+    const first = await run(['status'], { config });
+    assert.equal(first.code, 0, first.stderr);
+    assert.match(first.stderr, /added one line[^]*until the owner presses Allow/);
+    assert.deepEqual([tubd.machines.length, tubd.machines[0].auto, lines()], [1, true, 1]);
+    const second = await run(['status'], { config });
+    assert.deepEqual([second.stderr, tubd.machines.length], ['', 1], 'nothing changed, nothing said');
+
+    assert.equal((await run(['ssh', 'off'], { config })).code, 0);
+    await run(['status'], { config });
+    assert.deepEqual([tubd.machines.length, lines()], [1, 0], 'off stays off');
+    await run(['ssh', 'setup'], { config });
+    assert.deepEqual([tubd.machines.length, tubd.machines[1].auto, lines()], [2, undefined, 1], 'until asked for');
+
+    await run(['logout'], { config });
+    tubd.keys.add(KEY);
+    await run(['login', tubd.url, '--connect', 'tubc_good', '--no-ssh'], { config });
+    await run(['status'], { config });
+    assert.deepEqual([tubd.machines.length, lines()], [2, 0], '--no-ssh stays no');
+    // A key from the environment is a script's, not this machine's agent.
+    await run(['status'], { config: path.join(config, 'ci'), env: { SHEBANG_TUBS_URL: tubd.url, SHEBANG_TUBS_KEY: KEY } });
+    assert.equal(tubd.machines.length, 2);
+  } finally {
+    await tubd.close();
+    cleanup();
+  }
+});
+
+test('an instance that cannot do it, or a machine the owner removed, changes nothing here', async () => {
+  for (const ssh of [undefined, { authority: CA, principal: ME, machine: 'desk', state: 'off' }]) {
+    const tubd = await fakeTubd({ ssh });
+    const { dir: config, cleanup } = tempConfig();
+    try {
+      mkdirSync(path.join(config, 'shebang-tubs'), { recursive: true });
+      writeFileSync(path.join(config, 'shebang-tubs', 'credentials.json'), JSON.stringify({ default: tubd.url, instances: { [tubd.url]: { key: KEY } } }), { mode: 0o600 });
+      for (let i = 0; i < 2; i++) assert.deepEqual(await run(['status'], { config }).then((r) => [r.code, r.stderr]), [0, '']);
+      assert.equal(tubd.machines.length, 1, 'asked once');
+      assert.throws(() => statSync(path.join(config, '.ssh', 'authorized_keys')));
+    } finally {
+      await tubd.close();
+      cleanup();
+    }
+  }
+});

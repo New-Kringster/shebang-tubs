@@ -5200,6 +5200,8 @@ body .workspace.lone-card .set-page > .set-sec:not(.pictured):has(.set-act, .add
 .am-ic { display: grid; flex: none; place-items: center; color: var(--ink-2); }
 .am-warn { display: inline-grid; flex: none; color: var(--warn); cursor: help; }
 .am-agents { display: grid; gap: 6px; }
+.am-fix { display: flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: 13px; }
+.am-fix > .btn { margin-left: auto; }
 .am-agent { display: flex; align-items: center; gap: 6px; }
 .am-pick { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; min-height: 36px; padding: 5px 11px; border: 1px solid transparent; border-radius: 11px; background: #ffffff0f; color: var(--ink-2); font: 600 13.5px/1.25 var(--font-sans); text-align: left; cursor: pointer; }
 .am-pick span { min-width: 0; overflow-wrap: anywhere; }
@@ -5229,6 +5231,6 @@ body .workspace.lone-card .set-page > .set-sec:not(.pictured):has(.set-act, .add
 body .workspace .set-sec .am-foot > .agent-row { border-top: 0; }
 .agents-box > .agent-list:empty { display: none; }
 .agents-box > .agent-list { margin-bottom: 10px; }
-@media (max-width: 760px) { .am-pick, .am-agent > .btn { min-height: 44px; } .am-foot > .agent-row { flex-wrap: wrap; } .am-foot .agent-main { flex: 1 0 100%; } }
+@media (max-width: 760px) { .am-pick, .am-agent > .btn, .am-fix > .btn { min-height: 44px; } .am-foot > .agent-row { flex-wrap: wrap; } .am-foot .agent-main { flex: 1 0 100%; } }
 @media (prefers-reduced-motion: reduce) { .am-line .flow { animation: none; } }
 @media (prefers-contrast: more) { .am-line .wire { filter: none; } }

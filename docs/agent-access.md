@@ -12,14 +12,18 @@ An agent on a new machine waits until you press **Allow**. Its machine stays clo
 
 ## Add a machine
 
-New agents set it up when they sign in (`--no-ssh` skips it). For an agent that signed in earlier, press **Copy setup** on the map and paste it into its chat. It runs `ssh setup`, which adds one line to `~/.ssh/authorized_keys`. The machine needs an SSH server the others can reach.
+There is nothing to set up. When an agent signs in, or first uses Tubs after this arrived, its machine appears on the map. Press **Allow**. Tubs makes the keys, adds one line to `~/.ssh/authorized_keys`, recognises each machine by its host key, and keeps addresses up to date.
+
+The machine needs an SSH server the others can reach. If it has none, its card has **Copy fix**: paste that into the chat of an agent there.
+
+To keep a machine out, sign in with `--no-ssh` or run `shebang-tubs ssh off` there. It stays out until someone runs `shebang-tubs ssh setup`.
 
 Works on Linux and macOS. Sudo off has not been tested on macOS yet.
 
 ## Turn it off
 
 - **One agent, one machine:** switch SSH off on the map.
-- **A machine:** its menu, then **Remove machine**. `shebang-tubs ssh off` on the machine removes the line too.
+- **A machine:** its menu, then **Remove machine**. **Allow** on one of its agents brings it back. `shebang-tubs ssh off` on the machine removes the line too.
 - **An agent:** **Revoke**.
 
 New connections stop within five minutes. Sessions that are already open stay open until they close.

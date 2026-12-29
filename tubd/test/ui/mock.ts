@@ -543,9 +543,9 @@ const ASKS: Record<string, { title: string; why: string; quiet?: boolean; steps:
 function sshFleet(mode: string) {
   const mid = (n: number) => n.toString(16).padStart(16, '0');
   type M = { id: string; name: string; user: string; os: string; kind: string; root: boolean; docker: boolean; sshd: boolean; seenAt: string; waiting: boolean };
-  type A = { id: string; name: string; machine?: string; state: string; access: Record<string, { ssh: boolean; sudo: boolean }> };
+  type A = { id: string; name: string; machine?: string; off?: string; was?: string; state: string; access: Record<string, { ssh: boolean; sudo: boolean }> };
   const machine = (n: number, name: string, more: Partial<M> = {}): M => ({ id: mid(n), name, user: 'braven', os: 'linux', kind: 'server', root: false, docker: false, sshd: true, seenAt: new Date().toISOString(), waiting: false, ...more });
-  if (mode === 'fresh') return { machines: [] as M[], agents: [] as A[] };
+  if (mode === 'fresh') return { machines: [] as M[], agents: [] as A[], removed: [] as M[] };
   const machines = [
     machine(1, 'braven-agents', { docker: true }), machine(2, 'macbook', { os: 'macos', kind: 'laptop' }),
     machine(3, 'vault', { user: 'root', root: true }), machine(4, 'workshop'),
@@ -564,7 +564,7 @@ function sshFleet(mode: string) {
   // One line of each kind: sudo on the workshop, nothing to the MacBook for hatch.
   agents[0]!.access[mid(4)] = { ssh: true, sudo: true };
   agents[3]!.access[mid(2)] = { ssh: false, sudo: false };
-  return { machines, agents };
+  return { machines, agents, removed: [] as M[] };
 }
 
 /** What flashdeck asks before it first starts, in each setup… state. */
@@ -1002,6 +1002,8 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const set = /^\/v1\/ssh\/agents\/([a-f0-9]{8})\/machines\/([a-f0-9]{16})$/.exec(p);
         const a = fleet.agents.find((x) => x.id === (allow ?? set)?.[1]);
         if (a && allow) {
+          const back = fleet.removed.find((m) => m.id === a.off);
+          if (back) { a.machine = back.id; if (!fleet.machines.includes(back)) fleet.machines.push(back); }
           const on = fleet.machines.find((m) => m.id === a.machine)!;
           on.waiting = false;
           a.state = 'on';
@@ -1019,8 +1021,10 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           return json(200, a.access[m.id] = now);
         }
         const gone = /^\/v1\/ssh\/machines\/([a-f0-9]{16})$/.exec(p)?.[1];
+        const name = fleet.machines.find((m) => m.id === gone)?.name;
+        for (const m of fleet.machines) if (m.id === gone) fleet.removed.push(m);
         fleet.machines = fleet.machines.filter((m) => m.id !== gone);
-        for (const x of fleet.agents) { delete x.access[gone!]; if (x.machine === gone) Object.assign(x, { machine: undefined, state: 'unknown', access: {} }); }
+        for (const x of fleet.agents) { delete x.access[gone!]; if (x.machine === gone) Object.assign(x, { machine: undefined, off: gone, was: name, state: 'off', access: {} }); }
         return json(200, {});
       }
       // The connect code the Connect an agent text carries (made up), and a new one.

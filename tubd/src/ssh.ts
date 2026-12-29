@@ -43,6 +43,8 @@ interface Agent {
   publicKey: string;
   machine: string;
   allowed: boolean;
+  /** The owner removed its machine. It stays away until they allow it again, or someone there asks to come back. */
+  off?: boolean;
   /** Its machine as it describes it, kept here until the owner lets the agent in. */
   facts?: Machine;
 }
@@ -69,6 +71,8 @@ export const WITHOUT_SUDO = `exec /bin/sh -c '${[
   'if [ -n "$SSH_ORIGINAL_COMMAND" ]; then exec "$@" "\${SHELL:-/bin/sh}" -c "$SSH_ORIGINAL_COMMAND"; fi',
   'exec "$@" "\${SHELL:-/bin/sh}" -l',
 ].join('; ')}'`;
+
+const stateOf = (a: Agent | undefined) => (!a ? 'unknown' as const : a.allowed ? 'on' as const : a.off ? 'off' as const : 'waiting' as const);
 
 /** The one name a certificate for a machine carries, and the only one that machine accepts. */
 const principal = (id: string) => `tubs-${id}`;
@@ -128,8 +132,11 @@ export class AgentSsh {
    * An agent telling where it runs. A new one waits for the owner, and what it
    * says about its machine waits with it: the connect code alone opens nothing.
    * `previous`: the agent this sign-in replaces, whose place it takes.
+   * `auto`: the tool keeping itself current, with nobody asking. That can't
+   * bring back a machine the owner removed, or move an agent to another one
+   * (a home folder shared by two machines would pass it back and forth).
    */
-  async enroll(agent: string, publicKey: string, given: Record<string, unknown>, previous?: string): Promise<{ authority: string; principal: string; machine: string; state: 'on' | 'waiting' }> {
+  async enroll(agent: string, publicKey: string, given: Record<string, unknown>, { previous, auto = false }: { previous?: string; auto?: boolean } = {}): Promise<{ authority: string; principal: string; machine: string; state: 'on' | 'waiting' | 'off' }> {
     if (!AGENT_KEY.test(publicKey)) throw new TubError(400, 'publicKey must be an ed25519 public key');
     const facts = readFacts(given);
     const authority = await this.ca();
@@ -138,14 +145,16 @@ export class AgentSsh {
       if (known && !known.hostKeys.some((k) => facts.hostKeys.includes(k)))
         throw new TubError(409, `${known.name} is known with different SSH host keys. If you reinstalled SSH there, the owner removes the machine on the Agents page, then you run this again.`);
       const was = s.agents[agent] ?? (previous ? s.agents[previous] : undefined);
+      if (auto && was && was.machine !== facts.id) throw new TubError(409, 'this agent is set up on another machine');
+      const off = auto && was?.off === true;
       const allowed = !!known && was?.allowed === true && was.machine === facts.id;
       const machine: Machine = { ...facts, seenAt: new Date().toISOString() };
-      s.agents[agent] = { publicKey, machine: facts.id, allowed, ...(allowed ? {} : { facts: machine }) };
+      s.agents[agent] = { publicKey, machine: facts.id, allowed, ...(allowed ? {} : { facts: machine }), ...(off ? { off } : {}) };
       if (allowed) {
         s.machines[facts.id] = { ...machine, name: known.name };
         if (previous && s.rules[previous] && !s.rules[agent]) s.rules[agent] = s.rules[previous];
       }
-      return { authority, principal: principal(facts.id), machine: known?.name ?? facts.name, state: allowed ? 'on' : 'waiting' };
+      return { authority, principal: principal(facts.id), machine: known?.name ?? facts.name, state: allowed ? 'on' : off ? 'off' : 'waiting' };
     });
   }
 
@@ -155,6 +164,7 @@ export class AgentSsh {
       const a = s.agents[agent];
       if (!a) throw new TubError(404, 'that agent has not said which machine it runs on');
       a.allowed = true;
+      delete a.off;
       if (a.facts) {
         const taken = new Set(Object.values(s.machines).filter((m) => m.id !== a.machine).map((m) => m.name));
         let name = s.machines[a.machine]?.name ?? a.facts.name;
@@ -175,14 +185,14 @@ export class AgentSsh {
     });
   }
 
-  /** A machine leaves: nothing opens it, and the agents on it are strangers again. */
+  /** A machine leaves: nothing opens it, and the agents on it open nothing until the owner allows them again. */
   removeMachine(id: string): Promise<{ removed: string }> {
     return this.change((s) => {
       const name = s.machines[id]?.name;
       const on = Object.entries(s.agents).filter(([, a]) => a.machine === id);
       if (!name && !on.length) throw new TubError(404, 'no such machine');
-      for (const [agent] of on) {
-        delete s.agents[agent];
+      for (const [agent, a] of on) {
+        Object.assign(a, { allowed: false, off: true, facts: a.facts ?? s.machines[id] });
         delete s.rules[agent];
       }
       for (const r of Object.values(s.rules)) delete r[id];
@@ -217,7 +227,7 @@ export class AgentSsh {
     const s = this.state;
     const waiting = names.flatMap(({ id }) => {
       const a = s.agents[id];
-      return a && !a.allowed && a.facts && !s.machines[a.machine] ? [{ ...a.facts, waiting: true }] : [];
+      return a && !a.allowed && !a.off && a.facts && !s.machines[a.machine] ? [{ ...a.facts, waiting: true }] : [];
     });
     const machines = [...Object.values(s.machines).map((m) => ({ ...m, waiting: false })), ...new Map(waiting.map((m) => [m.id, m])).values()];
     return {
@@ -225,7 +235,7 @@ export class AgentSsh {
       agents: names.map(({ id, name }) => {
         const a = s.agents[id];
         return {
-          id, name, ...(a ? { machine: a.machine } : {}), state: !a ? 'unknown' as const : a.allowed ? 'on' as const : 'waiting' as const,
+          id, name, ...(a?.off ? { was: a.facts!.name } : a ? { machine: a.machine } : {}), state: stateOf(a),
           access: Object.fromEntries(a?.allowed ? Object.values(s.machines).filter((m) => m.id !== a.machine).map((m) => [m.id, this.access(s, id, m)]) : []),
         };
       }),
@@ -236,7 +246,7 @@ export class AgentSsh {
   reach(agent: string) {
     const a = this.state.agents[agent];
     return {
-      state: !a ? 'unknown' as const : a.allowed ? 'on' as const : 'waiting' as const,
+      state: stateOf(a),
       machines: a?.allowed ? Object.values(this.state.machines).filter((m) => m.id !== a.machine)
         .map((m) => ({ name: m.name, user: m.user, os: m.os, ...this.access(this.state, agent, m) })) : [],
     };

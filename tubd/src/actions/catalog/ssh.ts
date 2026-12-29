@@ -43,22 +43,22 @@ export const sshActions: Action[] = [
   }),
   action({
     id: 'ssh.machine.remove', method: 'DELETE', path: '/v1/ssh/machines/:id', group: 'agents', destructive: true,
-    title: 'Remove a machine', done: 'Removed a machine', doc: 'Owner only. No agent can open it any more, and agents on it need to be allowed again.',
+    title: 'Remove a machine', done: 'Removed a machine', doc: 'Owner only. No agent can open it any more, and agents on it open nothing until allowed again, which also brings it back.',
     input: { id: s.str('the machine\'s id') },
     run: (i, c, d) => { ownerOnly(c); return need(d.ssh, NO_SSH).removeMachine(i.id); },
   }),
   action({
     id: 'ssh.self', method: 'GET', path: '/v1/ssh/self', group: 'read',
-    title: 'List machines this agent can reach', doc: 'For the calling agent: {state: on|waiting|unknown, machines: [{name, user, os, ssh, sudo}]}. `shebang-tubs ssh` shows it.',
+    title: 'List machines this agent can reach', doc: 'For the calling agent: {state: on|waiting|off|unknown, machines: [{name, user, os, ssh, sudo}]}. `shebang-tubs ssh` shows it.',
     input: {},
     run: (_i, c, d) => need(d.ssh, NO_SSH).reach(self(c)),
   }),
   action({
     id: 'ssh.enroll', method: 'POST', path: '/v1/ssh/self', group: 'read',
     title: 'Set up SSH on this agent\'s machine', done: 'Set up SSH on its machine',
-    doc: 'Used by `shebang-tubs login` and `shebang-tubs ssh setup`, which gather what it needs. -> {authority, principal, machine, state}. A new agent waits until the owner allows it.',
-    input: { publicKey: s.str('the agent\'s ed25519 public key'), machine: s.obj('what the machine is'), previous: s.opt(s.str('the agent key this sign-in replaces')) },
-    run: (i, c, d) => need(d.ssh, NO_SSH).enroll(self(c), i.publicKey, i.machine, i.previous ? d.agents?.check(i.previous)?.id : undefined),
+    doc: 'Used by the command line tool, which gathers what it needs when it signs in and keeps it current by itself. -> {authority, principal, machine, state}. A new agent waits until the owner allows it.',
+    input: { publicKey: s.str('the agent\'s ed25519 public key'), machine: s.obj('what the machine is'), previous: s.opt(s.str('the agent key this sign-in replaces')), auto: s.opt(s.bool('the tool updating itself: never brings back a machine the owner removed')) },
+    run: (i, c, d) => need(d.ssh, NO_SSH).enroll(self(c), i.publicKey, i.machine, { previous: i.previous ? d.agents?.check(i.previous)?.id : undefined, auto: i.auto }),
   }),
   action({
     id: 'ssh.certificate', method: 'POST', path: '/v1/ssh/self/certificate', group: 'read',

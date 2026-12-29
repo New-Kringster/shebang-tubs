@@ -66,14 +66,19 @@ try {
   assert.equal(await sw('macbook', 'sudo').isChecked(), false, 'and sudo off');
   await rest(); await rest();
 
-  // Removing a machine takes it off the map; its agents move to No SSH yet.
+  // Removing a machine takes it off the map. Allow on its agent brings it back.
   await card('workshop').getByRole('button', { name: 'More for workshop' }).click();
   await p.getByRole('menuitem', { name: 'Remove machine' }).click();
   await ok().waitFor();
   await rest();
   await ok().click();
   await card('workshop').waitFor({ state: 'detached' });
-  await p.locator('.am-card.lost').getByRole('button', { name: 'hatch@workshop' }).waitFor();
+  await rest();
+  await p.locator('.am-agent', { hasText: 'hatch@workshop' }).getByRole('button', { name: 'Allow' }).click();
+  await ok().waitFor();
+  await rest();
+  await ok().click();
+  await card('workshop').waitFor();
   await rest(); await rest();
   assert.deepEqual(errors, []);
   console.log('ok');

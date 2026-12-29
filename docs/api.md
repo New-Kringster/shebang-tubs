@@ -461,15 +461,16 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/ssh/self`
 
-`ssh.self`: For the calling agent: {state: on|waiting|unknown, machines: [{name, user, os, ssh, sudo}]}. `shebang-tubs ssh` shows it.
+`ssh.self`: For the calling agent: {state: on|waiting|off|unknown, machines: [{name, user, os, ssh, sudo}]}. `shebang-tubs ssh` shows it.
 
 ### `POST /v1/ssh/self`
 
-`ssh.enroll`: Used by `shebang-tubs login` and `shebang-tubs ssh setup`, which gather what it needs. -> {authority, principal, machine, state}. A new agent waits until the owner allows it.
+`ssh.enroll`: Used by the command line tool, which gathers what it needs when it signs in and keeps it current by itself. -> {authority, principal, machine, state}. A new agent waits until the owner allows it.
 
 - `publicKey` (string, body): the agent's ed25519 public key
 - `machine` (object, body): what the machine is
 - `previous` (string, body, optional): the agent key this sign-in replaces
+- `auto` (boolean, body, optional): the tool updating itself: never brings back a machine the owner removed
 
 ### `POST /v1/ssh/self/certificate`
 
@@ -1713,7 +1714,7 @@ Approve, scope and revoke them.
 
 ### `DELETE /v1/ssh/machines/:id`
 
-`ssh.machine.remove` (destructive): Owner only. No agent can open it any more, and agents on it need to be allowed again.
+`ssh.machine.remove` (destructive): Owner only. No agent can open it any more, and agents on it open nothing until allowed again, which also brings it back.
 
 - `id` (string, path): the machine's id
 
