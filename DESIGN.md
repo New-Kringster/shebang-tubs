@@ -214,7 +214,7 @@ Fleet is one page for everything that connects this instance to other machines a
 - The icon at the top left names the machine on screen and switches to another. Opening a tub on another machine switches it too.
 - Keep each machine's icon and color with it wherever it appears.
 - Machines shows every machine together in the same dashboard. Fleet is the page of the machine on screen. A switch that differs between machines sits halfway.
-- Use the dashboard’s own parts and lighting in Desktop. Render all machine pages and the map from the installed app. Fetch the readings and actions from the machine so its version never decides how Desktop looks.
+- Use the dashboard’s own parts and lighting in Desktop: its tub icons and state badges, tiles, tally, switches and round menu. A page about every machine looks like the same page about one. Render all machine pages and the map from the installed app. Fetch the readings and actions from the machine so its version never decides how Desktop looks.
 - Connect, discover and choose a leader without being asked. When a person must act, offer it where they already are.
 - Tubs Desktop needs no phone layout. Check it in a tall window instead.
 

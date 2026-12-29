@@ -38,7 +38,7 @@ export function placeOf(url) {
 // a machine can never draw over the picker or the native controls.
 export function dashboardBounds(width, height, expanded = false) {
   const narrow = width <= 760;
-  const x = narrow ? 0 : 90;
+  const x = narrow ? 0 : 80;
   const y = 56;
   const bottom = narrow ? (expanded ? 148 : 82) : 0;
   return { x, y, width: Math.max(0, width - x), height: Math.max(0, height - y - bottom) };

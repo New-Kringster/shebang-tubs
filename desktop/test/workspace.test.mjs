@@ -32,7 +32,7 @@ test('the machine view cannot overlap the trusted rail, picker or additional too
       const bounds = dashboardBounds(width, 550, expanded);
       assert.equal(bounds.x + bounds.width, width);
       assert.equal(bounds.y, 56);
-      assert.equal(bounds.x, width <= 760 ? 0 : 90);
+      assert.equal(bounds.x, width <= 760 ? 0 : 80);
       assert.equal(bounds.y + bounds.height, width <= 760 ? (expanded ? 402 : 468) : 550);
     }
   }

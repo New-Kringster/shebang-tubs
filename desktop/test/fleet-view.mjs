@@ -27,7 +27,7 @@ async function launch(profile) {
   page.on('pageerror', e => errors.push(e.stack));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   win = await app.browserWindow(page);
-  await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
+  await app.evaluate(({ dialog }) => { globalThis.asked = []; dialog.showMessageBox = async (_, q) => { globalThis.asked.push(q.message); return { response: 1 }; }; });
 }
 const click = (key, id) => page.locator('[data-key="' + key + '"]' + (id === undefined ? '' : '[data-id="' + id + '"]') + ':visible').first().click();
 const title = name => page.getByRole('heading', { name, exact: true }).first().waitFor();
@@ -64,13 +64,16 @@ async function pick(name) {
 
 try {
   const gb = 1e9, made = {};
-  const list = names => ({ async list() { return names.map(([name, state, color, icon, health]) => ({ name, color, icon, createdAt: new Date(Date.now() - 9e8).toISOString(),
-    services: ['web', 'db'].map(service => ({ service, state: state === 'running' ? 'running' : 'exited', exitCode: 0, ...(health && service === 'db' ? { health } : {}) })) })); },
-    async start() {}, async stop() {} });
+  const list = names => {
+    const state = new Map(names.map(([name, now]) => [name, now]));
+    return { async list() { return names.map(([name, , color, icon, { health, ...more } = {}]) => ({ name, color, icon, createdAt: new Date(Date.now() - 9e8).toISOString(), ...more,
+      services: ['web', 'db'].map(service => ({ service, state: state.get(name) === 'running' ? 'running' : 'exited', exitCode: 0, ...(health && service === 'db' ? { health } : {}) })) })); },
+    async start(name) { state.set(name, 'running'); }, async stop(name) { state.set(name, 'stopped'); } };
+  };
   const machine = (name, look, workloads, numbers) => f.machine(name, true, { coordinated: true, live: true, look, workloads, numbers }).then(m => made[name] = m);
-  await machine('studio', { icon: 'monitor', color: '#4d9de0' }, list([['notes', 'running', '#f5d547', 'notebook-pen'], ['jellyfin', 'running', '#9b7bff', 'clapperboard'], ['old-blog', 'stopped', '#ff6fae', 'rss']]),
+  await machine('studio', { icon: 'monitor', color: '#4d9de0' }, list([['notes', 'running', '#f5d547', 'notebook-pen', { publicUrl: 'https://notes.example.com' }], ['jellyfin', 'running', undefined, undefined, { app: 'jellyfin' }], ['old-blog', 'stopped', '#ff6fae', 'rss'], ['proxy', 'running', undefined, undefined, { tags: ['hidden'] }]]),
     { cpus: 10, load: [1.4, 1.2, 1], memory: { totalBytes: 32 * gb, availableBytes: 17 * gb }, disk: { totalBytes: 500 * gb, freeBytes: 310 * gb } });
-  await machine('nas', { icon: 'hard-drive', color: '#ff9f1c' }, list([['photos', 'running', '#3ddc97', 'image'], ['backups', 'running', '#4d9de0', 'archive', 'unhealthy']]),
+  await machine('nas', { icon: 'hard-drive', color: '#ff9f1c' }, list([['photos', 'running', '#3ddc97', 'image'], ['backups', 'running', '#4d9de0', 'archive', { health: 'unhealthy' }]]),
     { cpus: 4, load: [2.2, 2.1, 2], memory: { totalBytes: 16 * gb, availableBytes: 5 * gb }, disk: { totalBytes: 8000 * gb, freeBytes: 1100 * gb } });
   await machine('cloud', { icon: 'server', color: '#ff6fae' }, list([['website', 'running', '#ff4d3d', 'globe'], ['api', 'running', '#2ec4b6', 'cable']]),
     { cpus: 2, load: [.3, .3, .2], memory: { totalBytes: 4 * gb, availableBytes: 2.6 * gb }, disk: { totalBytes: 80 * gb, freeBytes: 52 * gb } });
@@ -145,8 +148,38 @@ try {
   await click('go-tubs');
   await title('Tubs');
   assert.equal(await page.locator('.group').count(), 3);
-  await page.locator('.group-head').filter({ hasText: 'nas' }).filter({ hasText: '1 needs attention' }).waitFor();
+  // Each tub looks as it does on its own machine's dashboard.
+  const tile = name => page.locator('.tile').filter({ has: page.locator('.tile-name', { hasText: name }) });
+  await tile('backups').and(page.locator('[data-tone=warn]')).filter({ hasText: 'Needs attention' }).waitFor();
+  assert.match(await page.locator('.tally').innerText(), /1 needs attention\s+5 running\s+1 stopped/);
+  assert.equal(await tile('notes').locator('.tile-where').innerText(), 'notes.example.com');
+  assert.equal(await tile('photos').locator('.tile-where').innerText(), 'Private');
+  assert.match(await tile('jellyfin').locator('.mark.app-logo img').getAttribute('src'), /template-icons\/jellyfin\.png$/);
+  assert.equal(await tile('notes').locator('.mark.solid.pale').evaluate(el => getComputedStyle(el).getPropertyValue('--c').trim()), '#f5d547');
+  assert.equal(await tile('proxy').isVisible(), false, 'What its owner hid stays folded');
+  await page.locator('.hidden-tubs summary').click();
+  await tile('proxy').waitFor();
+  await delay(2500);
+  assert(await tile('proxy').isVisible(), 'and stays open while readings come in');
+  await page.locator('.hidden-tubs summary').click();
   await shot('tubs-fleet');
+  // Nothing moves under the pointer when a tub stops.
+  const places = () => page.locator('.tile-name:visible').allInnerTexts(), before = await places();
+  await tile('jellyfin').hover();
+  await tile('jellyfin').locator('[data-key=live-stop]').click();
+  await tile('jellyfin').and(page.locator('[data-tone=off]')).filter({ hasText: 'Stopped' }).waitFor();
+  assert.deepEqual(await app.evaluate(() => globalThis.asked), [], 'stopping a tub asks nothing, as on its own dashboard');
+  assert.deepEqual(await places(), before);
+  await page.mouse.move(700, 5);
+  await delay(300);
+  await page.screenshot({ path: join(out, 'tubs-stopped.png') });
+  await tile('jellyfin').hover();
+  await tile('jellyfin').locator('[data-key=live-start]').click();
+  await tile('jellyfin').and(page.locator('[data-tone=ok]')).waitFor();
+  // The rail is the dashboard's: round, with icons alone.
+  for (const box of await page.locator('nav .nav-item:visible').evaluateAll(all => all.map(el => { const { width, height } = el.getBoundingClientRect(); return { width, height, text: el.innerText, name: el.title }; }))) {
+    assert(Math.abs(box.width - box.height) < 1 && !box.text && box.name, JSON.stringify(box));
+  }
   await click('go-overview');
   await click('live-history');
   await page.locator('#closer[open] .plot .line').nth(5).waitFor({ state: 'attached' });
@@ -159,6 +192,7 @@ try {
   await title('Settings');
   const disks = page.locator('[data-part=disks] > .setting-main [data-key=setting], [data-part=disks] .setting-main [data-key=setting]').first();
   await until(async () => await disks.getAttribute('aria-checked') === 'true', 'All machines agree');
+  assert(await disks.evaluate(el => getComputedStyle(el).backgroundColor === getComputedStyle(document.querySelector('.tally [data-tone=ok] .glyph') ?? Object.assign(document.body.appendChild(document.createElement('i')), { style: 'color: var(--ok)' })).color), 'The dashboard’s switch, in its green');
   await page.locator('[data-key=setting-open][data-id=disks]').click();
   await page.locator('.setting-machines [data-key=setting]').nth(1).click();
   await until(async () => await disks.getAttribute('aria-checked') === 'mixed' && !await page.locator('[data-busy]').count(), 'One machine differs');

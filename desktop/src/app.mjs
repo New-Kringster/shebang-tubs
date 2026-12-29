@@ -1320,15 +1320,6 @@ export async function run({
       return true;
     },
     async manage({ id, op, name }) {
-      if (
-        op === 'stop' &&
-        !(await confirm(
-          'Stop ' + name + '?',
-          'On ' + fleet.row(id).name + '. Its data stays in place.',
-          'Stop',
-        ))
-      )
-        return;
       const current = account;
       try {
         await fleet.action({ id, op, name });

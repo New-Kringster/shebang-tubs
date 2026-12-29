@@ -57,17 +57,6 @@
 .section-head > .btn { margin-left: auto; }
 .section-head > .log-source + .btn { margin-left: 0; }
 #find-app { width: 210px; min-height: 36px; border-radius: 18px; padding: 6px 14px; font-size: 14px; }
-.app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 252px), 1fr)); gap: 10px; }
-.app-tile { position: relative; border-radius: 20px; background: var(--surface); box-shadow: inset 0 1px #ffffff0c; min-height: 76px; transition: background-color .15s ease; }
-.app-tile:not(.skeleton):hover { background: var(--raised); }
-.app-open { display: flex; align-items: center; gap: 13px; width: 100%; min-height: 76px; padding: 13px 52px 13px 14px; background: none; border-radius: inherit; text-align: left; }
-.app-open > span:last-child { display: grid; gap: 3px; min-width: 0; }
-.app-open b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.app-open .app-state { font-size: 13px; color: var(--ink-3); }
-.app-visit { position: absolute; right: 10px; top: 50%; translate: 0 -50%; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; background: transparent; }
-.app-visit .icon { opacity: .6; }
-.app-visit:hover { background: #ffffff17; }
-.app-visit:hover .icon { opacity: 1; }
 .live-empty { justify-items: center; text-align: center; padding: 36px 20px; gap: 8px; }
 .live-empty .icon { width: 28px; height: 28px; opacity: .8; }
 .live-empty .btn { margin-top: 10px; }
@@ -159,7 +148,7 @@ main > .live-note { margin-bottom: 12px; }
 /* A machine's face: its icon in its color, at any size. The fleet is the
    colors of its machines side by side. */
 .device-look { flex: none; width: 34px; height: 34px; }
-.device-look.badge { width: 46px; height: 46px; border-radius: 30%; }
+.device-look.icon-box { width: 46px; height: 46px; border-radius: 30%; }
 .device-look.big { width: 46px; height: 46px; }
 .fleet-look {
   flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: 34px; height: 34px;
@@ -168,23 +157,17 @@ main > .live-note { margin-bottom: 12px; }
 .fleet-look i { border-radius: 32%; background: var(--device-color); }
 .fleet-look[data-count="1"] { grid-template-columns: 1fr; }
 .fleet-look[data-count="3"] i:first-child { grid-column: 1 / -1; }
-.mark { position: relative; display: block; flex: none; width: 46px; height: 46px; border-radius: 28%; }
-.mark > svg { display: block; width: 100%; height: 100%; }
-.mark.small { width: 36px; height: 36px; }
-.mark.big { width: 64px; height: 64px; }
-.mark > .dot {
-  position: absolute; right: -4%; bottom: -4%; width: 28%; height: 28%; box-sizing: border-box;
-  border-radius: 50%; border: 2px solid var(--surface); background: var(--tone, #6d7073); box-shadow: none;
-}
+/* Drawn from the icon library, in the color of the words around it. */
+.glyph { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mark > .glyph { width: 50%; height: 50%; color: var(--on, var(--c)); }
+.badge .glyph { width: 11px; height: 11px; stroke-width: 3; }
+.mark.small { width: 36px; height: 36px; border-radius: 11px; }
+.mark.big .badge .glyph { width: 13px; height: 13px; }
+.mark > .dot { position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 2.5px var(--surface); }
 .mark > .corner { position: absolute; left: -9%; top: -9%; width: 40%; height: 40%; box-shadow: 0 0 0 2px var(--surface); background: color-mix(in srgb, var(--device-color) 26%, #1d1f21); }
 .mark > .corner::before { width: 64%; height: 64%; }
-[data-tone=ok] { --tone: #4ade9f; }
-[data-tone=warn] { --tone: #f3c55c; }
-[data-tone=bad] { --tone: #ff7a66; }
-[data-tone=off] { --tone: #75787b; }
 small[data-tone] { display: flex; align-items: center; gap: 7px; }
 small[data-tone] > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
-[data-away] { opacity: .55; }
 
 /* The switcher at the top left, and its menu. */
 #controls .picker { height: 48px; padding: 4px 12px 4px 5px; outline-offset: -2px; }
@@ -192,7 +175,7 @@ small[data-tone] > i { flex: none; width: 7px; height: 7px; border-radius: 50%; 
 #controls .picker[aria-expanded=true] { background: var(--surface); }
 #controls .picker > .icon { transition: rotate .16s ease; }
 #controls .picker[aria-expanded=true] > .icon { rotate: 180deg; }
-#still { position: fixed; z-index: 1; top: 56px; left: 90px; width: calc(100vw - 90px); height: calc(100dvh - 56px); pointer-events: none; }
+#still { position: fixed; z-index: 1; top: 56px; left: 80px; width: calc(100vw - 80px); height: calc(100dvh - 56px); pointer-events: none; }
 /* The next machine is on its way. */
 .turning :is(main, #still) { opacity: .45; transition: opacity .2s; }
 #switch-menu {
@@ -218,7 +201,7 @@ small[data-tone] > i { flex: none; width: 7px; height: 7px; border-radius: 50%; 
 
 body .live > .page-head.page-head { margin: 0; }
 .page-head { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 4px 14px; min-height: 52px; }
-.page-head h1 { font-size: clamp(26px, 2.8vw, 34px); }
+.page-head h1 { font-size: 28px; }
 .page-head .actions { margin-left: auto; }
 
 /* The overview keeps the proportions of the machine's own dashboard. */
@@ -267,6 +250,7 @@ body .live > .page-head.page-head { margin: 0; }
 .board .latest .sub { display: flex; align-items: center; gap: 6px; }
 .board .latest .device-look { width: 20px; height: 20px; }
 .board .tub-link .mark { height: auto; }
+.board .tub-link .mark > .glyph { width: 62%; height: 62%; }
 .board .tub-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-side { display: grid; gap: 10px; align-content: start; }
 .board-side .panel { padding: 18px 20px; gap: 14px; border-radius: 26px; }
@@ -330,14 +314,28 @@ body .live > .page-head.page-head { margin: 0; }
 .thresholds th { color: var(--ink-3); font-weight: 550; }
 .thresholds [data-tone] { color: var(--tone); font-weight: 650; }
 
-/* Tubs, grouped under the machine they run on. */
+/* Tubs, grouped under the machine they run on. Tiles, tally and page head are
+   the dashboard's own. */
+.live > .page-head.fleet-head { padding: 18px 24px; justify-content: space-between; }
+.fleet-head .row { width: auto; }
+.tally .glyph { width: 15px; height: 15px; color: var(--tone); }
+.pending .glyph { width: 15px; height: 15px; color: var(--ink); }
+.hidden-tubs .glyph { width: 16px; height: 16px; }
+.hidden-tubs { margin: 0; padding: 0; background: none; }
+.tile-name { display: block; justify-self: start; max-width: 100%; padding: 0; background: none; text-align: left; }
+.tile-name:active { transform: none; }
+.tile-skel { min-height: 86px; }
+.workspace .tile-actions .glyph { width: 18px; height: 18px; }
+@media (hover: hover) and (pointer: fine) {
+  .workspace .fleet .tile:not(:hover, :focus-within) .tile-actions > * { opacity: 0; }
+}
 .groups { display: grid; gap: 26px; }
 .group { display: grid; gap: 10px; }
 .group-head { display: flex; align-items: center; gap: 11px; justify-self: start; padding: 5px 12px 5px 5px; margin-left: -5px; border-radius: 99px; background: none; text-align: left; }
 .group-head:hover { background: var(--hover); }
 .group-head b { font-size: 17px; }
 .group-head .icon { width: 15px; height: 15px; opacity: .6; }
-.page-head #find-app { min-height: 42px; border-radius: 21px; }
+.page-head #find-app { width: 230px; min-height: 42px; border-radius: 21px; }
 
 /* A tub's own page. */
 .app-hero.panel { display: flex; align-items: center; gap: 18px; padding: clamp(14px, 1.8vw, 22px); border-radius: 32px; }
@@ -371,32 +369,36 @@ body .live > .page-head.page-head { margin: 0; }
 
 /* Settings for one machine or all of them. The switch rests in the middle
    when machines differ. */
-.settings-page { width: min(100%, 860px); }
-.setting-group { gap: 8px; padding: 20px 22px 12px; }
+.settings-page { width: 100%; max-width: none; }
+.setting-group { gap: 12px; padding: 20px 24px 12px; border-radius: 22px; }
 .setting-group > header { display: grid; gap: 2px; justify-content: stretch; }
 .setting-group h2 { font-size: 18px; }
 .setting-group ul { list-style: none; margin: 0; padding: 0; width: 100%; }
-.setting + .setting { border-top: 1px solid var(--line); }
-.setting-main { display: flex; align-items: center; gap: 14px; min-height: 60px; }
-.setting-open { flex: 1; display: flex; align-items: center; gap: 14px; padding: 10px 8px; margin-left: -8px; border-radius: 14px; background: none; text-align: left; }
+.setting-group > ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 40px; align-items: start; }
+.setting { border-top: 1px solid var(--line); }
+.setting-main { display: flex; align-items: center; gap: 14px; min-height: 48px; }
+.setting-open { flex: 1; display: flex; align-items: center; gap: 14px; min-height: 40px; padding: 4px 8px; margin-left: -8px; border-radius: 12px; background: none; text-align: left; }
 button.setting-open:hover { background: #ffffff0d; }
 .setting-open > span:first-child { flex: 1; }
-.setting-open b { display: block; font-size: 15px; font-weight: 560; line-height: 1.4; }
+.setting-open b { display: block; font-size: 15px; font-weight: 450; line-height: 1.35; }
 .setting-open > .icon { width: 15px; height: 15px; opacity: .6; flex: none; transition: rotate .16s ease; }
 .setting-open[aria-expanded=true] > .icon { rotate: 180deg; }
 .who { display: flex; gap: 4px; flex: none; }
 .who .device-look { width: 24px; height: 24px; }
 .who [data-on=false] .device-look { filter: grayscale(1); opacity: .35; }
 .setting-machines { display: grid; padding: 0 0 10px 8px !important; }
-.setting-machines li { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+.setting-machines li { display: flex; align-items: center; gap: 12px; min-height: 40px; font-size: 14px; }
+/* Opening a setting is there when it is looked for. It calls when machines differ. */
+@media (hover: hover) and (pointer: fine) {
+  .setting-main:not(:hover, :focus-within, :has([aria-checked=mixed])) > .setting-open[aria-expanded=false] > .icon { opacity: 0; }
+}
 .setting-machines li > span:nth-child(2) { flex: 1; }
 .setting-machines .device-look { width: 28px; height: 28px; }
 .setting-problem { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: #ffc3b8; font-size: 14px; }
 .setting-problem .icon { width: 16px; height: 16px; }
-.switch[aria-checked=mixed] > span { background: linear-gradient(90deg, #5c9384, #6d8a83); }
-.switch[aria-checked=mixed] > span::before { transform: translateX(10px); }
-.switch[data-busy] { cursor: progress; }
-.switch[data-busy] > span { opacity: .65; }
+.switch[aria-checked=mixed] { background: linear-gradient(90deg, color-mix(in oklab, var(--ok) 62%, #0000), color-mix(in oklab, var(--ok) 26%, #0000)); }
+.switch[aria-checked=mixed]::after { translate: 8px 0; background: var(--ink); }
+.switch[data-busy] { cursor: progress; opacity: .7; }
 .setting-missing { gap: 12px; padding: 14px 18px; }
 .setting-missing .row { gap: 13px; }
 .setting-wait { height: 48px; border-radius: 14px; background: #ffffff0b; }
@@ -409,20 +411,21 @@ button.setting-open:hover { background: #ffffff0d; }
 .leader-choices button:hover { background: #ffffff14; }
 .leader-choices [aria-checked=true] { background: #2b3c38; box-shadow: inset 0 0 0 1.5px var(--mint); }
 .leader-choices b { display: block; font-size: 15px; }
-.leader-choices :is(.device-look, .badge) { width: 38px; height: 38px; border-radius: 30%; }
-.leader-choices .badge .icon { width: 18px; height: 18px; }
+.leader-choices :is(.device-look, .icon-box) { width: 38px; height: 38px; border-radius: 30%; }
+.leader-choices .icon-box .icon { width: 18px; height: 18px; }
 small.leads { display: flex; align-items: center; gap: 6px; color: var(--mint); }
 small.leads .icon { width: 14px; height: 14px; }
 
 @media (max-width: 760px) {
   .app-hero { flex-wrap: wrap; gap: 12px 14px; border-radius: 26px; }
-  .app-hero .mark.big { width: 52px; height: 52px; }
+  .app-hero .mark.big { width: 52px; height: 52px; border-radius: 16px; }
   .app-hero .live-title { flex: 1 1 150px; }
   .app-hero .round-controls { width: 100%; }
   .round-controls .round.main { flex: 1; }
   .page-head .actions { width: 100%; margin: 0; }
   .page-head #find-app { flex: 1; width: auto; }
   .setting-group { padding: 16px 16px 8px; }
+  .setting-group > ul { grid-template-columns: minmax(0, 1fr); }
   .who { display: none; }
   #closer { padding: 18px; }
 }

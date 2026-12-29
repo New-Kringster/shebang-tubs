@@ -39,3 +39,15 @@ test('the scene and the drawings of apps are read from the dashboard and its ico
   assert(Object.keys(drawings).length > 1000);
   assert.match(drawings.box, /^<path /);
 });
+
+test('tubs bring the dashboard’s own logos, tiles and switches', () => {
+  const css = text('tubs.css');
+  for (const part of ['.mark.solid {', '.badge {', '.tile-where {', '.fleet-head .tally {', '.workspace .fleet .tile-actions {']) assert(css.includes(part), part);
+  // A switch here is a button, because one for many machines can rest in between.
+  assert(!css.includes('input.switch') && css.includes('.switch:is(:checked, [aria-checked=true]) {'));
+  assert(files.has('template-icons/jellyfin.png'));
+  const logos = JSON.parse(text('drawings.js').match(/^export const logos = (.*);$/m)![1]!);
+  assert(logos.length > 300 && logos.every((name: string) => files.has('template-icons/' + name + '.png')));
+  // A stopped tub breaks up into the same dots as on the dashboard.
+  assert.match(text('gone.svg'), /^<svg [^>]*viewBox="0 0 48 48"/);
+});
