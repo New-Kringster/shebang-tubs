@@ -265,6 +265,13 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => d.store.removeAddress(i.name, i.label),
   }),
   action({
+    id: 'tub.address.move', method: 'POST', path: '/v1/tubs/:name/addresses/:label/move', group: 'apps',
+    title: 'Make {label} open {to}', done: 'Made {label} open {to} instead of {name}',
+    doc: 'The address opens another tub (or another public service of the same one) from then on. It keeps its DNS record and its pause, and visitors never find it gone. Nothing changes if any step fails.',
+    input: { name, label: s.str('the address\'s label'), to: s.str('the tub it opens from now on'), service: s.opt(s.str('which of its public services; default the first')) },
+    run: (i, _c, d) => d.store.moveAddress(i.name, i.label, i.to, i.service || undefined),
+  }),
+  action({
     id: 'tub.address.pause', method: 'POST', path: '/v1/tubs/:name/addresses/:label/pause', group: 'apps',
     title: 'Pause {label}', done: 'Paused {label} on {name}', doc: 'Takes the address offline but keeps it.',
     input: { name, label: s.str('the address\'s label') },

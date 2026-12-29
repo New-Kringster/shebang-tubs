@@ -307,6 +307,8 @@ export interface TubInfo {
   port?: number;
   /** On the LAN, through the port tubd assigned. */
   url?: string;
+  /** The tub that this one is a preview of. */
+  previewOf?: string;
   domain?: string;
   /** https://<domain>, when the tub has a public address. */
   publicUrl?: string;
@@ -3093,6 +3095,7 @@ export class TubStore {
       domain: rec.domain,
       publicUrl: rec.domain ? `https://${rec.domain}` : undefined,
       ...(site ? { site } : {}),
+      ...(rec.preview ? { previewOf: rec.preview.of } : {}),
       ...(!rec.maintenance && !rec.gate && rec.domain && !rec.paused?.includes(rec.domain) && this.fleetAddress
         ? { leaderUrl: this.fleetAddress(name, rec.createdAt, rec.domain) } : {}),
       ...(publics.length ? { publics } : {}),
@@ -5724,24 +5727,103 @@ export class TubStore {
       const dir = this.tubDir(name);
       const meta = await readMeta(dir);
       await edge.removeRecord(name, hostname);
-      if (rec.domain === hostname) {
-        // The main service's next address (one that names no service) takes over.
-        const next = rec.addresses?.find((a) => !a.service);
-        if (next) rec.domain = next.host;
-        else delete rec.domain;
-        rec.addresses = rec.addresses?.filter((a) => a !== next);
-      } else {
-        rec.addresses = rec.addresses?.filter((a) => a.host !== hostname);
-      }
-      if (!rec.addresses?.length) delete rec.addresses;
-      rec.paused = rec.paused?.filter((h) => h !== hostname);
-      if (!rec.paused?.length) delete rec.paused;
+      this.dropAddress(rec, hostname);
       await edge.setRoutes(await this.routes(state));
       await this.trySyncAuth(name, dir, meta, rec);
       await this.state.write(state);
       await this.writeOverride(name, dir, meta, rec);
       await this.compose(name, dir, rec).up();
       return this.info(name, state);
+    });
+  }
+
+  /** Takes an address out of the record. The main service's next one (one that names no service) becomes the main address. */
+  private dropAddress(rec: TubRecord, hostname: string): void {
+    const next = rec.domain === hostname ? rec.addresses?.find((a) => !a.service) : undefined;
+    if (next) rec.domain = next.host;
+    else if (rec.domain === hostname) delete rec.domain;
+    rec.addresses = rec.addresses?.filter((a) => a !== next && a.host !== hostname);
+    if (!rec.addresses?.length) delete rec.addresses;
+    rec.paused = rec.paused?.filter((h) => h !== hostname);
+    if (!rec.paused?.length) delete rec.paused;
+  }
+
+  /**
+   * Makes one address (by hostname or label) open another tub, or another
+   * public service of the same one. `service` defaults to the main one. Its
+   * DNS record stays, and so does a pause: the other tub is made ready, then
+   * the routes change once, so visitors never find nothing there. A stopped
+   * tub stays stopped. When any of it fails, all of it is put back.
+   */
+  moveAddress(name: string, label: string, to: string, service?: string): Promise<{ from: TubInfo; to: TubInfo }> {
+    const what = 'moving an address';
+    if (to !== name) this.activity.set(to, what);
+    return this.busy(name, what, async () => {
+      const state = await this.known(name);
+      await this.known(to);
+      const hostname = hostnamesOf(state.tubs[name]).find((h) => h === label || h.split('.')[0] === label);
+      if (!hostname) throw new TubError(404, `${name} has no address ${label}`);
+      const names = [...new Set([to, name])];
+      for (const n of names) if (state.tubs[n]!.preview) throw new TubError(409, `${n} is a preview: its address comes and goes with it`);
+      const metas = new Map<string, TubMeta>();
+      for (const n of names) metas.set(n, await readMeta(this.tubDir(n)));
+      const { public: main, publics } = metas.get(to)!;
+      if (!main) throw new TubError(400, `${to} has no public service (public in tub.yaml)`);
+      const svc = service || main.service;
+      if (!publics.some((p) => p.service === svc)) throw new TubError(400, `${svc} is not a public service of ${to} (public in tub.yaml lists ${publics.map((p) => p.service).join(', ')})`);
+      const infos = async () => ({ from: await this.info(name, state), to: await this.info(to, state) });
+      if (to === name && addressesOf(state.tubs[to], main.service).some((a) => a.host === hostname && a.service === svc)) return infos();
+      this.checkRules(to, state.tubs[to]!, hostname);
+      const edge = this.requireEdge();
+      const running = new Set<string>();
+      for (const n of names) {
+        const services = await this.compose(n, this.tubDir(n), state.tubs[n]).ps().catch(() => []);
+        // Its containers are frozen as they are, so it could not join the network that visitors come from.
+        if (n === to && services.some((s) => s.state === 'paused')) throw new TubError(409, `${to} is paused: resume it first`);
+        if (services.some((s) => s.state === 'running' || s.state === 'restarting')) running.add(n);
+      }
+      /** Writes what tubd adds to the tub's Compose files, and has the tub take it on if it runs. */
+      const refit = async (n: string) => {
+        await this.writeOverride(n, this.tubDir(n), metas.get(n)!, state.tubs[n]!);
+        if (running.has(n)) await this.compose(n, this.tubDir(n), state.tubs[n]).up();
+      };
+
+      const before = names.map((n) => [n, structuredClone(state.tubs[n]!)] as const);
+      const envs: (() => Promise<void>)[] = [];
+      for (const n of names) envs.push(await this.keepEnv(this.tubDir(n)));
+      const dest = state.tubs[to]!;
+      const paused = state.tubs[name]!.paused?.includes(hostname);
+      this.dropAddress(state.tubs[name]!, hostname);
+      if (svc === main.service && !dest.domain) dest.domain = hostname;
+      else dest.addresses = [...(dest.addresses ?? []), svc === main.service ? { host: hostname } : { host: hostname, service: svc }];
+      if (paused) dest.paused = [...(dest.paused ?? []), hostname];
+      let handed = false;
+      try {
+        await this.syncAuth(to, this.tubDir(to), metas.get(to)!, dest);
+        await refit(to);
+        await edge.setRoutes(await this.routes(state));
+        if (to !== name) {
+          await edge.handRecord(name, to, hostname);
+          handed = true;
+          await this.trySyncAuth(name, this.tubDir(name), metas.get(name)!, state.tubs[name]!);
+          await refit(name);
+        }
+        await this.state.write(state);
+      } catch (err) {
+        for (const [n, rec] of before) state.tubs[n] = rec;
+        const undo = (what: string, p: Promise<unknown>) => p.catch((e: Error) => console.error(`${hostname}: could not put ${what} back: ${e.message}`));
+        for (const back of envs) await undo('the sign-in values', back());
+        if (handed) await undo('its DNS record', edge.handRecord(to, name, hostname));
+        // The first tub is back on the network before visitors are sent there again.
+        for (const n of [...names].reverse()) {
+          await undo(n, refit(n));
+          if (n === name) await undo('the routes', this.routes(state).then((r) => edge.setRoutes(r)));
+        }
+        throw err;
+      }
+      return infos();
+    }).finally(() => {
+      if (to !== name && this.activity.get(to) === what) this.activity.delete(to);
     });
   }
 

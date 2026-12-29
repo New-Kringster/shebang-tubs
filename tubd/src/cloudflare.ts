@@ -163,6 +163,11 @@ export class Cloudflare {
     return this.call<DnsRecord>('POST', `/zones/${zoneId}/dns_records`, { ...rec, ttl: 1 });
   }
 
+  /** Changes a record's comment and nothing else, so what it points at never stops resolving. */
+  async commentRecord(zoneId: string, id: string, comment: string): Promise<void> {
+    await this.call('PATCH', `/zones/${zoneId}/dns_records/${id}`, { comment });
+  }
+
   async deleteRecord(zoneId: string, id: string): Promise<void> {
     await this.call('DELETE', `/zones/${zoneId}/dns_records/${id}`);
   }

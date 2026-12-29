@@ -115,6 +115,10 @@ export function fakeCloudflare(goodToken: string) {
       s.records.push(r);
       return ok(r);
     }
+    if ((m = /^\/zones\/zone[12]\/dns_records\/([^/]+)$/.exec(p)) && method === 'PATCH') {
+      const r = s.records.find((x) => x.id === m![1]);
+      return r ? ok(Object.assign(r, body)) : fail(404, 'no such record');
+    }
     if ((m = /^\/zones\/zone[12]\/dns_records\/([^/]+)$/.exec(p)) && method === 'DELETE') {
       s.records = s.records.filter((r) => r.id !== m![1]);
       return ok({ id: m[1] });

@@ -374,6 +374,20 @@ export const SCREENS: Screen[] = [
     await p.getByRole('switch', { name:'ocrelo.com', exact:true }).click();
     await p.waitForSelector('dialog.confirm-dialog');
   } },
+  { name:'settings-network-move', hash:'#/settings/network', ready:'.tn-row', screenOnly:true, then:async p => {
+    const plug = p.getByRole('button', { name:'Change app, flashdeck.ocrelo.com' });
+    // On a phone it is in the menu of the tub beside the address.
+    if (await plug.isVisible()) await plug.click();
+    else { await p.getByRole('button', { name:'flashdeck, flashdeck.ocrelo.com' }).click(); await p.getByRole('menuitem', { name:'Change app' }).click(); }
+    await p.locator('dialog .app-pick', { hasText:'jellyfin' }).click();
+  } },
+  { name:'settings-network-pull', hash:'#/settings/network', ready:'.tn-row', screenOnly:true, then:async p => {
+    if (!await p.locator('.tn-tub').first().isVisible()) return; // a phone has no lines to the tubs
+    const at = async (x:import('playwright-core').Locator) => { const r = (await x.boundingBox())!; return [r.x + r.width / 2, r.y + r.height / 2] as const; };
+    await p.mouse.move(...await at(p.getByRole('button', { name:'Change app, flashdeck.ocrelo.com' })));
+    await p.mouse.down();
+    await p.mouse.move(...await at(p.locator('.tn-tub', { hasText:'jellyfin' })), { steps:4 });
+  } },
   { name:'settings-network-here', mode:'tunnel-here', hash:'#/settings/network', ready:'.tn-row', screenOnly:true, then:async p => {
     await p.getByRole('switch', { name:'ocrelo.com', exact:true }).click();
     await p.waitForSelector('dialog.confirm-dialog');

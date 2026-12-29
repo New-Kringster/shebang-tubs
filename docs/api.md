@@ -693,6 +693,15 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `label` (string, path): the address's label
 
+### `POST /v1/tubs/:name/addresses/:label/move`
+
+`tub.address.move`: The address opens another tub (or another public service of the same one) from then on. It keeps its DNS record and its pause, and visitors never find it gone. Nothing changes if any step fails.
+
+- `name` (string, path): the tub
+- `label` (string, path): the address's label
+- `to` (string, body): the tub it opens from now on
+- `service` (string, body, optional): which of its public services; default the first
+
 ### `POST /v1/tubs/:name/addresses/:label/pause`
 
 `tub.address.pause`: Takes the address offline but keeps it.

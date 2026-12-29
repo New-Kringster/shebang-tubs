@@ -61,6 +61,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     clearDomain: async (name) => (calls.push(`private ${name}`), { name, createdAt: '', services: [] }),
     addAddress: async (name, label) => (calls.push(`address ${name} ${label}`), { name, createdAt: '', services: [], domain: `${name}.example.com`, publics: [{ service: 'app', port: 3000, addresses: [`${name}.example.com`, `${label}.example.com`] }] }),
     removeAddress: async (name, label) => (calls.push(`unaddress ${name} ${label}`), { name, createdAt: '', services: [], domain: `${name}.example.com` }),
+    moveAddress: async (name, label, to, service) => (calls.push(`move ${name} ${label} ${to} ${service ?? '-'}`), { from: { name, createdAt: '', services: [] }, to: { name: to, createdAt: '', services: [], domain: `${label}.example.com` } }),
     pauseAddress: async (name, label, paused) => (calls.push(`${paused ? 'pause' : 'resume'} ${name} ${label}`), { name, createdAt: '', services: [], ...(paused ? { paused: [`${label}.example.com`] } : {}) }),
     pauseTub: async (name, paused) => (calls.push(`${paused ? 'pause' : 'resume'} tub ${name}`), { name, createdAt: '', services: [] }),
     setRedirect: async (name) => ({ name, createdAt: '', services: [] }),
@@ -598,6 +599,11 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal(r.status, 200);
     assert.deepEqual((await r.json()).paused, ['notes-v2.example.com']);
     assert.equal((await req('POST', '/v1/tubs/notes/addresses/notes-v2/resume', { headers: key() })).status, 200);
+    const moved = await req('POST', '/v1/tubs/notes/addresses/notes-v2/move', { body: { to: 'photos' }, headers: key() });
+    assert.equal(moved.status, 200);
+    assert.equal((await moved.json()).to.name, 'photos');
+    assert.equal(calls.at(-1), 'move notes notes-v2 photos -');
+    assert.equal((await req('POST', '/v1/tubs/notes/addresses/notes-v2/move', { body: {}, headers: key() })).status, 400, 'to is required');
     assert.ok(calls.includes('pause notes notes-v2') && calls.includes('resume notes notes-v2'));
     assert.equal((await req('POST', '/v1/tubs/notes/pause', { headers: key() })).status, 200);
     assert.equal((await req('POST', '/v1/tubs/notes/resume', { headers: key() })).status, 200);

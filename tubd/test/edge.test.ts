@@ -259,6 +259,27 @@ describe('Edge', () => {
     assert.ok(!cf.s.records.some((r) => r.name === 'notes.example.com'));
   });
 
+  it('hands a record to another tub in place, and only one that is the first tub’s', async () => {
+    const edge = make();
+    await edge.init();
+    await edge.addRecord('notes', 'n2.example.com');
+    const before = cf.s.records.find((r) => r.name === 'n2.example.com')!;
+    const { id, content } = before;
+    await edge.handRecord('notes', 'photos', 'n2.example.com');
+    const now = cf.s.records.filter((r) => r.name === 'n2.example.com');
+    assert.deepEqual(now.map((r) => [r.id, r.content, r.comment]), [[id, content, 'shebang-tub:photos']], 'the same record: the address never stops resolving');
+    await edge.handRecord('notes', 'photos', 'n2.example.com'); // done already
+    await edge.checkFree('photos', 'n2.example.com');
+    await rejectsWith(edge.handRecord('notes', 'blog', 'n2.example.com'), 409);
+    await rejectsWith(edge.handRecord('x', 'photos', 'dash.example.com'), 409);
+    assert.ok(!cf.s.records.find((r) => r.id === 'r-dash')!.comment?.startsWith('shebang-tub:'));
+    // One that somebody deleted at Cloudflare comes back.
+    await edge.removeRecord('photos', 'n2.example.com');
+    await edge.handRecord('photos', 'notes', 'n2.example.com');
+    assert.equal(cf.s.records.find((r) => r.name === 'n2.example.com')?.comment, 'shebang-tub:notes');
+    await edge.removeRecord('notes', 'n2.example.com');
+  });
+
   it('turning off deletes the tunnel and the connector; turning on again starts fresh', async () => {
     const edge = make();
     await edge.init();
@@ -1468,6 +1489,13 @@ it('keeps a shared proxy slot while paused and releases it on removal', async ()
     await edge.addRecord('notes', hostname);
     assert.equal(edge.friendTargets()[0]?.host, 'tub-notes');
     await rejectsWith(edge.checkFree('notes', 'full.example.org'), 409);
+    // Another tub takes the address over: the same slot, and the friend's side is told whose it is.
+    await edge.setRoutes([{ tub: 'radio', hostname, port: 80 }]);
+    await edge.handRecord('notes', 'radio', hostname);
+    assert.deepEqual([edge.friendTargets()[0]?.host, labels], ['tub-radio', ['music']]);
+    await rejectsWith(edge.handRecord('notes', 'blog', hostname), 409);
+    await edge.setRoutes(routes);
+    await edge.handRecord('radio', 'notes', hostname);
     await edge.setRoutes([]);
     assert.equal(edge.friendTargets().length, 0);
     assert.deepEqual(labels, ['music']);

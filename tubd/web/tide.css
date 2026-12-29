@@ -3995,6 +3995,24 @@ body .popup.popup .icon-find input { flex: 1; min-width: 0; height: 100%; paddin
 /* The tubs a popup is about: portraits with their names below. Many scroll, so the button stays in reach. */
 .popup > .ask-tubs { display: flex; flex-wrap: wrap; justify-content: center; justify-self: center; gap: 18px 10px; max-width: 336px; max-height: 42dvh; margin: -14px 0; padding: 14px; overflow: hidden auto; scrollbar-width: thin; list-style: none; }
 .ask-tubs li { display: grid; justify-items: center; align-content: start; gap: 8px; width: 92px; color: var(--ink-2); font-size: 13px; line-height: 1.3; text-align: center; overflow-wrap: anywhere; }
+/* The same portraits to choose from. */
+.app-picks { display: grid; gap: 14px; justify-items: center; }
+.app-picks > input[type=search] { width: 100%; }
+.app-picks > fieldset { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-height: 38dvh; margin: 0; padding: 4px; border: 0; overflow: hidden auto; scrollbar-width: thin; }
+.app-pick { position: relative; display: grid; justify-items: center; align-content: start; gap: 8px; width: 106px; padding: 12px 6px 10px; border: 1px solid transparent; border-radius: 16px; color: var(--ink-2); font-size: 13px; line-height: 1.3; text-align: center; overflow-wrap: anywhere; cursor: pointer; }
+.app-pick > input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: inherit; }
+.app-pick > .mark { width: 46px; height: 46px; border-radius: 13px; }
+.app-pick > small { color: var(--ink-3); font-size: 12px; }
+.app-pick > .icon { position: absolute; top: 8px; right: 8px; padding: 2px; border-radius: 50%; background: #22e39a; color: #06130d; opacity: 0; }
+.app-pick:hover:not(:has(:disabled)) { background: #ffffff0d; color: var(--ink); }
+.app-pick:has(:checked) { border-color: #22e39a; background: #22e39a14; color: var(--ink); }
+.app-pick:has(:checked) > .icon { opacity: 1; }
+.app-pick:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.app-pick:has(:disabled) { cursor: default; }
+.app-pick:has(:disabled) > .mark { opacity: .45; }
+.app-pick-none { margin: 0; color: var(--ink-3); font-size: 14px; }
+/* Room for what choosing will say, so the button stays put. */
+.app-picks + .lead { min-height: 3em; }
 @media (max-width: 560px) {
   body dialog.popup.popup { padding: 40px 16px; }
   .popup .field { grid-template-columns: minmax(98px, auto) minmax(0, 1fr); }
@@ -4993,15 +5011,33 @@ body .workspace .set-page .set-sec .tn-head .address-more { padding: 2px 16px 16
 .tn-rows > li { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 40px; padding: 5px 16px; }
 .tn-rows > li + li { border-top: 1px solid #ffffff0f; }
 .tn-row .net-name { flex: 1; }
-.tn-row .net-name > span { color: var(--ink-3); font-weight: 450; }
+.tn-row .net-name > span { display: inline-block; max-width: 100%; color: var(--ink-3); font-weight: 450; }
 .tn-row:not([data-state=on]) .net-name { color: var(--ink-3); }
-.tn-to { display: none; }
+/* The end of an address's line: pulled out and put into another tub, or pressed to choose one. */
+.tn-row { position: relative; }
+.tn-plug { position: absolute; z-index: 1; left: -15px; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: #22e39a; cursor: grab; touch-action: none; }
+.tn-plug::before { content: ''; width: 11px; height: 11px; border: 2px solid currentColor; border-radius: 50%; background: #121313; transition: scale .15s, background .15s; }
+.tn-row:not([data-state=on]) .tn-plug { color: #9aa0a6; }
+.tn-plug:is(:hover, :focus-visible)::before { scale: 1.35; background: currentColor; }
+.tn-plug:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.tn-rest { position: absolute; left: 0; right: 0; border-style: dashed; color: var(--ink-2); opacity: 0; pointer-events: none; transition: opacity .15s; }
+.tn-rest > .net-ic { display: grid; place-items: center; width: 30px; color: inherit; }
+.tn-map.pulling, .tn-map.pulling * { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.tn-map.pulling > .net-lines { z-index: 3; }
+.tn-map.pulling .tn-rest { opacity: 1; }
+.tn-map.pulling .tn-tub:not(.can) { opacity: .4; }
+.tn-map.pulling .can { border-color: #ffffff80; }
+.tn-tubs .can.over { border-color: #22e39a; box-shadow: 0 0 24px #22e39a4d; }
+.tn-row > .menu, .tn-to { display: none; }
 .tn-more .linkish { min-height: 30px; color: var(--ink-2); font-size: 13px; }
 .tn-map.stacked { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 14px 10px 14px 28px; }
 .tn-map.stacked > .tn-web { position: static; flex-direction: row; margin: 0 0 12px 6px; }
-.tn-map.stacked > .tn-tubs { display: none; }
+.tn-map.stacked > .tn-tubs, .tn-map.stacked .tn-plug { display: none; }
+.tn-map.stacked .tn-row > .menu { display: flex; max-width: 52%; }
+.tn-map.stacked .menu > .tn-to { max-width: 100%; margin-right: -6px; padding: 0 6px; border: 0; border-radius: 10px; background: none; font: inherit; }
+.tn-map.stacked .tn-to > .icon { flex: none; rotate: 90deg; color: var(--ink-3); }
 .tn-map.stacked .tn-to { display: flex; align-items: center; gap: 7px; max-width: 48%; min-height: 44px; color: var(--ink-2); font-size: 13px; text-decoration: none; }
-.tn-map.stacked .tn-to > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tn-map.stacked .tn-to > .mark + span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tn-map.stacked .tn-rows > li { padding: 0 12px; }
 .tn-map.stacked .tn-row .net-name { padding-block: 10px; font-size: 13.5px; }
 .tn-map.stacked .tn-head > .switch { right: 12px; }

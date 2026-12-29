@@ -693,6 +693,11 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   /** The dashboard at <name>.tubs.dev as a second address, switched on, until the page is opened again. */
   const relayDash = new Map<string, boolean>();
   const tunnelsNow = new Map<string, Map<string, number>>();
+  /** The addresses that were moved to another tub, until the page is opened again. */
+  const moved = new Map<string, { host: string; to: string; service: string }[]>();
+  const withMoves = (list: Record<string, unknown>[], mode: string) => (moved.get(mode) ?? []).reduce((now, { host, to, service }) => now.map((t) => ({
+    ...t, publics: (t.publics as { service: string; addresses: string[] }[] | undefined)?.map((p) => ({ ...p, addresses: [...p.addresses.filter((a) => a !== host), ...(t.name === to && p.service === service ? [host] : [])] })),
+  })), list);
   /** Whether the CDN is on, once a test has changed it. Off in the cdn-off… states, unable to start in cdn-failed. */
   const cdnOn = new Map<string, boolean>();
   const features = (mode: string) => {
@@ -808,7 +813,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         for (const [name, source] of sourceWas) all[name]!.source = source;
         sourceWas.clear();
       }
-      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), tunnelsNow.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode), asks.delete(mode), sshNow.delete(mode));
+      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), tunnelsNow.delete(mode), moved.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode), asks.delete(mode), sshNow.delete(mode));
       if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
       res.writeHead(404);
       return res.end();
@@ -1312,6 +1317,15 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const t = tunnel(mode, consent(mode) === true);
         return json(200, { ...t, dashboardAddress: { ...t.dashboardAddress, host: `${t.dashboardAddress.name}.${String(domain)}` } });
       }
+      // An address that opens another tub from now on. In move-fails the other tub refuses it.
+      const mv = /^\/v1\/tubs\/([^/]+)\/addresses\/([^/]+)\/move$/.exec(p);
+      if (mv && req.method === 'POST') {
+        const { to, service } = await body();
+        if (mode === 'move-fails') return json(409, { error: `${String(to)} is paused. Resume it first.` });
+        await new Promise((r) => setTimeout(r, 300));
+        moved.set(mode, [...(moved.get(mode) ?? []), { host: decodeURIComponent(mv[2]!), to: String(to), service: String(service) }]);
+        return json(200, { from: all[mv[1]!], to: all[String(to)] });
+      }
       // A tunnel switched off or on. The mock remembers it until the page is opened again; one that comes back takes a moment.
       if (p === '/v1/tunnel/pause' && req.method === 'PUT') {
         const { domain, paused } = await body();
@@ -1459,7 +1473,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/projects') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [notesProject]);
       if (p === '/v1/projects/notes') return json(200, notesProject);
       if (p.startsWith('/v1/projects/')) return json(404, { error: `no tub here is part of a project named ${decodeURIComponent(p.slice(13))}` });
-      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' || mode === 'core-only' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : Object.values(all).map((t) => ({ ...t, group: foldersOf(mode).of.get(String(t.name)) ?? undefined })));
+      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' || mode === 'core-only' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : withMoves(Object.values(all).map((t) => ({ ...t, group: foldersOf(mode).of.get(String(t.name)) ?? undefined })), mode));
       if (p === '/v1/analytics') {
         if (req.method === 'PUT') {
           const b = (await body()) as { mode?: string; traffic?: boolean };

@@ -96,7 +96,9 @@ export function machineMenu({ places, mark }) {
   return {
     /** Before the page is drawn: where there were more machines lately, the bar is there from the start. A slow one comes later. */
     async ready() {
-      if (Date.now() - Number(localStorage.getItem(SEVERAL)) < MONTH && !elsewhere()) await Promise.race([build(), new Promise((done) => setTimeout(done, 1500))]);
+      let lately = 0;
+      try { lately = Number(localStorage.getItem(SEVERAL)); } catch { /* Then it comes a moment later. */ }
+      if (Date.now() - lately < MONTH && !elsewhere()) await Promise.race([build(), new Promise((done) => setTimeout(done, 1500))]);
     },
     /** @param {boolean} on */
     show(on) {
