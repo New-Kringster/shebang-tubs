@@ -1750,7 +1750,15 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/updates`
 
-`updates.get`: Current daemon, signed release availability, worker progress and queued request.
+`updates.get`: Current daemon, signed release availability, worker progress and queued request. `waiting`, only when asked for, is what a newer daemon left running as it was, because replacing it affects someone: [{part, tubs, elsewhere?, unknown?}], where tubs are the running tubs here that restart or briefly lose their connection, and elsewhere says that other machines are affected too (or that it can't be told). `unknown` means Tubs can't tell which tubs a part affects. Any tub here or elsewhere may lose its connection. It is looked at afresh each time, and left out when it can't be worked out. `restarts` is how finishing them goes: {running, tub?, failed?: {error, tub?}}. tub is the one being restarted now, failed is why the last attempt stopped, until the next one. While it runs, waiting stays what it was when it began.
+
+- `waiting` (boolean, query, optional): also work out what waits for a restart; this looks at every tub
+
+### `POST /v1/updates/finish`
+
+`updates.finish` (destructive): Does every restart in `waiting` (GET /v1/updates), one after another. For agents: ask the owner first, and send the tubs they agreed to in tubs, because without it everything that waits restarts. It answers {started: true} once it has begun, because it can cut the caller's own connection: follow `restarts` in GET /v1/updates. 409 while a tub is busy, when it runs already, or when a tub here that isn't in tubs would restart. It restarts only the tubs found when it was called: one that needs it later is left waiting. The first failure stops it, and another call goes on from there.
+
+- `tubs` (string list, body, optional): the tubs the owner agreed to restart; without it, all that need it
 
 ### `PUT /v1/updates`
 

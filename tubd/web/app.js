@@ -97,10 +97,21 @@ let away;
 /** Whether tubd answered, rather than a proxy in front of it that could not reach it. @param {Response} res */
 const fromTubd = (res) => !([502, 503, 504, 521, 522, 523, 524, 530].includes(res.status) && !res.headers.get('content-type')?.includes('json'));
 
+/** Whether the middle of it can be seen now: not scrolled away, or under something else. @param {Element} el */
+const uncovered = (el) => {
+  const { left, top, width, height } = el.getBoundingClientRect();
+  return width > 0 && el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+};
+
 /** Knocks until tubd answers. A moment's gap passes unsaid; a longer one shows. */
 async function comeBack() {
   const bar = h('div', { class: 'away-bar', popover: 'manual' }, pending('Reconnecting'));
-  const say = window.setTimeout(() => {
+  const since = Date.now();
+  const say = window.setInterval(() => {
+    // Restarts the owner started cut the connection, and their row says what goes on: once is enough, while that is in
+    // view. None of them takes this long without an answer: then tubd itself is gone.
+    if (Date.now() - since < 120_000 && [...document.querySelectorAll('.restarts .pending')].some(uncovered)) return bar.remove();
+    if (bar.isConnected) return;
     document.body.append(bar);
     bar.showPopover();
   }, 800);
@@ -112,7 +123,7 @@ async function comeBack() {
     const res = await fetch('/v1/session', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000) }).catch(() => undefined);
     if (res && fromTubd(res)) break;
   }
-  clearTimeout(say);
+  clearInterval(say);
   bar.remove();
   away = undefined;
 }
@@ -14351,9 +14362,169 @@ function updateHours(now, save) {
   patches.classList.toggle('gone', !was.automatic);
 }
 
+/**
+ * What a newer tubd still has to restart, from GET /v1/updates. `waiting` is there only when asked for: tubd looks at every tub for it.
+ * @typedef {{ waiting?: { tubs: string[], elsewhere?: boolean, unknown?: boolean }[], restarts?: { running: boolean, tub?: string, failed?: { error: string, tub?: string } } }} Restarts
+ */
+
+/**
+ * Asks before restarting these tubs, each once whatever parts it is in.
+ * @param {{ names: string[], elsewhere: boolean, unknown: boolean }} affected unknown: it can't be told which others it affects
+ * @param {Tub[]} tubs for their icons @param {() => Promise<void>} run
+ */
+function askRestart({ names, elsewhere, unknown }, tubs, run) {
+  const [only = ''] = names;
+  const mark = (/** @type {string} */ name, size = '') => tubMark(tubs.find((t) => t.name === name) ?? { name }, undefined, size);
+  return confirmDialog({
+    title: !names.length ? (unknown ? 'Finish updating now?' : 'Finish updating connections to other machines now?') : names.length === 1 ? `Restart ${only} now?` : `Restart these ${names.length} tubs now?`,
+    // One tub is named in the title already.
+    preview: !names.length ? undefined : names.length === 1 ? h('div', { class: 'ask-tubs' }, mark(only, 'big')) :
+      h('ul', { class: 'ask-tubs' }, names.map((name) => h('li', {}, mark(name), h('span', {}, name)))),
+    words: unknown ? 'Any tub on this or another machine may briefly lose connection.' : elsewhere ? 'Tubs on other machines may briefly lose connection.' : undefined,
+    act: names.length ? 'Restart' : 'Finish update',
+    run,
+  });
+}
+
+/**
+ * The row for those restarts: what needs one, the tub it is at, or what failed. Hidden when there is nothing to say.
+ * They can cut this page's own connection, so while they run the row keeps looking, and no answer only means not yet.
+ * @param {() => HTMLElement | null} next what gets the focus if the row goes away with it
+ * @param {() => void} changed called when `status` may say something else
+ */
+function restartsRow(next, changed) {
+  // The same title and button throughout: words are only read aloud when they change in place, and a new button would lose the focus.
+  const title = h('span', { 'aria-live': 'polite' });
+  const review = btn('refresh', 'Review', { class: 'btn btn-small', onclick: () => ask() });
+  const el = h('div', { class: 'restarts', hidden: true, tabindex: '-1' }, minorRow(title, '', review));
+  /** @type {Restarts} */
+  let now = {};
+  let drawn = '';
+  let following = false, asking = false;
+  /** The timer that takes "Update complete" away, while that shows. @type {ReturnType<typeof setTimeout> | undefined} */
+  let done;
+  const affected = () => ({ names: [...new Set(now.waiting?.flatMap((w) => w.tubs))].sort(), elsewhere: !!now.waiting?.some((w) => w.elsewhere), unknown: !!now.waiting?.some((w) => w.unknown) });
+  /** What the card says of them while it is closed. */
+  let status = '';
+  const running = () => !!now.restarts?.running;
+  /** @param {Restarts} data */
+  const show = (data) => {
+    const ran = running();
+    // What waited before a run says nothing about after it.
+    now = { waiting: data.restarts?.running ? undefined : data.waiting ?? now.waiting, restarts: data.restarts };
+    if (running() || now.restarts?.failed || now.waiting?.length) {
+      clearTimeout(done);
+      done = undefined;
+    } else if (ran && now.waiting) {
+      done = setTimeout(() => {
+        done = undefined;
+        if (el.isConnected) draw();
+      }, 5000);
+    }
+    draw();
+    if (running()) void follow();
+  };
+  const draw = () => {
+    const { names, elsewhere, unknown } = affected();
+    const { tub, failed } = now.restarts ?? {};
+    const hidden = !done && !running() && !failed && !now.waiting?.length;
+    const key = JSON.stringify([hidden, !!done, running(), tub, failed, names, elsewhere, unknown]);
+    if (key !== drawn) {
+      drawn = key;
+      const known = names.length > 0 || elsewhere;
+      const words = done ? 'Update complete' : failed?.tub ? `Couldn’t restart ${failed.tub}` : failed || !known ? 'Couldn’t finish updating' :
+        names.length > 1 ? `${names.length} tubs need a restart to finish updating` : names.length ? `${names[0]} needs a restart to finish updating` : unknown ? 'Finish updating' : 'Finish updating connections to other machines';
+      const held = el.contains(document.activeElement) && (running() || hidden || document.activeElement !== review);
+      const busy = pending(tub ? `Restarting ${tub}…` : 'Finishing update…');
+      busy.removeAttribute('role'); // the title is read aloud already
+      el.hidden = hidden;
+      renew(title, hidden ? null : running() ? busy : failed ? hint(h('span', {}, words), failed.error) : words);
+      setText(/** @type {Element} */ (review.lastElementChild), failed || !known ? 'Try again' : 'Review');
+      review.hidden = running() || !!done;
+      if (held) (hidden ? next() : el)?.focus();
+      status = hidden || done ? '' : running() ? 'Finishing update…' : names.length ? 'Some tubs need restarting' : words;
+      changed();
+    }
+  };
+  const wait = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
+  /** How they go or, with `waiting`, also what waits. A read on a cut connection can hang for minutes. */
+  const read = (waiting = false) => Promise.race([api('GET', waiting ? '/v1/updates?waiting=true' : '/v1/updates').catch(() => null), wait(waiting ? 30_000 : 8000)]);
+  const follow = async () => {
+    if (following) return;
+    following = true;
+    do {
+      await wait(1500);
+      const data = el.isConnected && await read();
+      // At the end, what still waits is looked at once.
+      if (data) show(data.restarts?.running ? data : await read(true) ?? data);
+    } while (running() && el.isConnected);
+    following = false;
+  };
+  /** Restarts what was shown. Says whether tubd refused because more tubs need it now: then that is to be asked. @param {string[]} shown */
+  const start = async (shown) => {
+    try {
+      await api('POST', '/v1/updates/finish', { tubs: shown });
+    } catch (err) {
+      // Its answer can be lost with the connection it cuts.
+      const lost = err instanceof Unreached;
+      const fresh = lost || (err instanceof ApiError && err.status === 409) ? await read(true) : null;
+      if (fresh) show(fresh);
+      if (running() || (lost && fresh?.waiting && !fresh.waiting.length)) return false;
+      if (!fresh || affected().names.every((name) => shown.includes(name))) throw err;
+      return true;
+    }
+    show({ restarts: { running: true } });
+    return false;
+  };
+  const ask = async () => {
+    if (asking) return;
+    asking = true;
+    // Busy until both reads are in: api() would only show it for the first to end.
+    pressed.el = null;
+    review.disabled = true;
+    review.setAttribute('aria-busy', 'true');
+    // The page can be older than what waits.
+    const [fresh, tubs] = await Promise.all([read(true), Promise.race([api('GET', '/v1/tubs').catch(() => null), wait(30_000)])]);
+    review.disabled = false;
+    review.removeAttribute('aria-busy');
+    // A disabled button loses the focus, and the question gives it back to what had it.
+    if (document.activeElement === document.body) review.focus();
+    if (fresh) show(fresh);
+    // Not over another page, when this one was left meanwhile.
+    for (let again = true; again && !running() && el.offsetParent;) {
+      again = false;
+      const { names, ...others } = affected();
+      if (names.length || others.elsewhere) await askRestart({ names, ...others }, tubs ?? [], async () => { again = await start(names); });
+      else again = await start(names).catch((err) => { toast(err instanceof Error ? err.message : String(err), 'bad'); return false; });
+    }
+    asking = false;
+    // The button that had the focus is gone.
+    if (running()) el.focus();
+  };
+  /** @type {Promise<void> | undefined} */
+  let looking;
+  /** What waits now: Settings or its section is opened. */
+  const look = () => (looking ??= read(true).then((data) => {
+    looking = undefined;
+    if (data && !running()) show(data);
+  }));
+  // While they run only the row's own reads count: one the card began before then would say they wait.
+  return { el, running, look, status: () => status, show: (/** @type {Restarts} */ data) => running() || show(data) };
+}
+
 /** @param {() => HTMLElement} facts this instance's own readings @param {(on: boolean) => void} night the channel picked, so the scene above can follow it */
 function updatesCard(facts, night) {
   const s = fold('refresh', 'Updates', false);
+  // Beside what each read draws again, so that it stays in place.
+  const drawn = h('div');
+  const restarts = restartsRow(() => drawn.querySelector(':is(input:checked, button):not(:disabled)'), () => tell());
+  /** What the updater says. An update that is ready, requested or failed comes before restarts that wait. */
+  let own = { text: '', tone: 'off', first: true };
+  const tell = () => {
+    const waits = own.first ? '' : restarts.status();
+    if (own.text) s.status(waits || own.text, waits ? 'warn' : own.tone);
+  };
+  s.body.append(restarts.el, drawn);
   let generation = 0;
   const load = async () => {
     const n = ++generation;
@@ -14367,7 +14538,8 @@ function updatesCard(facts, night) {
       const status = data.pending ? { check: 'Check requested', rollback: 'Rollback requested' }[/** @type {string} */ (data.pending.command)] ?? 'Update requested' :
         r.configured===false ? 'No updater installed' : !data.online ? 'Waiting for the updater' : available ? available + ' is ready' :
         r.message ? 'No update ready' : r.channel === p.channel ? 'Up to date' : 'Not checked yet';
-      s.status(status, data.online ? 'ok' : 'off');
+      own = { text: status, tone: data.online ? 'ok' : 'off', first: !!(data.pending || available || (r.configured !== false && data.online && r.message)) };
+      tell();
       const channels = [['stable', 'Stable Beta'], ['nightly', 'Nightly Beta']];
       /** @param {string} label @param {string[][]} choices @param {string} value */
       const pick = (label, choices, value) => h('select', { 'aria-label': label, disabled: !!data.pending },
@@ -14457,18 +14629,25 @@ function updatesCard(facts, night) {
       sync();
       const picker = choices();
       picker.addEventListener('change', sync);
-      renew(s.body, h('div',{class:'update-panel'},
+      restarts.show(data);
+      renew(drawn, h('div',{class:'update-panel'},
         picker,
         !data.pending && r.configured!==false && data.online && !r.message ? null : h('p',{class:'muted'}, message),
         form,
         save));
       if (data.pending) setTimeout(()=>{ if (s.el.isConnected && generation === n) void load(); },5000);
     } catch {
-      s.status('Unavailable');
-      renew(s.body,btn('refresh','Retry',{class:'btn',onclick:load}));
+      // The restarts can cut the connection for a moment: what is on the card stays.
+      if (restarts.running()) return void setTimeout(() => { if (s.el.isConnected && generation === n) void load(); }, 5000);
+      own = { text: 'Unavailable', tone: 'off', first: true };
+      tell();
+      renew(drawn,btn('refresh','Retry',{class:'btn',onclick:()=>{void restarts.look();return load();}}));
     }
   };
+  s.el.addEventListener('toggle', () => { if (s.el.open) void restarts.look(); });
   void load();
+  // tubd looks at every tub for this, so the closed card asks once and not each time it reads.
+  void restarts.look();
   return s.el;
 }
 

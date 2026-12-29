@@ -3991,6 +3991,9 @@ body .popup.popup .icon-find input { flex: 1; min-width: 0; height: 100%; paddin
 .popup .ways-free { justify-content: center; text-align: center; color: #9b9b9b; font-size: 14.5px; }
 .popup .ways-free > .icon { display: none; }
 .confirm-dialog.popup { --popup-w: 400px; }
+/* The tubs a popup is about: portraits with their names below. Many scroll, so the button stays in reach. */
+.popup > .ask-tubs { display: flex; flex-wrap: wrap; justify-content: center; justify-self: center; gap: 18px 10px; max-width: 336px; max-height: 42dvh; margin: -14px 0; padding: 14px; overflow: hidden auto; scrollbar-width: thin; list-style: none; }
+.ask-tubs li { display: grid; justify-items: center; align-content: start; gap: 8px; width: 92px; color: var(--ink-2); font-size: 13px; line-height: 1.3; text-align: center; overflow-wrap: anywhere; }
 @media (max-width: 560px) {
   body dialog.popup.popup { padding: 40px 16px; }
   .popup .field { grid-template-columns: minmax(98px, auto) minmax(0, 1fr); }
@@ -4195,6 +4198,10 @@ body .workspace .set-page .set-sec .minor { min-height: 44px; padding: 6px 0; }
 body .workspace .set-page .set-sec .minor .identity-copy strong { color: var(--ink-2); font-size: 13.5px; font-weight: 450; }
 .set-sec .minor .identity-copy small { font-size: 12.5px; }
 .set-sec .minor .identity-copy small:empty { display: none; }
+/* At the top of its card, so no line above it. As tall without its button, so nothing below moves while they run. */
+.set-sec .restarts { margin-bottom: 16px; }
+body .workspace .set-page .set-sec .restarts > .minor { min-height: 32px; padding: 0; border-top: 0; }
+@media (max-width: 860px) { body .workspace .set-page .set-sec .restarts > .minor { min-height: 44px; } }
 body .workspace .set-page .set-more { margin: 0; padding: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
 body .workspace .set-page .keys-list { gap: 0; margin: 0; }
 .set-more > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; color: var(--ink-2); font-size: 13.5px; font-weight: 450; list-style: none; cursor: pointer; }

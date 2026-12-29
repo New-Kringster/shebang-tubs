@@ -10,7 +10,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { TubError } from './errors.ts';
 import { run } from './run.ts';
-import { ensureSitesImage, SITES_IMAGE } from './sites.ts';
+import { ensureSitesImage, type SitesFrom } from './sites.ts';
 
 const dispatcher = `
 const check = 'import handler from "./worker.js"; export default { fetch() { return new Response(null, {status: typeof handler?.fetch === "function" ? 204 : 422}); } }';
@@ -56,13 +56,18 @@ export class Functions {
   private starting?: Promise<Runtime>;
   private idle?: NodeJS.Timeout;
   private active = 0;
-  constructor(stateDir?: string) { this.stateDir = stateDir; }
+  private readonly sites: SitesFrom;
+  constructor(stateDir?: string, sites: SitesFrom = process.env.TUBD_SITES_DIR ?? '/opt/sites') {
+    this.stateDir = stateDir;
+    this.sites = sites;
+  }
 
   private async start(): Promise<Runtime> {
     const docker = this.stateDir;
     const name = docker && 'tubd-workers-' + createHash('sha256').update(docker).digest('hex').slice(0, 16);
+    let image = '';
     if (name) {
-      await ensureSitesImage(process.env.TUBD_SITES_DIR ?? '/opt/sites');
+      image = await ensureSitesImage(this.sites);
       // A previous dashboard process may have been restarted while serving.
       const prior = await run('docker', ['ps', '-aq', '--filter', 'label=tubd.worker=' + name, '--filter', 'name=^/' + name + '$']);
       if (prior.trim()) await run('docker', ['rm', '-f', prior.trim()]);
@@ -79,7 +84,7 @@ export class Functions {
     const child = name
       ? spawn('docker', ['run', '--rm', '--name', name, '--label', 'tubd.worker=' + name, '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
           '--user=' + (process.getuid?.() || 65532) + ':65532', '--memory=192m', '--cpus=1', '--pids-limit=128', '--log-driver=none',
-          '-v', dir + ':/runtime', SITES_IMAGE, 'serve', '--experimental', '/runtime/config.capnp'], { stdio: 'ignore' })
+          '-v', dir + ':/runtime', image, 'serve', '--experimental', '/runtime/config.capnp'], { stdio: 'ignore' })
       : spawn(path.resolve('node_modules/.bin/workerd'), ['serve', '--experimental', path.join(dir, 'config.capnp')], { stdio: 'ignore' });
     const runtime = { child, dir, socket, container: name };
     let exited = false;
@@ -118,6 +123,8 @@ export class Functions {
     this.active++;
     clearTimeout(this.idle);
     const current = this.starting ??= this.stopping.then(() => this.start());
+    // The next call starts it again: what was missing, such as the image, can be there by then.
+    current.catch(() => { if (this.starting === current) this.starting = undefined; });
     try {
       const runtime = await current;
       const result = await new Promise<Reply>((resolve, reject) => {

@@ -237,7 +237,7 @@ describe('opt-in IP families', () => {
     let state = 'exited';
     const attempts: boolean[] = [];
     const binder = store as unknown as {
-      refreshHubSidecars(): Promise<void>;
+      refreshHubSidecars(names?: string[]): Promise<void>;
       writeOverride(): Promise<string>;
       compose(): object;
     };
@@ -248,22 +248,22 @@ describe('opt-in IP families', () => {
       up: async (opts: { repair: boolean }) => { attempts.push(opts.repair); },
       stop: async () => { state = 'exited'; },
     });
-    await binder.refreshHubSidecars();
+    await binder.refreshHubSidecars(['private']);
     await writeFile(pending, '');
     state = 'paused';
-    await binder.refreshHubSidecars();
+    await binder.refreshHubSidecars(['private']);
     assert.deepEqual(attempts, []);
     state = 'created';
-    await binder.refreshHubSidecars();
-    await binder.refreshHubSidecars();
+    await binder.refreshHubSidecars(['private']);
+    await binder.refreshHubSidecars(['private']);
     assert.deepEqual(attempts, [true], 'resume once even when the override was already written');
     await assert.rejects(readFile(pending), { code: 'ENOENT' });
     state = 'running';
-    await binder.refreshHubSidecars();
+    await binder.refreshHubSidecars(['private']);
     assert.deepEqual(attempts, [true, true], 'replace an absent sidecar even with a current override');
     await writeFile(pending, '');
     await store.stop('private');
-    await binder.refreshHubSidecars();
+    await binder.refreshHubSidecars(['private']);
     assert.deepEqual(attempts, [true, true], 'do not restart after an explicit stop');
   });
 

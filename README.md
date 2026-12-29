@@ -45,6 +45,9 @@ instructions for your agents. All but the name can be skipped, and all are
 in Settings later. The dashboard deploys, exports, starts, stops and
 deletes tubs, shows their logs, and lists the agents you let in.
 
+To update, run `git pull`, then repeat the same command with `--build`. Don't install
+the files under Releases. tubd downloads those parts itself.
+
 tubd listens on `127.0.0.1:7070`; tubs get host ports from 20000-20999. To use
 the dashboard from other machines on your network, start it with
 `TUBD_BIND=0.0.0.0 TUBD_HOST_ADDRESS=<this machine's LAN address>`.

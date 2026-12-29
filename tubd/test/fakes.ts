@@ -153,39 +153,49 @@ export function fakeLoginStore() {
 export function fakeDocker() {
   const calls: { args: string[]; env?: Record<string, string> }[] = [];
   const containers = new Map<string, string>(); // name -> image
+  const stopped = new Set<string>(); // the containers that don't run
   const ports = new Map<string, string>(); // tubd's Caddy: name -> the ports it was made with
   const networks = new Set<string>();
   /** Fails `docker run` of an image, as a port already taken would. */
   const failRun = new Set<string>();
+  /** Containers and networks Docker can't answer about, as when the daemon is overloaded. */
+  const unclear = new Set<string>();
   const docker = async (args: string[], env?: Record<string, string>) => {
     calls.push({ args, env });
     const [cmd] = args;
     if (cmd === 'network' && args[1] === 'inspect') {
+      if (unclear.has(args[2])) throw new Error('Cannot connect to the Docker daemon');
       if (!networks.has(args[2])) throw new Error('no such network');
       return '[]';
     }
+    if (cmd === 'network' && args[1] === 'create' && networks.has(args.at(-1)!)) throw new Error(`network with name ${args.at(-1)} already exists`);
     if (cmd === 'network' && args[1] === 'create') return (networks.add(args.at(-1)!), 'id');
     if (cmd === 'network' && args[1] === 'rm') return (networks.delete(args[2]), '');
     if (cmd === 'inspect') {
+      if (unclear.has(args.at(-1)!)) throw new Error('Cannot connect to the Docker daemon');
       const image = containers.get(args.at(-1)!);
       if (!image) throw new Error('no such container');
-      if (args[2].includes('tubd.caddy.ports')) return `true ${image} ${ports.get(args.at(-1)!) ?? ''}`;
-      return args[2].includes('Running') ? `true ${image}` : 'running';
+      const running = !stopped.has(args.at(-1)!);
+      if (args[2].includes('tubd.caddy.ports')) return `${running} ${image} ${ports.get(args.at(-1)!) ?? ''}`;
+      return args[2].includes('Running') ? `${running} ${image}` : running ? 'running' : 'exited';
     }
+    if (cmd === 'start') return (stopped.delete(args.at(-1)!), '');
     if (cmd === 'run') {
       // cloudflared: the image follows `-e TUNNEL_TOKEN`; Caddy: it comes before `caddy run`; frpc: it follows the mounted folder.
       const caddy = args.lastIndexOf('caddy');
       const image = args.includes('TUNNEL_TOKEN') ? args[args.indexOf('TUNNEL_TOKEN') + 1] : caddy > 0 && args[caddy + 1] === 'run' ? args[caddy - 1] : args[args.indexOf('-v') + 2];
       if (failRun.has(image)) throw new Error('Bind for 0.0.0.0:80 failed: port is already allocated');
       const name = args[args.indexOf('--name') + 1];
+      if (containers.has(name)) throw new Error(`Conflict. The container name "/${name}" is already in use by container "0123". You have to remove (or rename) that container to be able to reuse that name.`);
       const label = args.find((a) => a.startsWith('tubd.caddy.ports='));
       if (label) ports.set(name, label.split('=')[1]);
+      stopped.delete(name);
       return (containers.set(name, image), 'cid');
     }
     if (cmd === 'rm') return (containers.delete(args.at(-1)!), '');
     return '';
   };
-  return { calls, containers, networks, docker, failRun };
+  return { calls, containers, stopped, networks, docker, failRun, unclear };
 }
 
 export const PK = `pk_test_${Buffer.from('happy-cat-12.clerk.accounts.dev$').toString('base64')}`;

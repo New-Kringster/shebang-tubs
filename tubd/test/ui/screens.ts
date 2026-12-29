@@ -63,6 +63,12 @@ export interface Screen {
   loopbackOnly?: boolean;
 }
 
+/** Opens what Review in Settings › Updates asks. */
+async function askRestarts(p: Page): Promise<void> {
+  await p.locator('.restarts .btn').click();
+  await p.waitForSelector('.confirm-dialog');
+}
+
 /** Makes the page look opened at the dashboard's own address: GET /v1/tunnel says the dashboard is at the page's host. */
 async function openedAtDashboard(p: Page): Promise<void> {
   await p.route('**/v1/tunnel', async (route) => {
@@ -1045,6 +1051,36 @@ export const SCREENS: Screen[] = [
     await p.locator('[data-section=relay]').evaluate(el=>el.scrollIntoView({block:'center'}));
   }},
   { name: 'settings-updates', hash: '#/settings/updates', ready: '.update-panel' },
+  { name: 'settings-restarts-waiting', mode: 'restarts-waiting', hash: '#/settings/updates', ready: '.restarts .btn' },
+  { name: 'settings-restarts-ask', mode: 'restarts-waiting', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-ask-one', mode: 'restarts-one', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-ask-long', mode: 'restarts-long', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-ask-elsewhere', mode: 'restarts-elsewhere', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-ask-unknown', mode: 'restarts-unknown', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  // What the card says while it is closed: in its page's tip, from another page of Settings.
+  { name: 'settings-restarts-closed', mode: 'restarts-waiting', hash: '#/settings', ready: '.set-nav', screenOnly: true, then: async p => {
+    await p.waitForSelector('[data-section=updates][data-status="Some tubs need restarting"]', { state: 'attached' });
+    await p.locator('.set-link[data-tip*="Some tubs need restarting"]').hover();
+  } },
+  // tubd or a gateway restarts under the page: one row says what goes on, with no bar beside it.
+  { name: 'settings-restarts-cut', mode: 'restarts-running', hash: '#/settings/updates', ready: '.restarts .pending', screenOnly: true, then: async p => {
+    await p.route('**/v1/**', route => route.abort());
+    await p.waitForTimeout(4000);
+  } },
+  { name: 'settings-restarts-running', mode: 'restarts-running', hash: '#/settings/updates', ready: '.restarts .pending' },
+  { name: 'settings-restarts-done', mode: 'restarts-running', hash: '#/settings/updates', ready: '.restarts .pending', then: async p => {
+    // It would go away after five seconds, which can be before the picture is taken.
+    await p.evaluate(() => {
+      const later = window.setTimeout;
+      Object.assign(window, { setTimeout: (fn: () => void, ms?: number) => ms === 5000 ? -1 : later(fn, ms) });
+    });
+    await p.route(url => url.pathname === '/v1/updates', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), waiting: [], restarts: { running: false } } });
+    });
+    await p.getByText('Update complete').waitFor();
+  } },
+  { name: 'settings-restarts-failed', mode: 'restarts-failed', hash: '#/settings/updates', ready: '.restarts .btn' },
   { name: 'settings-updates-hours', hash: '#/settings/updates', ready: '.release-options', screenOnly: true, then: async p => {
     await p.getByRole('button',{name:'Change automatic updates'}).click();
     await p.getByRole('slider',{name:'End time'}).press('PageUp');
@@ -1606,6 +1642,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog.summon .device-code');
   } },
   { name: 'ask-settings', mode: 'ask-settings', hash: '#/', ready: 'dialog.summon .lone-card', screenOnly: true },
+  { name: 'ask-restarts', mode: 'restarts-asked', hash: '#/', ready: 'dialog.summon .restarts .btn', screenOnly: true },
   { name: 'ask-tub', mode: 'ask-tub', hash: '#/', ready: 'dialog.summon .lone-card', screenOnly: true },
   { name: 'ask-secret', mode: 'ask-flow', hash: '#/', ready: 'dialog.summon input[type=password]', screenOnly: true },
   { name: 'ask-bar', mode: 'ask-quiet', hash: '#/', ready: '.agent-bar:not([hidden])' },

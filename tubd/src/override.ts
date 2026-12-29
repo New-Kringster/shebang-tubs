@@ -176,6 +176,9 @@ export function meshImage(sha256: string, local = false): string {
   return `shebang-tubs/mesh:${sha256.slice(0, 12)}-${createHash('sha256').update(local ? MESH_DOCKERFILE_LOCAL : MESH_DOCKERFILE).digest('hex').slice(0, 6)}`;
 }
 
+/** Whether an image is one of meshImage's. */
+export const isMeshImage = (image: string) => image.startsWith('shebang-tubs/mesh:');
+
 export function builtImageName(tub: string, service: string): string {
   return `${PROJECT_PREFIX}${tub}-${service}`.toLowerCase();
 }

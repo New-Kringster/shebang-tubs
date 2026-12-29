@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { run } from './run.ts';
+import type { Holds } from './parts/hold.ts';
+import { orRunning } from './parts/wanted.ts';
+import { run, unlessMissing } from './run.ts';
 import { MESH_ROOT } from './mesh-head.ts';
 import { formatCidr, parseCidr, type Subnets } from './subnets.ts';
 
@@ -57,15 +59,37 @@ async function exclusive<T>(root: string, fn: () => Promise<T>) {
     if (serial.get(root) === job) serial.delete(root);
   }
 }
+type Head = { network: string; endpoint: string };
+export interface GatewayOptions {
+  /** Keeps a running gateway on its image until the owner agrees to a newer one; without it the gateway is replaced at once. */
+  holds?: Holds;
+  /** The image a gateway should run, which Docker has, instead of the one built from tubd's bundled sources. */
+  image?: () => Promise<string>;
+}
+const wantedImage = (root: string, opts: GatewayOptions) => orRunning((opts.image ?? gatewayImage)(), id(root), (args) => docker(...args));
 export async function gatewayAttachment(
   root: string,
   name: string,
   server: string,
   subnets: Subnets,
   recorded: string[],
-  head?: { network: string; endpoint: string },
+  head?: Head,
+  opts: GatewayOptions = {},
 ) {
-  return exclusive(root, () => ensure(root, name, server, subnets, recorded, head));
+  return exclusive(root, () => ensure(root, name, server, subnets, recorded, head, opts));
+}
+/** Has the gateway run with these settings, without attaching a tub. Returns its image. */
+export async function keepGateway(root: string, server: string, head?: Head, opts: GatewayOptions = {}) {
+  return exclusive(root, () => ensureGateway(root, server, head, opts));
+}
+/** What gatewayAttachment would give a tub once nothing is held: no gateway when its link has to be made. Changes nothing. */
+export async function gatewayPlan(root: string, name: string, opts: GatewayOptions = {}) {
+  const wanted = await wantedImage(root, opts);
+  // What waits here still does while its image is missing.
+  const image = (wanted.missing && opts.holds?.list().find((h) => h.container === id(root))?.to) || wanted.image;
+  const network = link(root, name);
+  const net = await inspect(network);
+  return net?.Labels?.['tubd.gateway'] === id(root) ? { image, gateway: addresses(net, network) } : { image };
 }
 async function ensure(
   root: string,
@@ -73,21 +97,40 @@ async function ensure(
   server: string,
   subnets: Subnets,
   recorded: string[],
-  head?: { network: string; endpoint: string },
+  head: Head | undefined,
+  opts: GatewayOptions,
 ) {
-  await mkdir(root, { recursive: true });
-  const image = await gatewayImage();
-  if (!(await docker('image', 'inspect', '-f', '{{.Id}}', image).catch(() => '')))
-    await docker('build', '-q', '-t', image, '-f', path.join(MESH_ROOT, 'gateway.Dockerfile'), MESH_ROOT);
+  const image = await ensureGateway(root, server, head, opts);
   const gateway = id(root),
     network = link(root, name);
+  if (!(await inspect(network))) {
+    const subnet = await subnets.allocate(recorded, 29);
+    try {
+      await docker('network', 'create', '--internal', '--subnet', subnet, '--label', 'tubd.gateway=' + gateway, network);
+    } finally {
+      subnets.settle(subnet);
+    }
+  }
+  return { image, gateway: await connect(network, gateway) };
+}
+async function ensureGateway(root: string, server: string, head: Head | undefined, opts: GatewayOptions) {
+  await mkdir(root, { recursive: true });
+  const gateway = id(root);
   const transit = process.env.TUBD_MESH_TRANSIT === '0' ? '0' : '1';
   const dual = process.env.TUBD_MESH_IPV6 === '1';
-  const want = createHash('sha256')
-    .update(JSON.stringify([image, server, head, transit, dual]))
-    .digest('hex');
-  const current = await docker('inspect', '-f', '{{index .Config.Labels "tubd.gateway"}} {{.State.Status}}', gateway).catch(() => '');
-  if (current !== want + ' running') {
+  const label = (image: string) =>
+    createHash('sha256')
+      .update(JSON.stringify([image, server, head, transit, dual]))
+      .digest('hex');
+  const wanted = await wantedImage(root, opts);
+  const current = await docker('inspect', '-f', '{{index .Config.Labels "tubd.gateway"}} {{.State.Status}} {{.Config.Image}}', gateway).catch(unlessMissing);
+  const [had, state, runs = ''] = current.split(' ');
+  // Any other difference needs a new container anyway, so it takes the new image too.
+  const same = state === 'running' && had === label(runs);
+  const image = wanted.missing ? wanted.image : opts.holds?.pick('gateway', gateway, same ? { running: true, image: runs } : undefined, wanted.image) ?? wanted.image;
+  if (!opts.image && image === wanted.image && !(await docker('image', 'inspect', '-f', '{{.Id}}', image).catch(() => '')))
+    await docker('build', '-q', '-t', image, '-f', path.join(MESH_ROOT, 'gateway.Dockerfile'), MESH_ROOT);
+  if (!same || runs !== image) {
     if (current && !/^[0-9a-f]{64} /.test(current)) throw Error('unexpected container ' + gateway);
     if (current) await docker('rm', '-f', gateway);
     if (dual && !head && !(await inspect('tubd-mesh-dual')))
@@ -100,7 +143,7 @@ async function ensure(
       '--restart',
       'unless-stopped',
       '--label',
-      'tubd.gateway=' + want,
+      'tubd.gateway=' + label(image),
       '--cap-add',
       'NET_ADMIN',
       '--sysctl',
@@ -120,25 +163,22 @@ async function ensure(
     const networks = await docker('network', 'ls', '--filter', 'label=tubd.gateway=' + gateway, '--format', '{{.Name}}');
     for (const net of networks.split('\n').filter(Boolean)) await connect(net, gateway);
   }
-  if (!(await inspect(network))) {
-    const subnet = await subnets.allocate(recorded, 29);
-    try {
-      await docker('network', 'create', '--internal', '--subnet', subnet, '--label', 'tubd.gateway=' + gateway, network);
-    } finally {
-      subnets.settle(subnet);
-    }
-  }
-  return { image, gateway: await connect(network, gateway) };
+  return image;
 }
 async function connect(network: string, gateway: string) {
   const net = await inspect(network);
   if (!net?.Internal || net.Labels['tubd.gateway'] !== gateway) throw Error('unexpected mesh link ' + network);
-  const { base } = parseCidr(net.IPAM.Config[0].Subnet);
+  const at = addresses(net, network);
+  if (!Object.values(net.Containers ?? {}).some((c: any) => c.Name === gateway)) await docker('network', 'connect', '--ip', at.router, network, gateway);
+  return at;
+}
+/** The gateway's and the tub's address on a link. */
+function addresses(net: { IPAM: { Config: { Subnet: string }[] } }, network: string) {
+  const { base } = parseCidr(net.IPAM.Config[0]!.Subnet);
   const ip = (offset: number) => formatCidr({ base: base + offset, bits: 32 }).split('/')[0]!;
-  if (!Object.values(net.Containers ?? {}).some((c: any) => c.Name === gateway)) await docker('network', 'connect', '--ip', ip(2), network, gateway);
   return { network, router: ip(2), via: ip(3) };
 }
-export async function removeGatewayLink(root: string, name: string) {
+export async function removeGatewayLink(root: string, name: string, holds?: Holds) {
   return exclusive(root, async () => {
     const gateway = id(root),
       network = link(root, name);
@@ -152,6 +192,9 @@ export async function removeGatewayLink(root: string, name: string) {
       if (service === 'tubd-mesh') await docker('network', 'disconnect', '-f', network, container);
     }
     await docker('network', 'rm', network);
-    if (!(await docker('network', 'ls', '-q', '--filter', 'label=tubd.gateway=' + gateway))) await docker('rm', '-f', gateway).catch(() => {});
+    if (!(await docker('network', 'ls', '-q', '--filter', 'label=tubd.gateway=' + gateway))) {
+      await docker('rm', '-f', gateway).catch(() => {});
+      holds?.pick('gateway', gateway, undefined, '');
+    }
   });
 }

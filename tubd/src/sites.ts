@@ -11,21 +11,21 @@
 // open-source workerd has no CPU limits. Files-only sites share one workerd
 // (src/shared-sites.ts). It needs no build: the image is
 // workerd on a small Debian, built here once per workerd version from the
-// binaries in tubd's own image (/opt/sites, see the Dockerfile).
+// binaries in tubd's own image (/opt/sites, see the Dockerfile). A tubd without
+// them takes the image of the installed part (src/parts/slim.ts).
 import { existsSync } from 'node:fs';
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import { TubError } from './errors.ts';
+import type { Wanted } from './parts/wanted.ts';
 import { run } from './run.ts';
 
 /** workerd's npm version in tubd's image; keep it in step with the Dockerfile's sitesbin stage. */
 export const WORKERD_VERSION = '1.20261209.1';
 export const ESBUILD_VERSION = '0.28.2';
-/** The image every site runs on, made from tubd's own copy of workerd. */
+/** The image every site runs on when it is made from tubd's own copy of workerd. */
 export const SITES_IMAGE = `shebang-tubs/sites:${WORKERD_VERSION}`;
-/** workerd needs glibc, so not tubd's Alpine: distroless's C runtime, pinned. */
-const SITES_BASE = 'gcr.io/distroless/cc-debian12@sha256:e5d81ddde149641e2a9ba55be4545bc125c67de07508b03ba4c22e6eb0ded5aa';
 /** The port workerd listens on inside the site's container. */
 export const SITE_PORT = 8080;
 /** Where workerd keeps KV and its cache: in the tub's data/, so snapshots and export carry it and history doesn't. */
@@ -40,7 +40,8 @@ export const NEVER_SERVED = ['.env', '.env.*', 'compose.yaml', 'compose.override
 /** Folders whose files are never a site's assets. */
 const PRIVATE_DIRS = ['data', 'restore', 'images', '.git'];
 
-const DOCKERFILE = `FROM ${SITES_BASE}
+/** The site image's recipe. workerd needs glibc, so not tubd's Alpine: distroless's C runtime, pinned. */
+export const SITES_RECIPE = `FROM gcr.io/distroless/cc-debian12@sha256:e5d81ddde149641e2a9ba55be4545bc125c67de07508b03ba4c22e6eb0ded5aa
 COPY workerd esbuild /opt/sites/
 COPY LICENSE-workerd LICENSE-esbuild /opt/sites/
 ENV WORKERD_ESBUILD=/opt/sites/esbuild
@@ -157,9 +158,9 @@ export async function protectSiteFiles(dir: string): Promise<boolean> {
  * little allowed as it needs. The folder is mounted, not copied: a new
  * version is a new folder, and the container is recreated with it.
  */
-export function siteService(): Record<string, unknown> {
+export function siteService(image = SITES_IMAGE): Record<string, unknown> {
   return {
-    image: SITES_IMAGE,
+    image,
     // workerd bundles in .wrangler/ and writes KV as the owner of the folder.
     // Resolve on this host so a move doesn't carry the previous owner's uid.
     user: '${TUBD_SITE_USER:-0:0}',
@@ -174,7 +175,15 @@ export function siteService(): Record<string, unknown> {
   };
 }
 
-/** tubd builds these images from its own binaries and keeps old versions locally. */
+/** What sites run on: the folder with tubd's own binaries, or the installed parts of a tubd without any. */
+export type SitesFrom = string | Pick<Wanted, 'image'> | undefined;
+
+/** The image a new or replaced site runs on. Throws while an installed part is still on its way. */
+export async function sitesImage(from: SitesFrom): Promise<string> {
+  return typeof from === 'object' ? from.image('sites') : SITES_IMAGE;
+}
+
+/** tubd builds these images from its own binaries, or downloads them, and keeps old versions locally. */
 export function isSiteImage(image: string): boolean {
   return image.startsWith('shebang-tubs/sites:');
 }
@@ -193,14 +202,15 @@ export function siteImagesIn(composeText: string): string[] {
 
 /**
  * Makes sure the images a tub's compose file names from shebang-tubs/sites
- * exist, building this tubd's version from `binDir` the first time. An older
+ * exist, making this tubd's version the first time. An older
  * version that is gone can't be made again: the site is deployed anew.
  */
-export async function ensureSiteImages(composeFile: string, binDir: string | undefined, tub: string): Promise<void> {
-  const wanted = siteImagesIn(await readFile(composeFile, 'utf8').catch(() => ''));
-  for (const image of wanted) {
-    if (image === SITES_IMAGE) await ensureSitesImage(binDir);
-    else if (!(await hasImage(image))) throw new TubError(409, `${tub} runs on ${image}, which this tubd no longer has: deploy it again to move it to ${SITES_IMAGE}`);
+export async function ensureSiteImages(composeFile: string, from: SitesFrom, tub: string): Promise<void> {
+  for (const image of siteImagesIn(await readFile(composeFile, 'utf8').catch(() => ''))) {
+    if (await hasImage(image)) continue;
+    const ours = await sitesImage(from);
+    if (image !== ours) throw new TubError(409, `${tub} runs on ${image}, which this tubd no longer has: deploy it again to move it to ${ours}`);
+    await ensureSitesImage(from);
   }
 }
 
@@ -209,11 +219,14 @@ export async function ensureSiteImages(composeFile: string, binDir: string | und
 export const siteDocker = (args: string[], input?: string) => run('docker', args, { input, mergeStderr: args[0] === 'logs' });
 const hasImage = (image: string, docker = siteDocker) => docker(['image', 'inspect', '--format', '{{.Id}}', image]).then(() => true, () => false);
 
-/** Builds this tubd's sites image from `binDir` if Docker doesn't have it yet. */
-export async function ensureSitesImage(binDir: string | undefined, docker = siteDocker): Promise<void> {
-  if (await hasImage(SITES_IMAGE, docker)) return;
+/** This tubd's sites image, built from the folder in `from` if Docker doesn't have it yet. */
+export async function ensureSitesImage(from: SitesFrom, docker = siteDocker): Promise<string> {
+  if (typeof from === 'object') return sitesImage(from);
+  if (await hasImage(SITES_IMAGE, docker)) return SITES_IMAGE;
+  const binDir = from;
   if (!binDir || !existsSync(path.join(binDir, 'workerd'))) throw new TubError(501, 'this tubd has no site runtime (workerd): it runs in tubd\'s Docker image');
-  await docker(['build', '-q', '-t', SITES_IMAGE, '-f', '-', binDir], DOCKERFILE);
+  await docker(['build', '-q', '-t', SITES_IMAGE, '-f', '-', binDir], SITES_RECIPE);
+  return SITES_IMAGE;
 }
 
 /** tub.yaml for a site: the folder's own, if any, with the public service set to workerd. */
@@ -228,7 +241,7 @@ export async function siteMeta(dir: string, name: string, kv: boolean): Promise<
   return stringify(meta);
 }
 
-function siteCompose(file: string, service = siteService()): string {
+function siteCompose(file: string, service: Record<string, unknown>): string {
   const head = [
     `# Written by shebang tubs from ${file} (build pack: site): workerd, Cloudflare Workers'`,
     '# open-source runtime, serves this folder. It needs no build. Elsewhere, run the folder',
@@ -240,7 +253,7 @@ function siteCompose(file: string, service = siteService()): string {
 
 /** An export or saved version can carry the old, invalid workerd command.
  * Only replace a byte-for-byte match for the generator, never a user's edits. */
-export async function repairSiteCompose(dir: string): Promise<boolean> {
+export async function repairSiteCompose(dir: string, from?: SitesFrom): Promise<boolean> {
   const file = wranglerFile(dir);
   if (!file) return false;
   const compose = path.join(dir, 'compose.yaml');
@@ -251,17 +264,18 @@ export async function repairSiteCompose(dir: string): Promise<boolean> {
   delete old.user;
   old.command = (old.command as string[]).map((arg) => arg === '--env-file' ? '--add-env' : arg);
   if (text !== siteCompose(file, old)) return false;
-  await writeFile(compose, siteCompose(file));
+  await writeFile(compose, siteCompose(file, siteService(await sitesImage(from))));
   return true;
 }
 
-export async function writeSiteFiles(dir: string, name: string): Promise<{ wrote: string[]; notes: string[] }> {
+export async function writeSiteFiles(dir: string, name: string, from?: SitesFrom): Promise<{ wrote: string[]; notes: string[] }> {
   const site = await readSite(dir);
+  const service = siteService(await sitesImage(from));
   const notes = [
     site.functions ? `It has functions (main in ${site.file}): workerd of its own, no build` : `Files only (no main in ${site.file}): served by the shared sites process, no build`,
     ...(site.kv ? [`KV is kept in ${SITE_STATE}/`] : []),
   ];
-  await writeFile(path.join(dir, 'compose.yaml'), siteCompose(site.file));
+  await writeFile(path.join(dir, 'compose.yaml'), siteCompose(site.file, service));
   await writeFile(path.join(dir, 'tub.yaml'), '# Written by shebang tubs: the site\'s public service (workerd) and its port.\n' + (await siteMeta(dir, name, site.kv)));
   // workerd reads .env, so it must exist; a tub.yaml with init writes it itself (tubd runs init when .env is missing).
   const own = existsSync(path.join(dir, 'tub.yaml')) ? ((parse(await readFile(path.join(dir, 'tub.yaml'), 'utf8')) as { init?: unknown } | null) ?? {}) : {};

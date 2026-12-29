@@ -4,6 +4,7 @@ import { Functions } from './cdn-worker.ts';
 import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
 import { TubError } from './errors.ts';
+import type { SitesFrom } from './sites.ts';
 import { readAll } from './actions/util.ts';
 
 const types: Record<string, string> = {
@@ -53,8 +54,8 @@ export class Cdn {
   private functions: Functions;
   private origin: () => string;
   private publish: () => Promise<void>;
-  constructor(file: string, origin: () => string, publish = async () => {}, runtimeDir?: string) {
-    this.functions = new Functions(runtimeDir);
+  constructor(file: string, origin: () => string, publish = async () => {}, runtimeDir?: string, sites?: SitesFrom) {
+    this.functions = new Functions(runtimeDir, sites);
     this.origin = origin;
     this.publish = publish;
     this.db = new DatabaseSync(file);

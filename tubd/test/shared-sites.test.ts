@@ -6,9 +6,14 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile 
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { after, describe, it } from 'node:test';
+import { after, describe, it, type TestContext } from 'node:test';
 import { copyAssets, ignoreMatcher, SharedSites, SITE_COMPOSE_MARK, SiteCompose, WORKER, workerdConfig } from '../src/shared-sites.ts';
-import { NEVER_SERVED, SITES_IMAGE, writeSiteFiles } from '../src/sites.ts';
+import { Holds } from '../src/parts/hold.ts';
+import { ensureSitesImage, ensureSiteImages, NEVER_SERVED, SITES_IMAGE, siteImagesIn, writeSiteFiles } from '../src/sites.ts';
+import { Functions } from '../src/cdn-worker.ts';
+import { NotHere } from '../src/parts/wanted.ts';
+import { useDocker } from './docker-bin.ts';
+import { partsOnTheirWay } from './parts-kit.ts';
 
 const dirs: string[] = [];
 async function folder(files: Record<string, string> = {}): Promise<string> {
@@ -37,18 +42,21 @@ function fakeDocker() {
   const running = new Map<string, string>();
   const published = new Map<string, Record<string, { HostIp: string; HostPort: string }[]>>();
   const calls: string[][] = [];
+  /** Containers Docker can't answer about. */
+  const unclear = new Set<string>();
   const docker = async (args: string[]): Promise<string> => {
     calls.push(args);
     const [cmd, ...rest] = args;
     if (cmd === 'inspect') {
       const name = rest.at(-1)!;
+      if (unclear.has(name)) throw new Error('Cannot connect to the Docker daemon');
       if (!running.has(name)) throw new Error('no such container');
       if (rest.some(x => x.includes('PortBindings'))) return JSON.stringify(published.get(name) ?? {});
       return rest.some((x) => x.includes('Config.Image')) ? `true ${running.get(name)}\n` : 'true\n';
     }
     if (cmd === 'run') {
       const name = rest[rest.indexOf('--name') + 1]!;
-      running.set(name, SITES_IMAGE);
+      running.set(name, rest.find((x) => x.startsWith('shebang-tubs/sites:'))!);
       const ports = rest.filter((_, i) => rest[i - 1] === '--publish');
       published.set(name, Object.fromEntries(ports.map(p => {
         const [HostIp, HostPort, port] = p.split(':');
@@ -60,7 +68,7 @@ function fakeDocker() {
     if (cmd === 'logs') return 'Reloading due to config change...\n' + [...Array(30)].map((_, i) => `Listening on http://localhost:${21000 + i}\n`).join('');
     return '';
   };
-  return { docker, running, calls, published };
+  return { docker, running, calls, published, unclear };
 }
 
 describe('the ignore list', () => {
@@ -259,6 +267,108 @@ describe('the shared sites process', () => {
     assert.equal(d.running.has('tubd-abc-sites'), true);
   });
 
+  /** Two containers on an older workerd, as a newer tubd finds them, with the older image already pruned. */
+  async function upgrade(opts: { loopback?: boolean } = {}) {
+    const stateDir = await folder();
+    const d = fakeDocker();
+    const holds = new Holds(stateDir);
+    const base = { stateDir, container: () => 'tubd-abc-sites', docker: d.docker, ...opts };
+    const old = new SharedSites(base);
+    await old.publish('blog', await site(), 21001);
+    await old.attach('tubd-abc-edge');
+    const OLD = 'shebang-tubs/sites:1';
+    for (const name of d.running.keys()) d.running.set(name, OLD);
+    d.calls.length = 0;
+    const docker = async (args: string[]) => {
+      if (args[0] === 'image' && args.at(-1) === OLD) throw new Error('no such image');
+      return d.docker(args);
+    };
+    return { d, holds, OLD, stateDir, s: new SharedSites({ ...base, docker, holds }), replaced: () => d.calls.filter((c) => ['rm', 'run'].includes(c[0]!)) };
+  }
+
+  it('keeps an older workerd running until the owner agrees, and still adds sites to it', async () => {
+    const { d, holds, OLD, s, replaced } = await upgrade();
+    await s.init();
+    await s.attach('tubd-abc-edge');
+    await s.publish('docs', await site(), 21002);
+    assert.deepEqual(replaced(), []);
+    assert.deepEqual(holds.list(), ['tubd-abc-sites', 'tubd-abc-sites-edge'].map((container) => ({ part: 'sites', container, from: OLD, to: SITES_IMAGE })));
+    await holds.approve('sites', []);
+    await s.init();
+    assert.deepEqual([...d.running.values()], [SITES_IMAGE, SITES_IMAGE]);
+    assert.deepEqual(holds.list(), []);
+  });
+
+  it('leaves them and their holds alone while Docker gives no clear answer', async (t) => {
+    const { d, holds, OLD, s, replaced } = await upgrade();
+    await s.init();
+    const waiting = holds.list();
+    assert.equal(waiting.length, 2);
+    const said = (t as TestContext).mock.method(console, 'error', () => undefined);
+    d.unclear.add('tubd-abc-sites').add('tubd-abc-sites-edge');
+    await assert.rejects(s.state('blog'), /Cannot connect/, 'not known to be stopped');
+    await assert.rejects(s.attach('tubd-abc-edge'), /Cannot connect/);
+    await assert.rejects(s.finishHeld(), /Cannot connect/);
+    await s.init();
+    assert.match(String(said.mock.calls.at(-1)?.arguments[0]), /Cannot connect/, 'tubd starts all the same');
+    assert.deepEqual(holds.list(), waiting);
+    assert.deepEqual(replaced(), []);
+    assert.deepEqual([...d.running.values()], [OLD, OLD]);
+    d.unclear.clear();
+    assert.equal(await s.state('blog'), 'running');
+  });
+
+  it('counts every open site when only one of the two containers could be looked at', async (t) => {
+    const { d, holds, s, replaced } = await upgrade();
+    (t as TestContext).mock.method(console, 'error', () => undefined);
+    d.unclear.add('tubd-abc-sites-edge');
+    await s.init();
+    assert.deepEqual(holds.list().map((h) => h.container), ['tubd-abc-sites']);
+    assert.deepEqual(await s.open(), ['blog'], 'both serve the same sites');
+    assert.deepEqual(replaced(), []);
+  });
+
+  it('moves to the new workerd when Docker Desktop has to publish another port', async () => {
+    const { d, holds, OLD, s, replaced } = await upgrade({ loopback: true });
+    await s.init();
+    assert.deepEqual(replaced(), []);
+    await s.publish('docs', await site(), 21002);
+    assert.equal(d.running.get('tubd-abc-sites'), SITES_IMAGE);
+    assert.equal(d.running.get('tubd-abc-sites-edge'), OLD, 'the twin publishes nothing');
+    assert.deepEqual(holds.list().map((h) => h.container), ['tubd-abc-sites-edge']);
+  });
+
+  it('serves on, and takes new sites, while the installed parts are on their way', async () => {
+    const { d, holds, OLD, stateDir, replaced } = await upgrade();
+    const parts = partsOnTheirWay();
+    const fresh = new SharedSites({ stateDir: await folder(), container: () => 'tubd-new-sites', docker: d.docker, holds, binDir: parts.wanted });
+    await assert.rejects(fresh.publish('blog', await site(), 21001), { status: 503, message: 'Tubs is still setting up sites. Try again shortly.' });
+    const running = new SharedSites({ stateDir, container: () => 'tubd-abc-sites', docker: d.docker, holds, binDir: parts.wanted });
+    await running.publish('docs', await site(), 21002);
+    assert.deepEqual(replaced(), []);
+    assert.deepEqual(holds.list(), []);
+    parts.come();
+    // The same object, without a restart of tubd: what runs waits for the owner, what doesn't starts.
+    await running.init();
+    assert.deepEqual(replaced(), []);
+    assert.deepEqual(holds.list(), ['tubd-abc-sites', 'tubd-abc-sites-edge'].map((container) => ({ part: 'sites', container, from: OLD, to: parts.images.sites })));
+    await fresh.publish('blog', await site(), 21001);
+    assert.equal(d.running.get('tubd-new-sites'), parts.images.sites);
+    assert.equal(d.calls.some((c) => c[0] === 'build'), false, 'there is nothing to build it from');
+    await holds.approve('sites', []);
+    await running.init();
+    assert.equal(d.running.get('tubd-abc-sites'), parts.images.sites);
+  });
+
+  it('has nothing waiting once its containers are gone', async () => {
+    const { holds, s } = await upgrade();
+    await s.init();
+    await s.detach('tubd-abc-edge');
+    assert.deepEqual(holds.list().map((h) => h.container), ['tubd-abc-sites']);
+    await s.stop('blog');
+    assert.deepEqual(holds.list(), []);
+  });
+
   it('forgets sites whose tubs are gone when it starts', async () => {
     const state = await folder();
     const d = fakeDocker();
@@ -355,5 +465,42 @@ describe('the worker', () => {
     assert.deepEqual([(await spa('/users/7')).status, (await spa('/users/7')).body], [200, 'app']);
     const none = await worker({ 'index.html': 'home' });
     assert.equal((await none('/nope')).status, 404);
+  });
+});
+
+describe('a site on the installed parts', () => {
+  it('is refused before anything is written while they are on their way, and names their image after that', async () => {
+    const parts = partsOnTheirWay();
+    const dir = await folder({ 'index.html': 'hi', 'wrangler.json': '{"name":"blog","assets":{"directory":"."}}' });
+    await assert.rejects(writeSiteFiles(dir, 'blog', parts.wanted), { status: 503, message: 'Tubs is still setting up sites. Try again shortly.' });
+    assert.deepEqual(await tree(dir), ['index.html', 'wrangler.json']);
+    parts.come();
+    await writeSiteFiles(dir, 'blog', parts.wanted);
+    assert.deepEqual(siteImagesIn(await readFile(path.join(dir, 'compose.yaml'), 'utf8')), [parts.images.sites]);
+    assert.equal(await ensureSitesImage(parts.wanted, async () => assert.fail('nothing is built')), parts.images.sites);
+  });
+
+  it('starts on the image it has while they are on their way', async (t) => {
+    const parts = partsOnTheirWay();
+    const dir = await folder({ 'compose.yaml': `services:\n  site:\n    image: ${SITES_IMAGE}\n` });
+    const docker = useDocker(dir, { containers: {}, networks: {} });
+    (t as TestContext).after(() => docker.restore());
+    await ensureSiteImages(path.join(dir, 'compose.yaml'), parts.wanted, 'blog');
+    docker.change((w) => void (w.fail = { '^image inspect': 'No such image' }));
+    await assert.rejects(ensureSiteImages(path.join(dir, 'compose.yaml'), parts.wanted, 'blog'), { status: 503 });
+    parts.come();
+    await assert.rejects(ensureSiteImages(path.join(dir, 'compose.yaml'), parts.wanted, 'blog'), { status: 409, message: /deploy it again to move it to shebang-tubs\/sites:0\.70\.0/ });
+    assert.deepEqual(docker.changes(), []);
+  });
+
+  it('runs a function once they are here, though the first call came too early', async () => {
+    let asked = 0;
+    const sites = { image: async () => { asked++; throw new NotHere('sites'); } };
+    const functions = new Functions(await folder(), sites);
+    for (const n of [1, 2]) {
+      await assert.rejects(functions.run('export default {}'), { status: 503, message: 'Tubs is still setting up sites. Try again shortly.' });
+      assert.equal(asked, n, 'each call asks anew');
+    }
+    await functions.close();
   });
 });

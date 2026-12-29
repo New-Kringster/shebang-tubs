@@ -22,6 +22,9 @@
 //   mesh-own    as (none), with this instance as its own mesh head: codes, networks, rules
 //   network-public as mesh-own, with Shebang running MQTT and TURN, opened from the public address
 //   mesh-join   as (none), with the tubs on a head another instance runs
+//   restarts-*  as (none), after a newer tubd started: waiting (six tubs, and other machines), one
+//               (only notes), long (a long name), elsewhere (only other machines), unknown, running, failed,
+//               asked (as waiting, in an agent's popup)
 //   slow        as (none), but the lists take a long time to answer (the loading placeholders)
 //   term-fail   as (none), but a terminal is refused (an image without a shell)
 //   no-limits   as (none), on a host where limits can't be set (Docker's cgroupfs driver)
@@ -88,6 +91,19 @@ function envOf(name: string, reveal: boolean) {
     : [{ key: 'PORT', value: '3000', plain: true }];
   const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal || 'plain' in v ? { value: v.value } : {}), ...('plain' in v ? { plain: true } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}), ...('shared' in v && v.shared ? { shared: true } : {}) }));
   return { vars: out, missing: out.filter((v) => v.needed && !v.set).map((v) => v.key) };
+}
+
+/** What a newer tubd left to restart: six tubs in two parts, one of them in both, or one tub, or none here, or it can't be told. What waits is said only when asked. */
+function restartsOf(mode: string, asked: boolean) {
+  const waiting = !mode.startsWith('restarts-') ? [] :
+    mode === 'restarts-one' ? [{ part: 'gateway', tubs: ['notes'] }] :
+    mode === 'restarts-long' ? [{ part: 'networks', tubs: ['photographs-of-the-whole-family1', 'notes'] }] :
+    mode === 'restarts-elsewhere' ? [{ part: 'head', tubs: [], elsewhere: true }] :
+    mode === 'restarts-unknown' ? [{ part: 'gateway', tubs: ['notes'] }, { part: 'relay', tubs: [], elsewhere: true, unknown: true }] :
+    [{ part: 'addresses', tubs: ['beadreader', 'notes', 'sonarr'], elsewhere: true }, { part: 'gateway', tubs: ['flashdeck', 'jellyfin', 'notes', 'radarr'] }];
+  const restarts = mode === 'restarts-running' ? { running: true, tub: 'jellyfin' } :
+    { running: false, ...(mode === 'restarts-failed' ? { failed: { tub: 'jellyfin', error: 'gateway: jellyfin: mesh sidecar not refreshed: no space left on device' } } : {}) };
+  return { ...(asked ? { waiting } : {}), restarts };
 }
 
 function tasksOf(name: string) {
@@ -526,6 +542,7 @@ export interface MockOptions {
 
 /** What an agent brought to the owner, in each ask-… state. */
 const ASKS: Record<string, { title: string; why: string; quiet?: boolean; steps: Record<string, unknown>[] }> = {
+  'restarts-asked': { title: 'Updates', why: 'Two of your tubs lost their mesh connection.', steps: [{ type: 'card', card: 'updates', title: 'Updates' }] },
   'ask-github': { title: 'GitHub', why: 'GitHub signed out, so notes can’t deploy.', steps: [{ type: 'card', card: 'github', title: 'GitHub' }] },
   // Closed a moment ago, so it waits to be opened.
   'ask-quiet': { title: 'GitHub', why: 'GitHub signed out, so notes can’t deploy.', quiet: true, steps: [{ type: 'card', card: 'github', title: 'GitHub' }] },
@@ -875,8 +892,9 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/updates') return json(200, {
         version:'0.67.0', online:mode!=='updates-offline', policy:{channel:mode==='nightly'?'nightly':'stable',automatic:true,start:18,end:20},
         pending:mode==='updates-queued'?{command:'update'}:undefined,
-        report:mode==='updates-offline'?undefined:{channel:'stable',configured:true,available:mode==='healthy'?undefined:'0.68.0',previous:'0.66.0',
-          projects:{notes:'Stable Beta'},history:[{at:Date.now()-3600000,text:'Controller updated to 0.67.0'}]}
+        report:mode==='updates-offline'?undefined:{channel:'stable',configured:true,available:mode==='healthy'||mode.startsWith('restarts-')?undefined:'0.68.0',previous:'0.66.0',
+          projects:{notes:'Stable Beta'},history:[{at:Date.now()-3600000,text:'Controller updated to 0.67.0'}]},
+        ...restartsOf(mode, u.searchParams.get('waiting') === 'true'),
       });
       if (p === '/v1/instance') {
         const a = consent(mode);
