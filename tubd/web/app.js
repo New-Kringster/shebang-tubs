@@ -17,7 +17,7 @@ import { pressure, pressureBands } from './pressure.js';
 import { aquarium } from './aquarium.js';
 import { desktopTools } from './desktop-tools.js';
 import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
-import { agentsMap } from './agents-map.js';
+import { machineList } from './machines.js';
 import { fleetMap } from './fleet-map.js';
 import { FULL, LIGHT } from './logos.js';
 import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
@@ -50,7 +50,7 @@ import { summoner } from './summon.js';
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
  * @typedef {{ icon?: string, iconUrl?: string, color?: string, app?: string }} IconLook
- * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, privateDashboard?: string, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[], terms?: string, outdated?: boolean }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
+ * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[], terms?: string, outdated?: boolean }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'mesh' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
@@ -13698,22 +13698,16 @@ function connectCard(inst, computer, link) {
   const s = fold('cloud', inst.leaderAvailable ? 'Connect' : 'Shebang Connect');
   const name = inst.name || (computer ? 'This computer' : 'This machine');
   s.body.classList.add('connect-body');
-  // This only decides when to ask. The server verifies the exact Serve
-  // address, proxy and owner session. A refusal shows the private-only card.
-  const canCheckConnect = document.documentElement.hasAttribute('data-wording') ||
-    ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ||
-    (location.protocol === 'https:' && location.hostname.endsWith('.ts.net'));
   const useDesktop = document.documentElement.dataset.tubsDesktop === 'true';
   const pic = banner(s, 'ship');
-  const privateOnly = () => {
+  // An older Tubs, drawn by a newer Desktop, takes this only from the machine itself.
+  const older = () => {
     pic.set(false);
     s.status('');
-    const at = inst.privateDashboard;
-    s.body.replaceChildren(identityCard(null, 'Remote access', at ? 'Open the private address to change this setting.' : 'Change this in Tubs Desktop or at localhost.',
-      ...(at ? [out(at + '/#/fleet/connect', { class: 'btn btn-small' }, 'Open private address')] : [])));
+    s.body.replaceChildren(identityCard(null, 'Remote access', 'Update Tubs or open the dashboard at localhost on this machine.'));
   };
-  if (!(inst.canManageFleet ?? canCheckConnect)) {
-    privateOnly();
+  if (inst.canManageFleet === false) {
+    older();
     return s.el;
   }
   let reading = false;
@@ -13767,7 +13761,7 @@ function connectCard(inst, computer, link) {
         if (!await confirmDialog({
           title: ['Turn off', 'Connect'],
           preview: connectRoute(name, computer, false, true),
-          words: ['Remote sessions and shared connections end now, and this machine leaves Fleet. If it is your last connected machine, tunnels close too. Tubs keep running. You can turn it back on ', notable('only from here'), '.'],
+          words: 'Remote sessions and shared connections end now, and this machine leaves Fleet. If it is your last connected machine, tunnels close too. Tubs keep running. To turn it back on, open this dashboard without Connect.',
           act: 'Turn off', danger: true,
         })) return;
         const next = await api('POST', '/v1/connect', { scope });
@@ -13831,7 +13825,7 @@ function connectCard(inst, computer, link) {
       previous = next;
       schedule(st);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) return privateOnly();
+      if (err instanceof ApiError && err.status === 403) return older();
       s.status('Unavailable');
       previous = '';
       s.body.replaceChildren(identityCard(null, 'Connect is unavailable', 'Check that Connect is enabled on this machine.',
@@ -17381,7 +17375,7 @@ function assistantMarks(tools, name) {
 }
 
 /** Where Tubs is known to run: here, on fleet workers and members, and on the account's other instances.
- * @param {Instance | undefined} inst @param {ProjectFleet} fleet @param {Leadership | null} [leader] @returns {import('./agents-map.js').Place[]} */
+ * @param {Instance | undefined} inst @param {ProjectFleet} fleet @param {Leadership | null} [leader] @returns {import('./machines.js').Place[]} */
 const tubsPlaces = (inst, fleet, leader) => [
   ...inst ? [{ kind: /** @type {const} */ ('here'), name: inst.name || 'tub', profile: inst.profile }] : [],
   ...(fleet.workers ?? []).map((w) => ({ kind: /** @type {const} */ ('worker'), id: w.id, name: w.name || bare(w.url ?? '').split(/[:/]/)[0] || 'tub',
@@ -17390,22 +17384,16 @@ const tubsPlaces = (inst, fleet, leader) => [
   ...(fleet.instances ?? []).map((x) => ({ kind: /** @type {const} */ ('other'), name: x.name, profile: x.profile })),
 ];
 
-/** The picture chosen in Personalize where Tubs runs on this machine. @param {import('./agents-map.js').Shown} m */
+/** The picture chosen in Personalize where Tubs runs on this machine. @param {import('./machines.js').Shown} m */
 function machineLook(m) {
   const look = m.tubs?.kind === 'here' ? m.tubs.profile : safeLook(m.tubs?.profile);
   return look?.icon || look?.iconUrl ? dashboardMark(look) : null;
 }
 
-/** Fleet's first tab: every link this instance has, in one drawing. It loads and refreshes while shown. */
+/** Fleet's first tab: how the owner's devices connect, in one drawing. It loads and refreshes while shown. */
 function fleetOverview() {
   const f = fold('compass', 'Overview');
-  /** @type {AgentKey[]} */
-  let agents = [];
-  const map = fleetMap({
-    h, icon, look: machineLook, mark: (look) => tubMark(look), person: (url) => accountPortrait(url),
-    marks: (id, name) => assistantMarks(agents.find((x) => x.id === id)?.tools, name),
-    note: (el, title, words) => hint(el, noteBody(title, words)), wait: () => skelRows(2),
-  });
+  const map = fleetMap({ h, icon, look: machineLook, person: (url) => accountPortrait(url), wait: () => skelRows(2) });
   const err = h('div');
   f.body.append(err, map.el);
   /** What was last read. Undefined is still loading, null could not be read. @type {Record<string, any>} */
@@ -17418,16 +17406,15 @@ function fleetOverview() {
   const draw = () => {
     if (!got.inst || got.ssh === undefined) return;
     err.replaceChildren(...(got.ssh ? [] : [errorBox(Error('Tubs couldn’t load your fleet.'))]));
-    agents = got.keys ?? [];
     /** @type {MeshHeadView | null | undefined} */
     const head = got.head;
     const c = head?.choice;
     map.show({
-      here: /** @type {import('./agents-map.js').Place} */ (tubsPlaces(got.inst, {})[0]), places: tubsPlaces(got.inst, got.fleet ?? {}, got.leader),
-      machines: got.ssh?.machines ?? [], agents: got.ssh?.agents ?? [], workers: got.fleet?.workers, leader: got.leader,
+      here: /** @type {import('./machines.js').Place} */ (tubsPlaces(got.inst, {})[0]), places: tubsPlaces(got.inst, got.fleet ?? {}, got.leader),
+      machines: got.ssh?.machines ?? [], agents: got.ssh?.agents ?? [], leader: got.leader,
       tubs: got.tubs, tunnel: got.tunnel, relay: got.relay,
       net: !head || !c ? head && null : got.net && { on: !!got.inst.mesh?.on || (c.kind === 'own' && head.own.on && !c.paused), kind: c.kind,
-        at: c.kind === 'join' ? meshHeadName(c) : undefined, nodes: got.net.nodes ?? [], tunnels: got.net.tunnels ?? [] },
+        nodes: got.net.nodes ?? [], tunnels: got.net.tunnels ?? [] },
     });
   };
   /** @returns {Promise<{ nodes?: any[], tunnels?: any[] }>} */
@@ -17447,7 +17434,7 @@ function fleetOverview() {
       const late = Date.now() - slow > 30_000;
       if (late) slow = Date.now();
       await Promise.all([
-        read('inst', api('GET', '/v1/instance')), read('ssh', api('GET', '/v1/ssh')), read('keys', api('GET', '/v1/agents')), read('tubs', api('GET', '/v1/tubs')),
+        read('inst', api('GET', '/v1/instance')), read('ssh', api('GET', '/v1/ssh')), read('tubs', api('GET', '/v1/tubs')),
         ...(late ? [read('tunnel', api('GET', '/v1/tunnel')), read('net', network()), read('fleet', api('GET', '/v1/fleet?profiles=true')),
           read('leader', api('GET', '/v1/leader')), read('relay', api('GET', '/v1/relay/settings'))] : []),
       ]);
@@ -17459,8 +17446,8 @@ function fleetOverview() {
   return f.el;
 }
 
-/** Agents waiting for approval, then the map of the ones signed in: where they run, what they may open. Refreshes while shown.
- * @param {FleetLink} [link] in Fleet: every machine Tubs is known to run on is on the map too */
+/** Agents waiting for approval, then the machines with the agents on each. Refreshes while shown.
+ * @param {FleetLink} [link] in Fleet: every machine Tubs is known to run on is listed too */
 function agentList(link) {
   /** @type {AgentKey[]} */
   let agents = [];
@@ -17468,8 +17455,6 @@ function agentList(link) {
   let inst;
   /** @type {ProjectFleet} */
   let fleet = {};
-  /** @type {FleetConnection | undefined} */
-  let connect;
   /** @type {Leadership | undefined} */
   let leader;
   let reread = () => {};
@@ -17481,41 +17466,32 @@ function agentList(link) {
     return api('GET', '/v1/fleet?profiles=true').then((f) => { fleet = f; return draw(); }).catch(() => undefined);
   };
   void look();
-  if (link) link.show = (st, lead, again) => { connect = st; leader = lead; reread = again; void draw().catch(() => undefined); };
+  if (link) link.show = (_st, lead, again) => { leader = lead; reread = again; void draw().catch(() => undefined); };
   const places = () => tubsPlaces(inst, fleet, leader);
-  /** What a machine's card says of the Tubs there. @param {import('./agents-map.js').Place} p */
+  /** What is said of the Tubs on a machine. @param {import('./machines.js').Place} p */
   const tubsLine = (p) => {
-    const line = (/** @type {string} */ tone, /** @type {string} */ words, /** @type {Node | null} */ go = null) =>
-      h('div', { class: 'am-tubs' }, h('i', { class: tone }), h('span', {}, words), go);
-    if (p.kind === 'here') return { items: [], line: line('ok', 'Dashboard host', connect && !leader?.direct.joined
-      ? h('a', { class: 'am-remote', href: '#/fleet/connect', onclick: () => document.querySelector('[data-section=connect]')?.scrollIntoView({ block: 'nearest' }) },
-        !connect.connected || connect.retiring ? 'Remote control off' : !connect.enabled ? 'Visible only' : connect.online ? 'Remote control on' : 'Connecting…', icon('chevron', 13)) : null) };
     const { member } = p;
     return {
       items: member && leader && canDisconnect(leader) ? [{ icon: 'x', label: 'Disconnect', danger: true, onclick: () =>
         disconnectMember({ id: member, name: p.name }, reread).catch((err) => toast(err instanceof Error ? err.message : String(err), 'bad')) }] : [],
-      line: p.kind === 'worker' && !p.online ? line('warn', 'Tubs isn’t responding')
-        : p.role ? line('ok', p.role === 'leader' ? 'Tubs · Backup leader' : 'Tubs · Fleet node')
-        : p.kind === 'worker' ? line('ok', `Tubs${p.version ? ' ' + p.version : ''} · ${p.count ?? 0} ${p.count === 1 ? 'tub' : 'tubs'}`)
-        : line('off', 'Tubs installed'),
+      ...(p.kind === 'here' ? { words: 'Hosts this dashboard' } : p.kind === 'worker' && !p.online ? { words: 'Offline', tone: 'warn' }
+        : { words: p.role ? p.role === 'leader' ? 'Backup leader' : 'Fleet node' : p.kind === 'worker' ? `${p.count ?? 0} ${p.count === 1 ? 'tub' : 'tubs'}` : 'Tubs installed' }),
     };
   };
   const asks = h('div', { class: 'agent-list', role: 'group', 'aria-label': 'Waiting for you', 'aria-live': 'polite' });
-  const map = agentsMap({
-    h, api, icon, menu, confirm: confirmDialog,
+  const list = machineList({
+    h, api, icon, menu, dialog, headline, confirm: confirmDialog,
     tip: (el, title, words) => { hint(el, noteBody(title, words)); return el; },
     look: machineLook,
     places, every: !!link, tubs: tubsLine,
     marks: (id, name) => assistantMarks(agents.find((x) => x.id === id)?.tools, name),
     detail: (id) => {
       const k = agents.find((x) => x.id === id);
-      return k ? h('div', { class: 'agent-row' },
-        h('div', { class: 'agent-main' },
-          h('strong', {}, k.name),
-          h('span', { class: 'agent-access muted small' }, icon('shield', 15), grantWords(k.grant))),
-        h('span', { class: 'agent-used muted small' }, k.lastUsedAt ? `Used ${ago(k.lastUsedAt)}` : 'Never used'),
-        accessNow?.mode === 'full' ? null : h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => grantDialog(k, draw) }, 'Change'),
-        h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke')) : null;
+      return k ? [h('div', { class: 'mc-grant' },
+        h('div', {}, h('strong', {}, 'Tubs permissions'), h('small', {}, accessNow?.mode === 'full' ? 'Full access' : grantWords(k.grant))),
+        accessNow?.mode === 'full' ? null : h('button', { class: 'btn btn-small', type: 'button', onclick: () => grantDialog(k, draw) }, 'Change')),
+      h('div', { class: 'mc-end' }, h('small', {}, k.lastUsedAt ? `Used ${ago(k.lastUsedAt)}` : 'Never used'),
+        h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke'))] : [];
     },
     copyFix: (m) => {
       const ask = m.os === 'macos' ? 'Turn on Remote Login on this Mac, or show me where to switch it on.' : 'Turn on the SSH server on this machine. If you have to install it, allow keys only, not passwords.';
@@ -17524,7 +17500,7 @@ function agentList(link) {
     },
   });
   const none = h('p', { class: 'muted small agent-none', hidden: true }, 'No agents connected.');
-  const box = h('div', { class: 'agents-box' }, asks, map.el, none);
+  const box = h('div', { class: 'agents-box' }, asks, list.el, none);
   let asked = '';
   const draw = async () => {
     /** @type {[PendingLogin[], AgentKey[], Access]} */
@@ -17547,8 +17523,8 @@ function agentList(link) {
           h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => answerRequest(k, false, draw) }, 'Refuse'),
           h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => answerRequest(k, true, draw) }, 'Give it'))));
     }
-    // The minute matters, not the second: the row under the map says when each was last used.
-    await map.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools]), connect, leader?.direct]));
+    // The minute matters, not the second: the popup says when each was last used.
+    await list.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools]), leader?.direct]));
   };
   draw().catch((err) => box.replaceChildren(errorBox(err)));
   const timer = setInterval(() => {

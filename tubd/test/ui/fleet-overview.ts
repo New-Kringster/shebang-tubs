@@ -1,5 +1,5 @@
-// Fleet's Overview: every link in one drawing, against the stand-in tubd. The
-// head, agents, friends and sites are there, lines meet the cards they link,
+// Fleet's Overview: how the devices connect, against the stand-in tubd.
+// Friends, devices and what goes out stand in that order, each with its line,
 // and nothing overlaps or runs off at any width.
 //   node test/ui/fleet-overview.ts [folder for a video]
 import assert from 'node:assert/strict';
@@ -17,42 +17,36 @@ const open = async (mode: string, video = false) => {
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(e.message));
   await p.goto(mock.url + '/#/fleet');
-  await p.locator('.fm-out :is(.fm-site, .fm-none)').first().waitFor();
+  await p.locator('.fm-outside :is(.fm-card, .fm-none)').first().waitFor();
   await p.waitForFunction(() => !document.querySelector('.fm .skel-rows'));
   return p;
 };
 try {
   const p = await open('fleet-all', true);
   const rest = (n = 1) => p.waitForTimeout(out ? 1300 * n : 0);
-  const card = (name: string) => p.locator('.fm-card', { has: p.locator('.fm-name', { hasText: new RegExp(`^${name}$`) }) });
+  const card = (name: string) => p.locator('.fm-card', { has: p.getByText(name, { exact: true }) });
   await rest(2);
   assert.equal(await p.locator('.set-link[aria-current=page]').innerText(), 'Overview');
-  await card('braven-agents').getByText('Leader', { exact: true }).waitFor();
-  assert.equal(await p.locator('.fm-tag.leader').count(), 1, 'one head');
-  assert.deepEqual(await card('macbook').locator('.fm-agent').allInnerTexts(), ['codex', 'claude']);
-  assert.equal(await card('Riley’s studio').count(), 1);
-
-  // Looking at a card lights what it is linked to.
-  for (const name of ['workshop', 'Riley’s studio', 'office', 'Private network']) {
-    await card(name).hover({ position: { x: 5, y: 5 } });
-    assert.ok(await card(name).evaluate((c) => c.classList.contains('near')));
-    assert.ok(await p.locator('.fm-line.near').count() > 0, name);
-    await rest();
-  }
-  assert.equal(await card('office').evaluate((c) => c.classList.contains('near')), false);
-  await p.mouse.move(3, 450);
-  assert.equal(await p.locator('.fm.lit').count(), 0);
-
-  await p.getByRole('button', { name: /^Show all/ }).click();
+  assert.deepEqual(await p.locator('.fm-col > h3').allInnerTexts(), ['Friends', 'Your devices', 'External services']);
+  const left = (of: string) => p.locator(of).evaluate((e) => e.getBoundingClientRect().left);
+  assert.ok(await left('.fm-friends') < await left('.fm-devices') && await left('.fm-devices') < await left('.fm-outside'));
+  assert.equal(await card('braven-agents').locator('small').innerText(), 'Fleet leader · Hosts this dashboard');
+  assert.equal(await p.locator('.fm-card.leader').count(), 1, 'one head');
+  assert.equal(await card('macbook').locator('small').innerText(), 'Private network · SSH');
+  // Devices only: no tub, agent or site.
+  for (const word of ['claude', 'jellyfin-tub', 'chiambucket-v1.ocrelo.com']) assert.equal(await p.locator('.fm').getByText(word, { exact: true }).count(), 0, word);
+  assert.equal(await p.locator('.fm-outside').getByText('Cloudflare', { exact: true }).count(), 1);
+  // A line for each card but this machine's own.
+  assert.equal(await p.locator('.fm-line').count(), await p.locator('.fm-card:not(.big, .none)').count());
   await rest(2);
-  assert.equal(await p.locator('.fm-more').count(), 0);
-  assert.equal(await p.locator('.fm-site', { hasText: 'films.' }).getAttribute('target'), '_blank');
 
   // Each card opens where it is changed.
-  for (const [name, at] of [['workshop', '#/fleet/machines'], ['Private network', '#/fleet/network'], ['Riley’s studio', '#/fleet/sharing'], ['Studio link', '#/fleet/network'], ['Cloudflare', '#/settings/public']])
-    assert.equal(await card(name!).locator('.fm-name').getAttribute('href'), at);
-  await card('workshop').click({ position: { x: 200, y: 20 } });
-  await p.locator('.am-card').first().waitFor();
+  for (const [name, at] of [['workshop', '#/fleet/machines'], ['laptop', '#/fleet/network'], ['Riley’s studio', '#/fleet/sharing'], ['Studio link', '#/fleet/network'], ['Cloudflare', '#/settings/public']])
+    assert.equal(await card(name!).getAttribute('href'), at);
+  await card('workshop').hover();
+  await rest();
+  await card('workshop').click();
+  await p.locator('.mc-row').first().waitFor();
   assert.equal(new URL(p.url()).hash, '#/fleet/machines');
   await rest(2);
   await p.goBack();
@@ -63,10 +57,10 @@ try {
   await video?.saveAs(`${out}/overview.webm`);
 
   const follows = await open('fleet-joined');
-  assert.equal(await follows.locator('.fm-card.leader .fm-name').innerText(), 'studio');
+  assert.equal(await follows.locator('.fm-card.leader strong').innerText(), 'studio');
   await follows.context().close();
   const none = await open('fleet-none');
-  assert.equal(await none.locator('.fm-none').count(), 3, 'a way to start each kind of link');
+  assert.equal(await none.locator('.fm-none').count(), 2, 'a way to bring in a friend or go out');
   await none.context().close();
 
   // A part that fails says so, and the rest still shows.
@@ -75,8 +69,8 @@ try {
   const lost = await ctx.newPage();
   await lost.route('**/v1/relay/settings', (r) => r.fulfill({ status: 502, contentType: 'application/json', body: '{"error":"no"}' }));
   await lost.goto(mock.url + '/#/fleet');
-  await lost.locator('.fm-in .fm-lost').waitFor();
-  assert.ok(await lost.locator('.fm-in .fm-card').count() > 3);
+  await lost.locator('.fm-friends .fm-lost').waitFor();
+  assert.ok(await lost.locator('.fm-devices .fm-card').count() > 3);
   await ctx.close();
 
   await Promise.all(['fleet-all', 'fleet-joined', 'sharing-guest', 'agents-many', 'fleet-none'].map(async (mode) => {

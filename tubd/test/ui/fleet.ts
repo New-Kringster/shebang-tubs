@@ -1,4 +1,4 @@
-// Fleet: its three tabs, the network map that stays loaded between its views,
+// Fleet: its four tabs, the network map that stays loaded between its views,
 // and the addresses its parts had before.
 //   node test/ui/fleet.ts [folder for a video]
 import assert from 'node:assert/strict';
@@ -30,7 +30,7 @@ try {
   assert.deepEqual(await open(), ['overview']);
   await rest();
   await tab('machines').click();
-  await p.locator('.am-card').first().waitFor();
+  await p.locator('.mc-row').first().waitFor();
   assert.equal(await p.locator('.nav-item[aria-current]').getAttribute('data-nav'), 'fleet');
   assert.deepEqual(await open(), ['agents', 'connect', 'rules', 'key'], 'only the tab showing is open');
   await rest();
