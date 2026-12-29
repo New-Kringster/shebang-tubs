@@ -82,8 +82,7 @@ async function setup() {
         for (const s of services) await writeFile(path.join(images, builtImageName('notes', s)), `built from ${await readFile(path.join(dir, 'code'), 'utf8')}\n`);
       },
       runOnce: async (_profile: string, service: string) => { now.calls.push(`${service} on ${await image()}`); now.running = true; },
-      stop: async () => { now.calls.push('stop'); now.running = false; },
-      down: async () => { now.calls.push('down'); now.running = false; },
+      stop: async () => { now.calls.push(`stop ${await read('code')}`); now.running = false; },
       up: async () => {
         const code = (await read('code'))!;
         now.calls.push(`up ${code}`);
@@ -224,7 +223,7 @@ describe('restoring a snapshot with its code', () => {
     const id = await t.snapshot(t.one, 'old', 'A=old\nCLERK_SECRET_KEY=old\n');
     t.now.meanwhile = () => writeFile(path.join(t.live, 'data', 'x'), 'written during the build');
     const r = await t.store.restoreSnapshot('notes', id, { code: true });
-    assert.deepEqual(t.now.calls, ['stop', 'up one']);
+    assert.deepEqual(t.now.calls, ['stop two', 'up one']);
     assert.deepEqual([await t.read('code'), await t.read('data/x')], ['one', 'old']);
     // The sign-in keys belong to the tub's address, not to its data.
     assert.equal(await t.read('.env'), 'A=old\nCLERK_SECRET_KEY=mine\n');
@@ -238,7 +237,7 @@ describe('restoring a snapshot with its code', () => {
     const before = await t.all();
     t.now.broken.add('one');
     const err = await t.failed(t.store.restoreSnapshot('notes', id, { code: true }));
-    assert.deepEqual(t.now.calls, ['stop', 'up one', 'down', 'up two']);
+    assert.deepEqual(t.now.calls, ['stop two', 'up one', 'stop one', 'up two']);
     assert.deepEqual(await t.all(), before);
     assert.match(err.message, /^the restore failed, so notes is back on the code and data it had: one does not start$/);
     assert.match(t.alerts.at(-1)!.detail!, /^the restore failed, so notes is back on the code and data it had: one does not start\n/);
@@ -255,7 +254,7 @@ describe('restoring a snapshot with its code', () => {
     t.priv.volumeDirs = () => Promise.reject(new Error('the disk is full'));
     const err = await t.failed(t.store.restoreSnapshot('notes', await t.snapshot(t.one, 'old', 'A=old\n'), { code: true }));
     assert.match(err.message, /so notes is back on the code and data it had: the disk is full$/);
-    assert.deepEqual(t.now.calls, ['stop', 'down']);
+    assert.deepEqual(t.now.calls, ['stop two', 'stop two']);
     assert.deepEqual(await t.all(), before);
   });
 
@@ -356,7 +355,7 @@ describe('a restore that fails', () => {
     t.store.snapshots.take = () => Promise.reject(new Error('the disk is full'));
     const err = await t.failed(t.store.restoreSnapshot('notes', id, { code: true }));
     assert.equal(err.message, 'the disk is full');
-    assert.ok(!t.now.calls.includes('stop'));
+    assert.deepEqual(t.now.calls, ['export on built from four']);
     assert.equal(await t.image(), 'built from four');
     assert.deepEqual(await t.all(), before);
   });
@@ -367,7 +366,7 @@ describe('a restore that fails', () => {
     await t.deploy('four', BUILT);
     t.now.calls.length = 0;
     await t.store.restoreSnapshot('notes', await t.snapshot(three, 'old', 'A=old\n'), { code: true });
-    assert.deepEqual(t.now.calls, ['export on built from four', 'stop', 'up three']);
+    assert.deepEqual(t.now.calls, ['export on built from four', 'stop four', 'up three']);
     assert.equal(await t.image(), 'built from three');
   });
 

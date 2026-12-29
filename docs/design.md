@@ -1128,8 +1128,10 @@ in `.tubd/snapshots.json`. Each records the code version it ran, so
 "restore data and code" can put both back: the tub runs on with its data
 until that version has passed every check and is built, with the `.env` it
 will have, and only then is it stopped and its data swapped. A restore that
-fails after that puts the code, data and record back and starts the tub
-again. A restore keeps today's values of the `.env` keys tubd manages
+fails after that puts the code and record back and starts the tub again. The
+data is put back from the snapshot taken just before, and only if the swap had
+begun: that snapshot goes without the export excludes, which the error then
+names. A restore keeps today's values of the `.env` keys tubd manages
 (sign-in and Shebang services credentials), since the clients behind them
 may have changed since.
 

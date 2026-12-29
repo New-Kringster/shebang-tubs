@@ -6,7 +6,7 @@
 // the container and what a template export leaves out. Run: node test/github-docker.ts
 // (needs Docker, git, 7z and nginx:1.27-alpine; takes about a minute).
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { TubError } from '../src/errors.ts';
@@ -26,6 +26,8 @@ const store = new TubStore({ dir: root, hostAddress: 'localhost', portRange: [21
 const step = (s: string) => console.log(`- ${s}`);
 const src = path.join(root, 'src');
 const work = path.join(root, 'work');
+/** One Docker makes for ghback's image. */
+let volume = '';
 const git = (...args: string[]) => run('git', ['-C', work, ...args], { env: { GIT_AUTHOR_NAME: 'dev', GIT_AUTHOR_EMAIL: 'dev@example.com', GIT_COMMITTER_NAME: 'dev', GIT_COMMITTER_EMAIL: 'dev@example.com' } });
 const page = async (port: number) => {
   for (let i = 0; i < 50; i++) {
@@ -313,7 +315,7 @@ try {
     await mkdir(path.join(back, 'data'), { recursive: true });
     await writeFile(path.join(back, 'data', 'count'), 'first\n');
     await writeFile(path.join(back, 'tub.yaml'), 'name: ghback\npublic: { service: web, port: 80 }\n');
-    await writeFile(path.join(back, 'Dockerfile'), `FROM nginx:1.27-alpine\nRUN echo ${html} > /usr/share/nginx/html/index.html\n`);
+    await writeFile(path.join(back, 'Dockerfile'), `FROM nginx:1.27-alpine\nRUN echo ${html} > /usr/share/nginx/html/index.html\nVOLUME /kept\n`);
     await writeFile(path.join(back, 'compose.yaml'), `services:\n  web: { build: ., volumes: ["./data:/data"]${more}\n`);
     return store.deploy('ghback', await zipOf(back), undefined, 'agent');
   };
@@ -328,10 +330,21 @@ try {
   await writeFile(inBack('data/count'), 'today\n');
   const two = await version('two', ' }');
   assert.equal(await page(two.port!), 'two');
+  // Outside data/: in a volume its image asks for, and in the container itself.
+  const web = (cmd: string) => run('docker', ['exec', 'tubdtest-ghback-web-1', 'sh', '-c', cmd]);
+  await web('echo kept > /kept/x; echo own > /own');
+  volume = (await run('docker', ['inspect', '--format', '{{range .Mounts}}{{if eq .Destination "/kept"}}{{.Name}}{{end}}{{end}}', 'tubdtest-ghback-web-1'])).trim();
+  const whole = path.join(root, 'whole.zip');
+  await copyFile(store.snapshots.zipOf('ghback', bad.id), whole);
+  await truncate(store.snapshots.zipOf('ghback', bad.id), 100);
+  await assert.rejects(store.restoreSnapshot('ghback', bad.id, { by: 'owner' }), /^Error: the restore failed, so ghback is back on the code and data it had: 7z x exited 2: /);
+  assert.equal(await web('cat /kept/x /own'), 'kept\nown\n');
+  await rename(whole, store.snapshots.zipOf('ghback', bad.id));
   const failed = await store.restoreSnapshot('ghback', bad.id, { code: true, by: 'owner' }).then(() => undefined, (e: Error) => e);
   assert.match(failed?.message ?? 'it went ahead', /^the restore failed, so ghback is back on the code and data it had: /);
   assert.equal(await page(two.port!), 'two');
   assert.equal(await readFile(inBack('data/count'), 'utf8'), 'today\n');
+  assert.equal(await web('cat /kept/x'), 'kept\n');
   await assert.rejects(readFile(inBack('data/bad')));
   assert.equal((await store.versions('ghback')).version, two.version);
   assert.equal((await store.versions('ghback')).versions[0]!.sha, two.version);
@@ -353,5 +366,7 @@ try {
   await store.remove('ghplain').catch(() => undefined);
   await store.remove('ghlinks').catch(() => undefined);
   await store.remove('ghback').catch(() => undefined);
+  // Compose leaves one that went from a container to its replacement.
+  if (volume) await run('docker', ['volume', 'rm', volume]).catch(() => undefined);
   await rm(root, { recursive: true, force: true });
 }

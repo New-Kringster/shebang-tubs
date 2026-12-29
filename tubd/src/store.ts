@@ -236,8 +236,8 @@ interface RestoredData {
   env: string;
   /** Stops the tub and swaps its data for the snapshot's. Resolves to the snapshot of what was there, taken just before. */
   put(): Promise<string | undefined>;
-  /** The deploy failed: puts the tub back as it was before put(). Resolves to the error to give, which says so. */
-  back(err: unknown): Promise<unknown>;
+  /** The deploy failed: puts the tub back as it was before put(). `started`: its version may have containers by now. Resolves to the error to give, which says so. */
+  back(err: unknown, started: boolean): Promise<unknown>;
 }
 
 /** A tub before a restore, to go back to if that fails. */
@@ -2908,6 +2908,7 @@ export class TubStore {
     const existing = state.tubs[name] !== undefined && existsSync(live);
     let newClient: { provider: ProviderId; client?: string } | undefined;
     let newApp: (() => Promise<void>) | undefined;
+    let started = false;
     try {
       await rm(path.join(staging, '.git'), { recursive: true, force: true });
       checkOwnFiles(staging);
@@ -3245,6 +3246,7 @@ export class TubStore {
       await this.volumeDirs(name, live);
       const compose = this.compose(name, live, draft);
       log.step(draft.setup?.hold ? 'Its owner sets it up first: it starts after that' : existing ? 'Starting the new version' : 'Starting it');
+      started = true;
       try {
         await compose.up({ recreate: !!existing, onOutput: log.output });
       } catch (err) {
@@ -3307,7 +3309,7 @@ export class TubStore {
       await rm(this.overrideFile(name, staging), { force: true });
       if (newClient) await this.cfg.providers?.release(newClient.provider, name, newClient.client).catch(() => undefined);
       if (newApp) await newApp().catch(() => undefined);
-      throw opts.data ? await opts.data.back(err) : err;
+      throw opts.data ? await opts.data.back(err, started) : err;
     }
   }
 
@@ -3706,7 +3708,7 @@ export class TubStore {
         if (Object.keys(managed).length) await setEnv(path.join(dir, '.env'), managed);
         return was.safety;
       };
-      const back = (err: unknown) => this.goBack(name, was, err);
+      const back = (err: unknown, started: boolean) => this.goBack(name, was, err, started);
       let deploy: DeployResult | undefined;
       let safety: string | undefined;
       if (opts.code && snap.code !== (rec.version ?? (await this.history.head(name)))) {
@@ -3730,7 +3732,7 @@ export class TubStore {
           safety = await put();
           await compose.up();
         } catch (err) {
-          throw await back(err);
+          throw await back(err, false);
         }
       }
       await this.snapshots.prune(name);
@@ -3738,8 +3740,8 @@ export class TubStore {
     });
   }
 
-  /** After a restore that failed: the tub's code, data and record as they were, started if it ran. Resolves to the error to give. */
-  private async goBack(name: string, was: Before, failed: unknown): Promise<unknown> {
+  /** After a restore that failed: the tub's code, data and record as they were, started if it ran. `started`: the snapshot's version was. Resolves to the error to give. */
+  private async goBack(name: string, was: Before, failed: unknown, started: boolean): Promise<unknown> {
     const err = failed instanceof Error ? failed : new Error(String(failed));
     const dir = this.tubDir(name);
     const but = was.dataGone && was.leftOut?.length ? `, except ${was.leftOut.join(', ')}, which no snapshot holds` : '';
@@ -3747,6 +3749,9 @@ export class TubStore {
       // Also for a tub that was never stopped: a build has taken over these names, and the next start goes by them.
       await this.nameImages(name, was.images);
       if (!was.stopped) return failed;
+      // While its files are here: that version may have services this one doesn't. The containers stay, since an app may
+      // keep files in them, and the next start replaces those that aren't this version's.
+      if (started) await this.compose(name, dir, (await this.state.read()).tubs[name]).stop();
       if (was.codeGone) for (const entry of await readdir(dir)) if (!KEEP_ON_UPDATE.has(entry)) await rm(path.join(dir, entry), { recursive: true, force: true });
       for (const entry of await readdir(was.code).catch(() => [])) await rename(path.join(was.code, entry), path.join(dir, entry));
       await rm(was.code, { recursive: true, force: true });
@@ -3757,11 +3762,10 @@ export class TubStore {
       state.tubs[name] = was.rec;
       await this.state.write(state);
       const compose = this.compose(name, dir, was.rec);
-      // Not only stopped: the other version may have services this one doesn't.
-      await compose.down();
+      if (!started) await compose.stop();
       if (was.dataGone && was.safety) await this.snapshots.restore(name, was.safety, dir, this.snapshotDisk(was.rec));
       if (was.ran) {
-        await compose.up();
+        await compose.up({ repair: started });
         await this.reapplyLimits(name, was.rec).catch((e: Error) => console.error(`${name}: limits not applied: ${e.message}`));
       }
       if (hostnamesOf(was.rec).length) await this.requireEdge().setRoutes(await this.routes(state)).catch((e: Error) => console.error(`${name}: routes not set again: ${e.message}`));
