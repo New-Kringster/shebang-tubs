@@ -1298,8 +1298,13 @@ body dialog.popup.folder-dialog.dealing, .dealing > .folder-tiles { overflow: vi
 .sys-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .sys-grid-line { stroke: var(--edge); stroke-width: 1; }
 .sys-line { fill: none; stroke: var(--k); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.sys-fill { fill: color-mix(in oklab, var(--k) 8%, transparent); stroke: none; }
 .sys-graph { margin-top: 6px; }
+/* Zooming to another range: where the shorter one sits in the longer one. It fades once the zoom is done. */
+.sys-part { position: absolute; top: 0; bottom: 0; right: 0; min-width: 2px; background: oklch(1 0 0 / 0.09); box-shadow: inset 1px 0 var(--ink-3); opacity: 0; transition: opacity 700ms var(--ease); pointer-events: none; }
+.sys-part.on { opacity: 1; transition-duration: 120ms; }
+/* A range that is slow to arrive dims the one on screen. */
+:is(.mx-grid, .history-plot) .sys-graph { transition: opacity 200ms; }
+:is(.mx-grid, .history-plot)[aria-busy="true"] .sys-graph { opacity: 0.4; transition-delay: 250ms; }
 .sys-cross { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--edge-hi); pointer-events: none; }
 .sys-dot { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--k); box-shadow: 0 0 0 2px var(--surface); translate: -50% -50%; pointer-events: none; }
 .sys-tip { position: absolute; top: 6px; margin-left: 12px; display: grid; gap: 3px; min-width: 110px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--raised); border: 1px solid var(--edge-hi); font-size: 12px; pointer-events: none; z-index: 2; box-shadow: 0 10px 30px -12px oklch(0 0 0 / 0.8); }
@@ -1337,7 +1342,7 @@ body dialog.popup.folder-dialog.dealing, .dealing > .folder-tiles { overflow: vi
   .sys-body { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; column-gap: 28px; }
 }
 @media (prefers-reduced-motion: reduce) { .gauge-fill, .gauge-rest, .split-seg { transition: none; } }
-@media (forced-colors: active) { .sys-line, .gauge-fill { stroke: CanvasText; } .gauge-rest { stroke: GrayText; } .sys-fill { fill: none; } .seg-tubs, .key-tubs i { background: CanvasText; } .seg-system, .key-system i { background: GrayText; } }
+@media (forced-colors: active) { .sys-line, .gauge-fill { stroke: CanvasText; } .gauge-rest { stroke: GrayText; } .seg-tubs, .key-tubs i { background: CanvasText; } .seg-system, .key-system i { background: GrayText; } }
 
 /* The mesh switch in Settings: progress while tubs join, and what went wrong. */
 .mesh-sync { display: grid; gap: 8px; }

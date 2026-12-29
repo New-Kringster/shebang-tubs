@@ -980,10 +980,6 @@ body.onboarding .workspace .nav {
   .resource .sys-tip {
     color: var(--ink);
   }
-  .resource .sys-fill {
-    fill: currentColor;
-    opacity: 0.09;
-  }
   .resource .sys-line {
     stroke-width: 1.7;
   }
@@ -4609,7 +4605,6 @@ body .is-phone .source-card[data-tone]:not([data-tone=ok]) > .source-main { flex
 /* ---- Pictures in dots (dots.js, scene.js) ---- */
 .dots { display: block; image-rendering: pixelated; }
 .sys-area > .dots { position: absolute; left: 0; top: 0; pointer-events: none; }
-.sys-area > .dots ~ .sys-svg .sys-fill { display: none; }
 .core-sheet { margin-top: 10px; }
 /* What is left of an allowance is dots. */
 .meter { background: none; }

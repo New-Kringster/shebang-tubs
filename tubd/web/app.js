@@ -5,6 +5,7 @@
 
 import { endpointPicker, rackColor, vlanInk } from './mesh/vlan.js';
 import { area as dotArea, color, colors, cores as coreSquares, days as dotDays, dissolve, Dots, play, ring, ripples, still, tank, TANK } from './dots.js';
+import { blend, ease, lineOf, read, within, zoom } from './zoom.js';
 import { nightfall } from './night.js';
 import { crossing, picture } from './pictures.js';
 import { hoursDial, localMinutes, timeOfDay } from './dial.js';
@@ -6385,7 +6386,7 @@ function stressGauge(peak) {
  * A reading over time, with a crosshair that reads it off at any moment.
  * Gaps (tubd was not running) stay gaps. One line, so its widget's title
  * names it: no legend. By default a share, 0-100%; with `fmt` and `auto` any
- * figure, scaled to its highest.
+ * figure, scaled to its highest. Going to another range zooms to it.
  * @param {string} name @param {string} cls
  * @param {{ fmt?: (v: number) => string, auto?: boolean, unit?: number }} [opts] unit: the scale rounds in these (1024 ** 2 for memory)
  */
@@ -6393,16 +6394,17 @@ function sysGraph(name, cls, opts = {}) {
   const fmt = opts.fmt ?? ((/** @type {number} */ v) => `${Math.round(v)}%`);
   const svg = svgEl('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', class: 'sys-svg', 'aria-hidden': 'true' });
   for (const y of [0, 50, 100]) svg.append(svgEl('line', { x1: '0', x2: '100', y1: String(y), y2: String(y), class: 'sys-grid-line', 'vector-effect': 'non-scaling-stroke' }));
-  const fillArea = svgEl('path', { class: `sys-fill sys-${cls}` });
   const line = svgEl('path', { class: `sys-line sys-${cls}`, 'vector-effect': 'non-scaling-stroke' });
-  svg.append(fillArea, line);
+  svg.append(line);
   const cross = h('span', { class: 'sys-cross', hidden: true });
   const dot = h('span', { class: `sys-dot sys-${cls}`, hidden: true });
   const tip = h('div', { class: 'sys-tip', hidden: true });
   const empty = h('p', { class: 'sys-wait muted small', hidden: true }, 'Collecting: this fills in over the next few minutes.');
   // Solid at the line, and dots below it.
   const dots = new Dots(1, 1);
-  const area = h('div', { class: 'sys-area' }, dots.canvas, svg, cross, dot, tip, empty);
+  // While zooming, where the shorter range sits in the longer one.
+  const part = h('span', { class: 'sys-part' });
+  const area = h('div', { class: 'sys-area' }, part, dots.canvas, svg, cross, dot, tip, empty);
   const yTop = h('span', { class: 'sys-y', style: 'top: 0%' }, fmt(100));
   const yMid = h('span', { class: 'sys-y', style: 'top: 50%' }, fmt(50));
   const plot = h('div', { class: 'sys-plot', role: 'img' }, yTop, yMid, h('span', { class: 'sys-y', style: 'top: 100%' }, fmt(0)), area);
@@ -6411,28 +6413,67 @@ function sysGraph(name, cls, opts = {}) {
   const axis = h('div', { class: 'sys-x muted' }, from, mid, h('span', {}, 'now'));
   /** @type {number[]} */ let at = [];
   /** @type {number[]} */ let vals = [];
-  let t0 = 0, t1 = 1, top = 100, gapMs = 90_000;
+  /** @type {import('./zoom.js').Line} */ let shown = { at, vals, cut: [] };
+  let t0 = 0, t1 = 1, top = 100, moving = 0;
+  /** @type {number[]} */ let palette = [];
+  let wide = 0, tall = 0;
   const drawDots = () => {
-    const { clientWidth: wide, clientHeight: tall } = area;
+    // Measuring makes the browser lay the page out, so not on every frame of a zoom.
+    if (!moving) ({ clientWidth: wide, clientHeight: tall } = area);
     if (!wide || !tall) return;
-    dots.resize(wide, tall);
-    if (at.length > 1) {
-      let i = 0;
-      const data = Array.from({ length: dots.w }, (_, x) => {
-        const t = t0 + ((x + 0.5) / dots.w) * (t1 - t0);
-        while (i < at.length - 2 && /** @type {number} */ (at[i + 1]) < t) i++;
-        const a = /** @type {number} */ (at[i]), b = /** @type {number} */ (at[i + 1]), from = /** @type {number} */ (vals[i]);
-        return b - a > gapMs ? null : Math.min(top, from + (/** @type {number} */ (vals[i + 1]) - from) * Math.max(0, Math.min(1, (t - a) / (b - a || 1)))) / top;
-      });
-      dotArea(dots, data, tints(getComputedStyle(line).stroke));
+    if (Math.ceil(wide / dots.dot) !== dots.w || Math.ceil(tall / dots.dot) !== dots.h) dots.resize(wide, tall);
+    dots.clear();
+    if (shown.at.length > 1) {
+      if (!moving || !palette.length) palette = tints(getComputedStyle(line).stroke);
+      dotArea(dots, Array.from({ length: dots.w }, (_, x) => {
+        const v = read(shown, t0 + ((x + 0.5) / dots.w) * (t1 - t0));
+        return typeof v === 'number' ? Math.min(top, v) / top : null;
+      }), palette);
     }
     dots.show();
   };
-  new ResizeObserver(drawDots).observe(area);
+  new ResizeObserver(() => {
+    ({ clientWidth: wide, clientHeight: tall } = area);
+    drawDots();
+  }).observe(area);
   const xOf = (/** @type {number} */ t) => ((t - t0) / (t1 - t0 || 1)) * 100;
   const yOf = (/** @type {number} */ v) => 100 - (Math.min(v, top) / top) * 100;
+  /** Draws a line over a span, up to a top. @param {import('./zoom.js').Line} next @param {import('./zoom.js').Span} span @param {number} high */
+  const draw = (next, span, high) => {
+    [shown, t0, t1, top] = [next, span.from, span.to, high];
+    line.setAttribute('d', next.at.map((t, i) => `${next.cut[i] ? 'M' : 'L'}${xOf(t).toFixed(2)},${yOf(/** @type {number} */ (next.vals[i])).toFixed(2)}`).join(''));
+    // Figures roll when a reading changes. On the way to another range they count.
+    const write = moving ? (/** @type {HTMLElement} */ el, /** @type {string} */ text) => { if (el.textContent !== text) el.textContent = text; } : setText;
+    if (opts.auto) {
+      write(yTop, fmt(top));
+      write(yMid, fmt(top / 2));
+    }
+    from.textContent = agoShort(t1 - t0);
+    mid.textContent = t1 - t0 >= 20 * 60_000 ? agoShort((t1 - t0) / 2) : '';
+    drawDots();
+  };
+  /** From what is on screen to another range. @param {import('./zoom.js').Line} next @param {import('./zoom.js').Span} span @param {number} high */
+  const zoomTo = (next, span, high) => {
+    const before = { from: t0, to: t1 }, low = top;
+    const lines = blend(shown, next), spans = zoom(before, span);
+    const shorter = before.from > span.from ? before : span;
+    const began = performance.now();
+    // Two ranges of a new machine can hold the same readings.
+    const ratio = (t1 - t0) / (span.to - span.from);
+    part.classList.toggle('on', ratio > 1.1 || ratio < 0.9);
+    const step = (/** @type {number} */ time) => {
+      const p = Math.min(1, Math.max(0, (time - began) / 850)), far = ease(p), s = spans(far);
+      const seen = p === 1 ? next : within(lines(far), s);
+      // A peak that comes into view early raises the scale rather than running into its top.
+      draw(seen, s, p === 1 ? high : Math.max(low * (high / low) ** far, ...seen.vals));
+      part.style.left = `${Math.max(0, xOf(shorter.from))}%`;
+      moving = p === 1 ? 0 : requestAnimationFrame(step);
+      if (!moving) part.classList.remove('on');
+    };
+    moving = requestAnimationFrame(step);
+  };
   const readAt = (/** @type {number} */ clientX) => {
-    if (at.length < 2) return;
+    if (at.length < 2 || moving) return;
     const r = area.getBoundingClientRect();
     const t = t0 + ((clientX - r.left) / r.width) * (t1 - t0);
     let i = 0;
@@ -6453,46 +6494,33 @@ function sysGraph(name, cls, opts = {}) {
   area.addEventListener('pointerleave', leave);
   return {
     el: h('div', { class: 'sys-graph' }, plot, axis),
-    /** @param {number[]} times @param {number[]} values @param {number} [step] the time between points, ms (30 s unless longer) */
-    set(times, values, step = 30_000) {
+    /**
+     * @param {number[]} times @param {number[]} values @param {number} [step] the time between points, ms (30 s unless longer)
+     * @param {boolean} [ranged] these are of another range than the last ones
+     */
+    set(times, values, step = 30_000, ranged = false) {
       at = times;
       vals = values;
       const n = at.length;
+      cancelAnimationFrame(moving);
+      moving = 0;
+      part.classList.remove('on');
+      leave();
       empty.hidden = n >= 2;
       if (n < 2) {
+        shown = { at: [], vals: [], cut: [] };
         line.setAttribute('d', '');
-        fillArea.setAttribute('d', '');
         from.textContent = mid.textContent = '';
-        return;
+        return drawDots();
       }
-      if (opts.auto) {
-        const unit = opts.unit ?? 1;
-        top = niceTop(Math.max(...vals) / unit) * unit;
-        setText(yTop, fmt(top));
-        setText(yMid, fmt(top / 2));
-      }
-      t0 = /** @type {number} */ (at[0]);
-      t1 = /** @type {number} */ (at[n - 1]);
+      const unit = opts.unit ?? 1;
+      const high = opts.auto ? niceTop(Math.max(...vals) / unit) * unit : 100;
+      const span = { from: /** @type {number} */ (at[0]), to: /** @type {number} */ (at[n - 1]) };
       // More than three points' time between two: tubd was not running, so no line across it.
-      gapMs = Math.max(90_000, step * 3);
-      let d = '', fillD = '', run = '';
-      let runStart = 0;
-      for (let i = 0; i < n; i++) {
-        const x = xOf(/** @type {number} */ (at[i])).toFixed(2), y = yOf(/** @type {number} */ (vals[i])).toFixed(2);
-        const gap = i === 0 || /** @type {number} */ (at[i]) - /** @type {number} */ (at[i - 1]) > gapMs;
-        if (gap && run) fillD += `M${runStart},100${run}L${xOf(/** @type {number} */ (at[i - 1])).toFixed(2)},100Z`;
-        if (gap) { run = ''; runStart = Number(x); }
-        d += `${gap ? 'M' : 'L'}${x},${y}`;
-        run += `L${x},${y}`;
-      }
-      fillD += `M${runStart},100${run}L${xOf(t1).toFixed(2)},100Z`;
-      line.setAttribute('d', d);
-      fillArea.setAttribute('d', fillD);
-      from.textContent = agoShort(t1 - t0);
-      mid.textContent = t1 - t0 >= 20 * 60_000 ? agoShort((t1 - t0) / 2) : '';
-      plot.setAttribute('aria-label', `${name} over the last ${agoShort(t1 - t0).replace(' ago', '')}: now ${fmt(/** @type {number} */ (vals[n - 1]))}, lowest ${fmt(Math.min(...vals))}, highest ${fmt(Math.max(...vals))}.`);
-      if (!tip.hidden) leave();
-      drawDots();
+      const next = lineOf(at, vals, Math.max(90_000, step * 3));
+      plot.setAttribute('aria-label', `${name} over the last ${agoShort(span.to - span.from).replace(' ago', '')}: now ${fmt(/** @type {number} */ (vals[n - 1]))}, lowest ${fmt(Math.min(...vals))}, highest ${fmt(Math.max(...vals))}.`);
+      if (ranged && shown.at.length > 1 && area.clientWidth && !calm()) zoomTo(next, span, high);
+      else draw(next, span, high);
     },
   };
 }
@@ -6586,11 +6614,11 @@ function usageView(name, onData) {
       name ? null : current, g.el);
     return {
       el, current,
-      /** @param {number[]} at @param {(number | null)[]} vals @param {number} step @param {(v: number) => string} f */
-      set(at, vals, step, f) {
+      /** @param {number[]} at @param {(number | null)[]} vals @param {number} step @param {(v: number) => string} f @param {boolean} ranged */
+      set(at, vals, step, f, ranged) {
         // A reading that is missing at some point (a tub with no limit then) leaves a gap.
         const keep = vals.map((v, i) => [at[i], v]).filter((x) => x[1] !== null && x[1] !== undefined);
-        g.set(keep.map((x) => /** @type {number} */ (x[0])), keep.map((x) => /** @type {number} */ (x[1])), step);
+        g.set(keep.map((x) => /** @type {number} */ (x[0])), keep.map((x) => /** @type {number} */ (x[1])), step, ranged);
         const last = keep.at(-1)?.[1];
         setText(now, last === undefined || last === null ? '–' : f(last));
       },
@@ -6618,9 +6646,11 @@ function usageView(name, onData) {
   const body = h('div', { class: 'mx-body' }, skelRows(3));
   const el = h('div', { class: 'mx' }, h('div', { class: 'mx-bar' }, ranges, liveRow), body);
 
+  let drawn = '';
   const load = async () => {
+    const asked = range;
     /** @type {Usage} */
-    const u = await api('GET', `${path}?range=${range}`);
+    const u = await api('GET', `${path}?range=${asked}`);
     if (!grid.isConnected || body.classList.contains('missing')) {
       body.classList.remove('missing');
       swap(body, grid, note);
@@ -6628,19 +6658,24 @@ function usageView(name, onData) {
     const c = charts;
     // The machine's reading is of all its cores already; a tub's is of one.
     if (name && !machineCpus) countCores((await api('GET', '/v1/stats?machine=1').catch(() => null))?.machine);
-    c.cpu?.set(u.at, name ? u.cpuPercent.map((v) => v / (machineCpus || 1)) : u.cpuPercent, u.step, name ? share : pct);
+    // Another range was picked while this one was on its way.
+    if (asked !== range) return;
+    const ranged = drawn !== '' && drawn !== asked;
+    drawn = asked;
+    grid.removeAttribute('aria-busy');
+    c.cpu?.set(u.at, name ? u.cpuPercent.map((v) => v / (machineCpus || 1)) : u.cpuPercent, u.step, name ? share : pct, ranged);
     if (name) {
-      c.memory?.set(u.at, u.memoryBytes, u.step, mem);
+      c.memory?.set(u.at, u.memoryBytes, u.step, mem, ranged);
       const limited = u.memoryPercent.some((v) => v !== null);
       if (c.pressure) c.pressure.el.hidden = !limited;
-      if (limited) c.pressure?.set(u.at, u.memoryPercent, u.step, pct);
-      c.rx?.set(u.at, u.rxPerSecond ?? [], u.step, rate);
-      c.tx?.set(u.at, u.txPerSecond ?? [], u.step, rate);
+      if (limited) c.pressure?.set(u.at, u.memoryPercent, u.step, pct, ranged);
+      c.rx?.set(u.at, u.rxPerSecond ?? [], u.step, rate, ranged);
+      c.tx?.set(u.at, u.txPerSecond ?? [], u.step, rate, ranged);
       setText(note, limited ? 'CPU shows the share of all cores in use. Memory limits come from Settings › Limits or the tub’s containers.' : 'CPU shows the share of all cores in use. Memory has no limit.');
     } else {
-      c.memory?.set(u.at, u.memoryPercent, u.step, pct);
-      c.load?.set(u.at, u.load ?? [], u.step, (v) => v.toFixed(1));
-      c.disk?.set(u.at, u.diskPercent ?? [], u.step, pct);
+      c.memory?.set(u.at, u.memoryPercent, u.step, pct, ranged);
+      c.load?.set(u.at, u.load ?? [], u.step, (v) => v.toFixed(1), ranged);
+      c.disk?.set(u.at, u.diskPercent ?? [], u.step, pct, ranged);
       setText(note, u.memoryTotalBytes ? `Memory: of ${mem(u.memoryTotalBytes)}. Load: processes waiting for a core, over a minute.` : '');
     }
     const step = u.step >= 3600_000 ? 'hour' : u.step >= 60_000 ? `${Math.round(u.step / 60_000)} minutes` : '30 seconds';
@@ -6654,6 +6689,7 @@ function usageView(name, onData) {
   const reload = () => load().then(follow, (err) => {
     // Current machine readings come from stats and can outlive a failed history request.
     body.classList.toggle('missing', !name);
+    grid.removeAttribute('aria-busy');
     swap(body, name ? null : grid, errorBox(err));
   });
   ranges.addEventListener('change', (ev) => {
@@ -6664,6 +6700,7 @@ function usageView(name, onData) {
     liveBox.disabled = !short;
     liveRow.hidden = !short;
     live = short && liveBox.checked;
+    grid.setAttribute('aria-busy', 'true');
     void reload();
   });
   liveBox.addEventListener('change', () => {
@@ -6795,6 +6832,9 @@ function usageHistory(initial, history) {
   let selected = initial, range = '2h', revision = 0;
   /** @type {Map<string, Usage>} */
   const cache = new Map();
+  /** The chart on screen. Another range zooms it; another resource gets its own. @type {{ of: number, graph: ReturnType<typeof sysGraph>, summary: HTMLElement, note: HTMLElement } | null} */
+  let open = null;
+  const instead = (/** @type {Node} */ el) => { open = null; plot.replaceChildren(el); };
   async function draw() {
     const request = ++revision;
     Array.from(tabs.children).forEach((tab, i) => tab.setAttribute('aria-pressed', String(selected === i)));
@@ -6802,16 +6842,22 @@ function usageHistory(initial, history) {
     const quick = range === '2h' && selected < 2 && history && history.at.length > 1;
     let data = cache.get(range);
     if (!quick && !data) {
-      plot.replaceChildren(skelRows(3));
+      const asked = range;
+      if (open?.of === selected) plot.setAttribute('aria-busy', 'true');
+      else instead(skelRows(3));
       try {
-        data = await api('GET', '/v1/metrics?range=' + range);
+        data = await api('GET', '/v1/metrics?range=' + asked);
+        if (data) cache.set(asked, data);
         if (request !== revision || !data) return;
-        cache.set(range, data);
       } catch (err) {
-        if (request === revision) plot.replaceChildren(errorBox(err));
+        if (request === revision) {
+          plot.removeAttribute('aria-busy');
+          instead(errorBox(err));
+        }
         return;
       }
     }
+    plot.removeAttribute('aria-busy');
     const series = quick ? history : data;
     const values = selected === 0 ? series?.cpuPercent : selected === 1 ? series?.memoryPercent : selected === 2 ? data?.diskPercent : data?.load;
     /** @type {number[]} */
@@ -6822,16 +6868,20 @@ function usageHistory(initial, history) {
       const v = values?.[i];
       if (v != null && Number.isFinite(v)) { times.push(t); readings.push(v); }
     });
-    if (readings.length < 2) return plot.replaceChildren(h('p', { class: 'muted' }, 'Waiting for two readings in this range.'));
-    const fmt = (/** @type {number} */ v) => selected === 3 ? v.toFixed(2) : Number(v.toFixed(1)) + '%';
-    const graph = sysGraph(metrics[selected] ?? '', ['cpu', 'mem', 'disk', 'cpu'][selected] ?? 'cpu', { fmt, auto: true });
-    graph.set(times, readings, quick ? 30_000 : data?.step);
+    if (readings.length < 2) return instead(h('p', { class: 'muted' }, 'Waiting for two readings in this range.'));
+    const load = selected === 3;
+    const fmt = (/** @type {number} */ v) => load ? v.toFixed(2) : Number(v.toFixed(1)) + '%';
     const high = Math.max(...readings);
-    const summary = (/** @type {string} */ title, /** @type {number} */ value) => h('span', {}, title, h('b', {}, fmt(value)));
-    plot.replaceChildren(h('div', { class: 'history-summary' },
-      summary('Latest', readings.at(-1) ?? 0), summary('Average', readings.reduce((sum, v) => sum + v, 0) / readings.length), summary('Peak', high)),
-      graph.el, h('p', { class: 'muted small' }, (selected === 3 ? 'One-minute load average' : metrics[selected]) +
-        ' · ' + readings.length + ' samples · Peak ' + new Date(times[readings.indexOf(high)] ?? 0).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })));
+    const figure = (/** @type {string} */ title, /** @type {number} */ value) => h('span', {}, title, h('b', {}, fmt(value)));
+    if (open?.of !== selected) {
+      const graph = sysGraph(metrics[selected] ?? '', ['cpu', 'mem', 'disk', 'cpu'][selected] ?? 'cpu', { fmt, auto: true });
+      open = { of: selected, graph, summary: h('div', { class: 'history-summary' }), note: h('p', { class: 'muted small' }) };
+      plot.replaceChildren(open.summary, graph.el, open.note);
+    }
+    open.summary.replaceChildren(figure('Latest', readings.at(-1) ?? 0), figure('Average', readings.reduce((sum, v) => sum + v, 0) / readings.length), figure('Peak', high));
+    setText(open.note, (load ? 'One-minute load average' : metrics[selected]) +
+      ' · ' + readings.length + ' samples · Peak ' + new Date(times[readings.indexOf(high)] ?? 0).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }));
+    open.graph.set(times, readings, quick ? 30_000 : data?.step, true);
   }
   metrics.forEach((title, i) => tabs.append(h('button', { onclick: () => { selected = i; void draw(); } }, title)));
   for (const r of ['30m', '2h', '12h', '24h', '7d']) ranges.append(h('button', { onclick: () => { range = r; void draw(); } }, r));

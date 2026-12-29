@@ -589,6 +589,29 @@ const SETUPS: Record<string, { steps: Record<string, unknown>[]; saved?: string[
   'setup-later': { hold: true, later: true, steps: [{ id: 'todo-1', type: 'todo', title: 'Turn on payouts', required: true }] },
 };
 
+/**
+ * The machine's CPU, in percent, some minutes ago. Every range reads this one
+ * history, so a longer range holds what a shorter one shows, as a real one does:
+ * two quiet hours with a busy spell (a jellyfin transcode) forty minutes ago,
+ * at the end of a week of quiet nights, busy evenings and a few long transcodes.
+ */
+function machineCpu(minutes: number) {
+  const i = 239 - minutes * 2, day = 7 - minutes / 1440, before = Math.min(1, Math.max(0, (minutes - 120) / 600));
+  const evening = Math.max(0, Math.sin(((((day % 1) + 1) % 1) - 0.3) * Math.PI * 1.5));
+  const spells = [[1.55, 0.06, 34], [3.42, 0.1, 42], [4.8, 0.06, 22], [6.3, 0.1, 18]].reduce((x, [when, wide, high]) => x + high! * Math.exp(-(((day - when!) / wide!) ** 2)), 0);
+  return 6 + 3 * Math.sin(i / 7) + 2 * Math.sin(i / 2.3) + (i > 140 && i < 165 ? 38 * Math.sin(((i - 140) / 25) * Math.PI) : 0) + before * (11 * evening + spells);
+}
+/** Its memory, in percent, over that same week. */
+function machineMemory(minutes: number) {
+  const i = 239 - minutes * 2;
+  return 52 + 4 * Math.sin(i / 40) + (i > 140 && i < 170 ? 9 : 0) + (i > 200 ? 3 : 0) + Math.min(1, Math.max(0, (minutes - 120) / 600)) * 7 * Math.sin(minutes / 700);
+}
+/** What tubd keeps for a range: the average of each step. */
+function averaged(read: (minutes: number) => number, minutes: number, step: number) {
+  const parts = Math.max(1, Math.round(step / 2));
+  return Math.round(Array.from({ length: parts }, (_, k) => read(minutes + (k * step) / parts)).reduce((x, v) => x + v, 0) / parts * 10) / 10;
+}
+
 export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url: string; server: http.Server; close: () => Promise<void> }> {
   const web = await WebAssets.load(opts.web ?? WEB);
   // The beta build's files (blue marks, the page tagged beta), for the beta screens.
@@ -889,25 +912,19 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const n = Math.round((span * 60_000) / step);
         const at = Array.from({ length: n }, (_, i) => now - (n - 1 - i) * step);
         const wave = (i: number, base: number, amp: number) => Math.round((base + amp * Math.sin(i / 6) + (amp / 2) * Math.sin(i / 1.7)) * 10) / 10;
-        // A week like a real machine's: quiet nights, busy evenings, and two long transcodes.
-        const week = (i: number) => {
-          const day = i / 24, evening = Math.max(0, Math.sin(((day % 1) - 0.3) * Math.PI * 1.5));
-          const spells = [[1.55, 0.06, 34], [3.42, 0.1, 42], [4.8, 0.06, 22], [6.3, 0.1, 18]].reduce((x, [when, wide, high]) => x + high! * Math.exp(-(((day - when!) / wide!) ** 2)), 0);
-          return Math.round((5 + 11 * evening + 2.5 * Math.sin(i / 1.7) + spells) * 10) / 10;
-        };
-        if (!tub) return json(200, { range, step, at, cpuPercent: at.map((_, i) => (range === '7d' ? Math.max(2, week(i)) : wave(i, 9, 4))), memoryBytes: at.map((_, i) => 13e9 + 4e8 * Math.sin(i / 9)), memoryPercent: at.map((_, i) => wave(i, 54, 2)), load: at.map((_, i) => wave(i, 1.2, 0.3)), diskPercent: at.map((_, i) => Math.round((69 + i * (2 / n)) * 10) / 10), memoryTotalBytes: 24e9 });
+        const machine = (read: (minutes: number) => number) => at.map((_, i) => averaged(read, (n - 1 - i) * (step / 60_000), step / 60_000));
+        if (!tub) return json(200, { range, step, at, cpuPercent: machine(machineCpu), memoryBytes: machine((m) => machineMemory(m) * 24e7), memoryPercent: machine(machineMemory), load: machine((m) => machineCpu(m) / 6), diskPercent: machine((m) => 71 - m / 5040), memoryTotalBytes: 24e9 });
         const limited = tub !== 'notes';
         return json(200, { range, step, at, cpuPercent: at.map((_, i) => wave(i, tub === 'jellyfin' ? 120 : 35, 15)), memoryBytes: at.map((_, i) => (850 + 60 * Math.sin(i / 8)) * 1024 ** 2), memoryPercent: at.map((_, i) => (limited ? wave(i, 82, 6) : null)), rxPerSecond: at.map((_, i) => Math.round(42_000 + 30_000 * Math.abs(Math.sin(i / 5)))), txPerSecond: at.map((_, i) => Math.round(180_000 + 120_000 * Math.abs(Math.sin(i / 4)))) });
       }
       if (mode === 'view-loading' && p === '/v1/projects') await new Promise(resolve=>setTimeout(resolve,2000));
       if (p === '/v1/stats') {
         if (mode === 'no-stats') return json(200, { machine: { cpus: 0, cpuPercent: null, load: [], memory: null, disk: null, uptimeSeconds: null }, tubs: [] });
-        // Two hours of a quiet machine with a busy spell (a jellyfin transcode) forty minutes ago.
         const now = Date.now();
         const n = 240;
         const at = Array.from({ length: n }, (_, i) => now - (n - 1 - i) * 30_000);
-        const cpuPercent = at.map((_, i) => Math.round((6 + 3 * Math.sin(i / 7) + 2 * Math.sin(i / 2.3) + (i > 140 && i < 165 ? 38 * Math.sin(((i - 140) / 25) * Math.PI) : 0)) * 10) / 10);
-        const memoryPercent = at.map((_, i) => Math.round((52 + 4 * Math.sin(i / 40) + (i > 140 && i < 170 ? 9 : 0) + (i > 200 ? 3 : 0)) * 10) / 10);
+        const cpuPercent = at.map((_, i) => averaged(machineCpu, (n - 1 - i) / 2, 0.5));
+        const memoryPercent = at.map((_, i) => averaged(machineMemory, (n - 1 - i) / 2, 0.5));
         return json(200, { machine: { cpus: 24, cpuPercent: 7.5, cores: [92, 50, 22, 80, 10, 5, 30, 4, 12, 3, 5, 40, 2, 10, 3, 5, 20, 2, 2, 7, 4, 12, 2, 5], load: [1.2, 1.1, 0.9], memory: { totalBytes: 24e9, availableBytes: 10e9 }, disk: { totalBytes: 2e11, freeBytes: mode === 'critical' ? 1e10 : mode === 'sweating' ? 1.6e10 : 6e10 }, uptimeSeconds: 900_000 }, history: { at, cpuPercent, memoryPercent }, tubs: [
           { name: 'flashdeck', containers: 2, cpuPercent: 61, memoryBytes: 905 * 1024 ** 2, diskBytes: 4e8 },
           { name: 'jellyfin', containers: 1, cpuPercent: 140, memoryBytes: 1.4 * 1024 ** 3, diskBytes: 9e9 },
