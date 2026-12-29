@@ -277,9 +277,9 @@ function atDoor(on) {
   repaintSea();
 }
 const sea = /** @type {HTMLCanvasElement} */ (document.getElementById('sea'));
-/** Set to 'off' by the switch in Settings › General; the aquarium rests while it is hidden. */
+/** Set to 'on' by the switch in Settings › General. Off until then, and the aquarium rests while it is hidden. */
 const AQUARIUM = 'tubs.aquarium';
-sea.hidden = localStorage.getItem(AQUARIUM) === 'off';
+sea.hidden = localStorage.getItem(AQUARIUM) !== 'on';
 const repaintSea = aquarium(sea);
 
 // ---- Icons --------------------------------------------------------------------
