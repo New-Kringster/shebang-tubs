@@ -171,7 +171,7 @@ environment:
 
 Put every other value in the tub's `.env`. Of the variables set on tubd
 itself, only the likes of its proxy, time zone and language reach
-compose.yaml and `init`.
+compose.yaml and `init`. A password in the proxy's address reaches them too.
 
 When the tub moves, the services that read the file are recreated. An app
 that stores full URLs (share links, webhooks, emails) compares `public_url`
