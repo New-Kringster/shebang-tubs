@@ -244,10 +244,6 @@ body.with-machine:not(.at-door, .onboarding) main:not(:has(.overview)) { min-hei
     margin-top: 10px;
   }
 }
-.opening {
-  margin: 15vh auto;
-  text-align: center;
-}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1431,7 +1427,6 @@ main > .live-note { margin-bottom: 12px; }
 .app-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 5px 14px; border-radius: 18px; background: var(--raised); font-size: 14px; font-weight: 550; }
 .app-chip:hover { background: var(--hover); }
 .app-chip small { font-size: 12px; }
-@media (max-width: 1000px) { .app-hero .file-settings { display: none; } }
 @media (max-width: 1000px) {
   .app-body { grid-template-columns: minmax(0, 1fr); }
   /* In one column, what a person acts on comes before the charts. */
@@ -1502,12 +1497,14 @@ small[data-tone] > i { flex: none; width: 7px; height: 7px; border-radius: 50%; 
 [data-away] { opacity: .55; }
 
 /* The switcher at the top left, and its menu. */
-#controls .picker { height: 48px; padding: 4px 12px 4px 5px; }
+#controls .picker { height: 48px; padding: 4px 12px 4px 5px; outline-offset: -2px; }
 #controls .picker > :is(.device-look, .fleet-look) { width: 40px; height: 40px; }
 #controls .picker[aria-expanded=true] { background: var(--surface); }
 #controls .picker > .icon { transition: rotate .16s ease; }
 #controls .picker[aria-expanded=true] > .icon { rotate: 180deg; }
 #still { position: fixed; z-index: 1; top: 56px; left: 90px; width: calc(100vw - 90px); height: calc(100dvh - 56px); pointer-events: none; }
+/* The next machine is on its way. */
+.turning :is(main, #still) { opacity: .45; transition: opacity .2s; }
 #switch-menu {
   position: fixed; inset: 60px auto auto 12px; margin: 0; width: min(350px, calc(100vw - 24px)); max-height: calc(100dvh - 76px); overflow: auto;
   padding: 8px; border: 1px solid #ffffff1f; border-radius: 24px; background: var(--surface); color: var(--ink); box-shadow: 0 22px 60px #000a;
@@ -1756,9 +1753,6 @@ small.leads .icon { width: 14px; height: 14px; }
   .app-hero.panel .round-controls .round { flex: 1; justify-content: center; padding-inline: 9px; font-size: 14px; height: 42px; }
   .app-hero .round-controls:has(:nth-child(4)) .icon { display: none; }
 }
-.parts li:has(> .btn) { align-items: center; flex-wrap: wrap; gap: 8px; }
 .parts li > small { margin-left: auto; }
-.parts li > .btn { min-height: 36px; padding-inline: 12px; margin: -3px 0; }
-.parts li > .btn .icon { width: 15px; height: 15px; }
 .share-route .device-look.big { width: 60px; height: 60px; border-radius: 18px; }
 .share-route i:has(.instance-mark, .machine-mark) { background: none; border: 0; }

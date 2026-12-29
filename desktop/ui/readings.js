@@ -8,6 +8,12 @@ const lost = new Set(['offline', 'signin', 'expired', 'private', 'gone', 'failed
 // Whether what this machine told may still be shown. Being offline is no
 // reason to forget it. Remote control turned off, or no sign-in, is.
 export const readable = m => !!m && !['off', 'signin'].includes(m.access);
+// Whether its own dashboard can open here, also to sign in. When it can't,
+// Desktop's own page says why and shows what still arrives.
+export function opens(m, computer) {
+  if (!m?.origin || m.owned && computer?.stage !== 'running') return false;
+  return m.status === 'Sign in' ? m.access === 'signin' && !m.owned : m.access === 'full' && m.status !== 'Offline' && m.direct !== false;
+}
 // Some of it is up, going by its services where the machine tells.
 export const isUp = app => app.parts ? app.parts[0] > 0 : app.state !== 'stopped';
 

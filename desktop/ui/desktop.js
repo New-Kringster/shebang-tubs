@@ -4,7 +4,7 @@ import { desktopTools } from './assets/desktop-tools.js';
 import * as hostTerminal from './host.js';
 import { liveScreens, bytes } from './live.js';
 import { palette } from './palette.js';
-import { readable } from './readings.js';
+import { opens, readable } from './readings.js';
 import { machineMark } from './marks.js';
 import { settingsScreen } from './settings.js';
 import { switcher } from './switcher.js';
@@ -44,7 +44,7 @@ let state,
   resumeInputs,
   beforePair,
   openHere = true,
-  resumeView, signingIn, openedFrom, cameFrom,
+  resumeView, signingIn, openedFrom, going,
   accessId, access, accessFrom, accessTimer,
   sshDraft,
   defaultsDraft,
@@ -162,6 +162,11 @@ const embedded = () => page === 'dashboard' ? state.dashboard : undefined;
 // What the switcher names: the machine whose page or terminal is on screen,
 // and otherwise the one a person picked.
 const viewing = () => page === 'dashboard' && state.dashboard?.id || ['terminal', 'host'].includes(page) && terminalId || live.scope;
+// The sections each machine's dashboard had last time, so that the rail keeps
+// its shape while one opens. And those that did not open, until they report.
+const sectionsOf = new Map(), stuck = new Map();
+const machineOf = id => state.machines.find(m => m.id === id);
+const reported = id => [machineOf(id)?.direct, machineOf(id)?.status].join();
 const switching = switcher({ api, esc, icon, live, getState: () => state, viewing, embedded });
 const findAnything = palette({ esc, icon, getState: () => state, faces: () => live.faces(), tools: desktopTools, choose: (key, id) => void act(key, id) });
 
@@ -191,18 +196,17 @@ narrow.addEventListener('change', () => {
 
 function navigation() {
   const id = viewing(), machine = state.machines.find(m => m.id === id);
-  const active = page === 'dashboard' ? embedded()?.navigation?.current : page === 'app' ? 'tubs' :
+  const active = page === 'dashboard' ? embedded().navigation ? embedded().navigation.current : going : page === 'app' ? 'tubs' :
     page === 'host' ? 'terminal' : ['overview', 'tubs', 'settings', 'terminal', 'defaults', 'account'].includes(page) ? page : 'fleet';
   const extra = key => !primaryKeys.includes(key);
   const item = ([key, title, img, label = title]) => {
-    const native = ['overview', 'tubs', 'settings'].includes(key), own = ['cdn', 'mesh'].includes(key);
     return `<button type="button" class="nav-item${key === 'account' && state.account ? ' signed-in' : ''}${extra(key) ? ' secondary' : ''}"
-      data-key="${native ? 'go-' + key : own ? 'section' : key}" data-id="${own ? esc(id + '/' + key) : ''}" data-nav="${key}" aria-label="${label}" title="${label}"
+      data-key="${sections.some(([own]) => own === key) ? 'go-' + key : key}" data-id="" data-nav="${key}" aria-label="${label}" title="${label}"
       ${key === active ? 'aria-current="page"' : ''}>${icon(img)}<span>${title}</span></button>`;
   };
   // A machine's network and CDN are pages of its own dashboard.
-  const known = state.dashboard?.id === id ? state.dashboard.navigation?.keys ?? [] : [];
-  const available = sections.filter(([key]) => !['cdn', 'mesh'].includes(key) || machine?.origin && (known.includes(key) || machine.direct && key === 'mesh'));
+  const known = sectionsOf.get(id) ?? ['mesh'];
+  const available = sections.filter(([key]) => !['cdn', 'mesh'].includes(key) || opens(machine, state.computer) && known.includes(key));
   const selected = [...available, ...tabs].find(([key]) => key === active && extra(key));
   const more = `<button type="button" class="nav-item more-tools" data-key="more-tools"
       aria-label="${expanded ? 'Show fewer tools' : selected ? selected[1] + ' · More tools' : 'More tools'}" aria-expanded="${expanded}"
@@ -217,7 +221,7 @@ function navigation() {
 }
 
 function controls() {
-  const shown = embedded(), { id, navigation: nav, failed, loading } = shown ?? {};
+  const shown = embedded(), { id, navigation: nav } = shown ?? {};
   const machine = state.machines.find(m => m.id === id);
   const signIn = machine?.owned && state.computer?.desktop && machine.status === 'Sign in' && !nav;
   const badge = nav?.unread ? `<span class="unread${nav.failed ? ' alert' : ''}">${nav.unread}</span>` : '';
@@ -233,8 +237,8 @@ function controls() {
       ${!state.pairing && page !== 'nearby' ? nearbySlot() : ''}
       ${shown && machine?.owned && ['stopped', 'error'].includes(state.computer?.stage) ? button('fleet', 'Offline', 'cloud-off', 'small') : ''}
       ${signIn ? primary('resumeHere', 'Sign in', 'key-round') : ''}
-      ${shown && cameFrom?.id === id ? button('back-app', 'Back to ' + cameFrom.name, 'arrow-left', 'small') : ''}
-      ${shown && !loading && !failed && !nav && !signIn ? button('dashboard', 'Home', 'house', 'icon', id) : ''}
+      ${shown && openedFrom?.to === id && openedFrom.scope === 'fleet' ? button('go-back', 'Back to Fleet', 'arrow-left', 'small') : ''}
+      ${shown?.aside && !nav && !signIn ? button('dashboard', 'Home', 'house', 'icon', id) : ''}
       ${shown ? tool('search', 'Search', 'search') + tool('activity', 'Activity', 'clock-3') + tool('owner', 'Account', 'user') : page === 'host' ? '' : find}
     </div>`;
 }
@@ -288,12 +292,12 @@ function nearbySlot() {
 }
 
 function dashboard() {
-  const { id, failed, loading } = state.dashboard;
+  const { id, failed } = state.dashboard;
   if (failed)
     return `<section class="wizard panel"><h1>Can’t open dashboard</h1>
     <p>${state.machines.find(m => m.id === id)?.gateway ? 'Tubs can’t reach this machine right now. It keeps trying in the background.' : 'Check the address and connection. If you use SSH forwarding, keep it running.'}</p>
     <div class="actions">${primary('dashboard', 'Try again', 'refresh-cw', id)}${button('fleet', 'View machines', 'server')}</div></section>`;
-  return loading ? '<p class="opening" role="status">Opening dashboard…</p>' : '';
+  return '';
 }
 
 function nearbyButton() {
@@ -1015,6 +1019,11 @@ function render(next = page) {
   if (change && page === 'local-help' && next !== 'pair') resumeInputs = undefined;
   page = next;
   if (live.page && live.page !== page) live.close();
+  // What was on screen stays, dimmed, until the dashboard has drawn.
+  const turning = page === 'dashboard' && !!state.dashboard.loading;
+  document.body.classList.toggle('turning', turning);
+  $('main').inert = turning;
+  if (turning) return drawFrame();
   document.body.classList.toggle('native', nativePages.has(page));
   const inSetup = setupPages.has(page) || page === 'authorizing' && setupPages.has(signInFrom);
   document.body.classList.toggle('desktop-setup', inSetup);
@@ -1076,7 +1085,8 @@ function accept(next, whole) {
   const seen = state?.machines.filter(readable).map(m => m.id) ?? [];
   if (whole) state = next;
   else Object.assign(state, next);
-  const machine = id => state.machines.find(m => m.id === id);
+  if (state.dashboard?.navigation) sectionsOf.set(state.dashboard.id, state.dashboard.navigation.keys);
+  const machine = machineOf;
   const lost = seen.filter(id => !readable(machine(id)));
   live.withdraw(!known);
   settings.withdraw(!known);
@@ -1099,10 +1109,8 @@ async function send(action, value) {
 // A finished setup opens the overview. Remaining first-run steps, chosen one
 // by one, are still the dashboard's own guide.
 async function openOwn(id) {
-  if (!state.machines.find(m => m.id === id)?.setupStep) return show('overview', id);
-  await send('dashboard', id);
-  live.scope = id;
-  render('dashboard');
+  if (!machineOf(id)?.setupStep) return show('overview', id);
+  if (await send('dashboard', id)) onDashboard(id);
 }
 async function enterRemote(next) {
   if (!await send('desktopSetup', { action: 'remote' })) return;
@@ -1132,12 +1140,16 @@ async function loadServices() {
     notice(error.message, true, 'services');
   }
 }
-// Go to a native page, for the whole fleet or for one machine. An open
-// dashboard keeps running behind it.
+// A machine's own dashboard is now on screen.
+function onDashboard(id, at = 'overview') {
+  live.scope = id;
+  going = at === 'app' ? 'tubs' : at;
+  render('dashboard');
+}
+// Go to a page of the whole fleet or of one machine. One machine is its own
+// dashboard. Fleet is drawn here, and an open dashboard keeps running behind it.
 async function show(next, scope = live.scope, name) {
-  if (state.dashboard && !state.dashboard.failed) await send('park', 'workspace');
-  if (!state.machines.length) return render('fleet');
-  if (scope !== 'fleet' && !state.machines.some(m => m.id === scope)) {
+  if (state.machines.length && scope !== 'fleet' && !machineOf(scope)) {
     // An app is only ever opened on the machine it was chosen on.
     if (name) {
       await show('tubs', 'fleet');
@@ -1146,6 +1158,19 @@ async function show(next, scope = live.scope, name) {
     scope = 'fleet';
   }
   if (state.machines.length === 1) scope = state.machines[0].id;
+  // What a sign-in now allows is said once, before anything opens with it.
+  if (opens(machineOf(scope), state.computer) && !controlNote()) {
+    stuck.delete(scope);
+    if (await send('section', { id: scope, page: next, name })) onDashboard(scope, next);
+    return;
+  }
+  if (state.dashboard && !state.dashboard.failed) await send('park', 'workspace');
+  standIn(next, scope, name);
+}
+// Fleet, or a machine whose dashboard can't open right now.
+function standIn(next, scope, name) {
+  if (!state.machines.length) return render('fleet');
+  if (!nativePages.has(next)) next = 'overview';
   const same = page === next;
   if (next === 'settings') {
     live.scope = scope;
@@ -1220,19 +1245,19 @@ async function act(key, id, form) {
     }
     if (key === 'open-own') return await openOwn(id);
     if (key === 'resume-view') return await show(form.page, form.id, form.name);
-    if (key === 'scope-signed-in') return await show('overview', id);
-    if (['go-overview', 'go-tubs', 'go-settings'].includes(key)) {
+    // It can be reached again. What was on screen continues on its dashboard.
+    if (key === 'reopen') return await show(page, id, live.name);
+    if (key.startsWith('go-') && sections.some(([own]) => 'go-' + own === key)) {
       if (!await leave()) return;
       return await show(key.slice(3), viewing());
     }
     if (key === 'go-back') {
       return await show(openedFrom?.page ?? 'tubs', openedFrom?.scope ?? live.scope);
     }
-    // From a tub's files, settings or terminal to the page it was opened from.
-    if (key === 'back-app') return await show('app', cameFrom.id, cameFrom.name);
     if (key === 'scope') {
       if (page === 'dashboard' && id === viewing()) return;
       if (!await leave()) return;
+      openedFrom = undefined;
       if (start === 'terminal' && id !== 'fleet') {
         terminalId = live.scope = id;
         services = sshDraft = loadingServices = undefined;
@@ -1242,8 +1267,8 @@ async function act(key, id, form) {
         return;
       }
       // The page stays the same and only the machine changes.
-      const at = start === 'dashboard' ? state.dashboard?.navigation?.current : start;
-      return await show(['overview', 'tubs', 'settings'].includes(at) ? at : 'overview', id);
+      const at = start === 'dashboard' ? state.dashboard?.navigation?.current ?? going : start;
+      return await show(sections.some(([key]) => key === at) ? at : 'overview', id);
     }
     if (key === 'machine-details') {
       if (!await leave()) return;
@@ -1252,26 +1277,12 @@ async function act(key, id, form) {
       render();
       return document.getElementById('details-' + id)?.closest('section').scrollIntoView({ block: 'nearest' });
     }
-    if (key === 'section') {
-      const slash = id.lastIndexOf('/'), machine = id.slice(0, slash);
-      if (!await leave()) return;
-      if (await send('section', { id: machine, key: id.slice(slash + 1) })) {
-        live.scope = machine;
-        render('dashboard');
-      }
-      return;
-    }
     if (key === 'open') {
       if (!await leave()) return;
       const slash = id.lastIndexOf('/'), machine = slash < 0 ? id : id.slice(0, slash);
-      const m = state.machines.find(m => m.id === machine);
-      // The machine's own sign-in is the one page Desktop can't draw.
-      if (m?.origin && !m.owned && m.status === 'Sign in' && m.remoteStatus !== 'online') { key = 'dashboard'; id = machine; }
-      else {
-        if (slash < 0) return await show('overview', machine);
-        if (start !== 'app') openedFrom = nativePages.has(start) ? { page: start, scope: live.scope } : undefined;
-        return await show('app', machine, id.slice(slash + 1));
-      }
+      if (slash < 0) return await show('overview', machine);
+      if (start !== 'app') openedFrom = nativePages.has(start) ? { page: start, scope: live.scope, to: machine } : undefined;
+      return await show('app', machine, id.slice(slash + 1));
     }
     if (key === 'change-mode' || key === 'edit-device') {
       setup = { edit: key === 'edit-device' };
@@ -1327,8 +1338,8 @@ async function act(key, id, form) {
         const machine = await send('attach', { origin: form.address, leader: true });
         if (!await send('desktopSetup', { action: 'remote' })) return;
         if (await send('dashboard', machine)) {
-          signingIn = live.scope = machine;
-          return render('dashboard');
+          signingIn = machine;
+          return onDashboard(machine);
         }
         return render('fleet');
       }
@@ -1415,8 +1426,8 @@ async function act(key, id, form) {
       return render('fleet');
     }
     if (key === 'resumeHere' || key === 'useExisting') {
-      if (await send(key, start === 'dashboard') === 'native') return await show('overview', id || state.computer.id);
-      return render('dashboard');
+      if (await send(key)) onDashboard(state.dashboard.id);
+      return;
     }
     if (key === 'nearby-mode') {
       await send('nearbyMode', !state.nearbyEnabled);
@@ -1490,29 +1501,8 @@ async function act(key, id, form) {
       return;
     }
     if (key === 'services') return void loadServices();
-    if (key === 'openTub') {
-      const slash = id.lastIndexOf('/');
-      if (await send('openTub', { id: id.slice(0, slash), name: id.slice(slash + 1) })) {
-        live.scope = id.slice(0, slash);
-        if (start === 'app') cameFrom = { id: id.slice(0, slash), name: id.slice(slash + 1) };
-        render('dashboard');
-      }
-      return;
-    }
-    if (key === 'app-terminal') {
-      const [machine, name, service] = id.split('/');
-      if (await send('service', { id: machine, name, service })) {
-        live.scope = machine;
-        cameFrom = { id: machine, name };
-        render('dashboard');
-      }
-      return;
-    }
     if (key === 'service') {
-      if (await send('service', { id: terminalId, ...services[Number(id)] })) {
-        live.scope = terminalId;
-        render('dashboard');
-      }
+      if (await send('service', { id: terminalId, ...services[Number(id)] })) onDashboard(terminalId, 'tubs');
       return;
     }
     if (key === 'sshStart') {
@@ -1695,9 +1685,8 @@ async function act(key, id, form) {
       if (key === 'dashboard' || key === 'permissions') {
         if (result) {
           beforePair = undefined;
-          live.scope = id;
-          if (state.machines.find(m => m.id === id)?.status === 'Sign in') signingIn = id;
-          return render('dashboard');
+          if (machineOf(id)?.status === 'Sign in') signingIn = id;
+          return onDashboard(id);
         }
         return;
       }
@@ -1839,10 +1828,18 @@ api.background((patch) => {
   pendingRedraw = true;
   flushBackground();
 });
-// The dashboard was only opened to sign in. Once Fleet can read the machine
-// with that session, its own page takes over.
+// Desktop's own page only stands in for the dashboard of a machine. It gives
+// way once that opens, but never from under an open menu or dialog.
+function returned() {
+  const id = live.scope, m = machineOf(id);
+  if (!nativePages.has(page) || busy || controlNote() || !opens(m, state.computer) || !(m.direct || m.status === 'Sign in') ||
+      document.querySelector('dialog[open], [popover]:popover-open')) return false;
+  if (stuck.has(id) && stuck.get(id) === reported(id)) return false;
+  return true;
+}
 function refreshNative(force) {
   if (!state.machines.length) return render('fleet');
+  if (returned()) return void act('reopen', live.scope);
   if (page === 'settings') return settings.refresh();
   live.refresh(force);
 }
@@ -1863,8 +1860,15 @@ function refreshAccess() {
   }
   render();
 }
-const signedIn = () => signingIn && state.dashboard?.id === signingIn && state.dashboard.navigation &&
-  state.machines.find(m => m.id === signingIn)?.direct;
+// The page of a machine that did not open, or that may no longer be seen.
+function lostDashboard() {
+  const { id, failed } = state.dashboard ?? {};
+  // An address that was only just typed in may be wrong. Its page says so.
+  if (failed && signingIn === id) return render('dashboard');
+  if (failed) stuck.set(id, reported(id));
+  if (!machineOf(live.scope)) return render('fleet');
+  standIn(going, live.scope);
+}
 function flushBackground() {
   const forced = withdrawn, error = $('#notice.error') && said;
   if (!pendingRedraw || busy && !(forced && nativePages.has(page)) || error && !forced) return;
@@ -1890,7 +1894,6 @@ function redraw(forced) {
       return void act('resume-view', '', { page: name ? 'app' : at === 'app' || !at ? 'overview' : at, id, name });
     }
   }
-  if (page === 'dashboard' && signedIn()) return void act('scope-signed-in', signingIn);
   drawFrame();
   if (page === 'terminal') return refreshTerminal();
   // Also when another device turned it back on, or took it out of Fleet.
@@ -1905,9 +1908,13 @@ api.subscribe((next) => {
   const restore = rememberForm();
   accept(next, true);
   if (page === 'dashboard') {
-    if (signedIn() && !busy) return void act('scope-signed-in', signingIn);
-    if (signingIn && state.dashboard?.navigation) void api.refresh();
-    return render(state.dashboard ? 'dashboard' : 'fleet');
+    if (!state.dashboard || state.dashboard.failed) return lostDashboard();
+    // The rest of Desktop learns that this machine is open to it now.
+    if (signingIn && state.dashboard.navigation) {
+      if (machineOf(signingIn)?.direct) signingIn = undefined;
+      else void api.refresh();
+    }
+    return render('dashboard');
   }
   drawFrame();
   if (withdrawn && !['pair', 'local-help'].includes(page)) return flushBackground();

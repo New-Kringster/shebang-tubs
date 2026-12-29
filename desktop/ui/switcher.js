@@ -53,7 +53,9 @@ export function switcher({ api, esc, icon, live, getState, viewing, embedded }) 
   }
   // The machine in the picture may no longer be seen.
   function withdraw(all) {
-    if (holding && (all || embedded()?.id !== holding || !readable(getState().machines.find(m => m.id === holding)))) wipe();
+    if (!holding || !all && readable(getState().machines.find(m => m.id === holding)) && (embedded()?.id === holding || embedded()?.loading)) return;
+    wipe();
+    if (!shown) holding = undefined;
   }
   async function open() {
     // Pressing the mark again has already closed the menu.
@@ -71,9 +73,11 @@ export function switcher({ api, esc, icon, live, getState, viewing, embedded }) 
   }
   // Called once a choice has been acted on, or when nothing was chosen.
   function settle() {
-    wipe();
     // Also after moving on, or the next page would stay hidden behind it.
     if (holding) void api.peek(false);
+    // The picture stays until the page of the next machine has drawn.
+    if (holding && embedded()?.loading) return;
+    wipe();
     holding = undefined;
   }
   document.addEventListener('pointerdown', event => { dismissed = shown && !!event.target.closest?.('#machine-switcher'); }, true);

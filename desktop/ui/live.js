@@ -223,9 +223,6 @@ export function liveScreens({ api, esc, icon, button, primary, getState, act, co
     if (scope !== 'fleet' && !machine()) return missing('This machine is no longer in your fleet.');
     const all = together(rows()), face = faces(), many = scope === 'fleet';
     const terms = filter.trim().toLowerCase();
-    const m = many ? undefined : machine();
-    // Its own Tubs page has the templates, uploads and GitHub.
-    const canAdd = m?.direct && m.origin;
     const tile = a => {
       const host = a.url && new URL(a.url).host, id = a.m.id + '/' + a.name;
       return `<div class="app-tile" data-part="${esc(id)}"${a.current ? '' : ' data-away'}>
@@ -241,15 +238,14 @@ export function liveScreens({ api, esc, icon, button, primary, getState, act, co
       const issues = own.filter(a => ['problem', 'partial'].includes(a.state)).length;
       const summary = issues ? issues + (issues === 1 ? ' needs attention' : ' need attention') : own.filter(isUp).length + ' of ' + own.length + ' running';
       const grid = !known ? (['off', 'warn'].includes(now.tone) && now.text !== 'Connecting…' ? '' : `<div class="app-grid" aria-hidden="true">${'<div class="app-tile skeleton"></div>'.repeat(3)}</div>`)
-        : !own.length ? many ? '<small>No tubs here yet.</small>' : `<div class="panel live-empty">${icon('boxes')}${canAdd ? `<b>Deploy your first tub</b><small>Start with a template or bring your own app.</small>${primary('section', 'Add a tub', 'plus', m.id + '/tubs')}` : '<b>No tubs yet</b>'}</div>`
+        : !own.length ? many ? '<small>No tubs here yet.</small>' : `<div class="panel live-empty">${icon('boxes')}<b>No tubs yet</b></div>`
         : !found.length ? '<small role="status">No tub with that name.</small>' : `<div class="app-grid">${found.map(tile).join('')}</div>`;
       return `<section class="group" data-part="group-${esc(r.m.id)}" aria-label="${esc(r.m.name)}">${many ? `<button type="button" class="group-head" data-key="scope" data-id="${esc(r.m.id)}" title="View ${esc(r.m.name)}">
         ${machineMark(face.get(r.m.id))}<b>${esc(r.m.name)}</b><small>${r.current && known ? summary : esc(now.text)}</small>${icon('chevron-right')}</button>` : ''}${grid}</section>`;
     }).join('');
     return `<div class="live tubs-page" data-part="tubs-${esc(scope)}" data-route="${via()}">
       <header class="page-head"><h1>Tubs</h1>${all.listed ? `<small>${tubCount(all)}</small>` : ''}<div class="actions">
-        ${all.apps.length > 6 ? '<input type="search" id="find-app" placeholder="Find a tub" aria-label="Find a tub" autocomplete="off">' : ''}
-        ${canAdd && all.apps.length ? button('section', 'Add a tub', 'plus', '', m.id + '/tubs') : ''}</div></header>
+        ${all.apps.length > 6 ? '<input type="search" id="find-app" placeholder="Find a tub" aria-label="Find a tub" autocomplete="off">' : ''}</div></header>
       ${notes()}<div class="groups">${groups || '<small role="status">No tub with that name.</small>'}</div></div>`;
   }
 
@@ -281,7 +277,7 @@ export function liveScreens({ api, esc, icon, button, primary, getState, act, co
         <div class="live-title"><h1>${esc(a.name)}</h1><small>${a.unknown ? '<span class="app-state" data-state="busy"><i aria-hidden="true"></i>Connecting…</span>' : appState(a)}
           <button type="button" class="on-machine" data-key="scope" data-id="${esc(m.id)}" title="View ${esc(m.name)}">${machineMark(faces().get(m.id))}${esc(m.name)}</button>
           ${host ? `<button type="button" class="host-link" data-key="live-link" data-id="${link(a.url)}">${esc(host)}</button>` : ''}</small></div>
-        <div class="round-controls">${actions}${m.access === 'full' ? `<button type="button" class="round" data-key="openTub" data-id="${esc(id)}" title="Files, backups and settings" aria-label="Files, backups and settings">${icon('folder-open')}<span>Files<span class="file-settings"> &amp; settings</span></span></button>` : ''}</div>
+        <div class="round-controls">${actions}</div>
       </header>
       ${notes()}
       ${limited ? '' : `<div class="app-body" data-part="body"><section class="panel logs" data-part="logs" aria-label="Logs">
@@ -294,7 +290,7 @@ export function liveScreens({ api, esc, icon, button, primary, getState, act, co
         <div class="charts light">${chart('cpu', 'CPU', stopped ? undefined : a.cpu, '', one(series?.cpu), { floor: 5, format: percent })}
         ${chart('memory', 'Memory', stopped ? undefined : a.memory, '', one(series?.memory), { floor: 32 * 1048576, format: bytes })}</div></section>
       ${a.services?.length ? `<section class="panel parts" data-part="services"><h2>Services</h2><ul>${a.services.map(s =>
-        `<li><span class="app-state" data-state="${s.state}"><i aria-hidden="true"></i>${esc(s.name)}</span><small>${words[s.state]}</small>${m.access === 'full' && s.state === 'running' ? `<button type="button" class="btn small" data-key="app-terminal" data-id="${esc(id + '/' + s.name)}" title="Open a terminal" aria-label="Open a terminal in ${esc(s.name)}">${icon('terminal')}<span>Terminal</span></button>` : ''}</li>`).join('')}</ul></section>` : ''}
+        `<li><span class="app-state" data-state="${s.state}"><i aria-hidden="true"></i>${esc(s.name)}</span><small>${words[s.state]}</small></li>`).join('')}</ul></section>` : ''}
       ${others.length ? `<section class="panel parts" data-part="addresses"><h2>Other addresses</h2><ul>${others.map(u =>
         `<li><button type="button" class="host-link" data-key="live-link" data-id="${link(u)}">${esc(new URL(u).host)}</button></li>`).join('')}</ul></section>` : ''}
       ${view?.activity?.length ? `<section class="panel recent" data-part="recent"><h2>Recent activity</h2>${activity(view.activity, 6)}</section>` : ''}
