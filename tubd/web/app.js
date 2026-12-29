@@ -9041,7 +9041,8 @@ function bytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 ** 2) return `${Math.round(n / 1024)} KB`;
   if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(n < 10 * 1024 ** 2 ? 1 : 0)} MB`;
-  return `${(n / 1024 ** 3).toFixed(1).replace(/\.0$/, '')} GB`;
+  const [of, unit] = n < 1024 ** 4 ? [1024 ** 3, 'GB'] : [1024 ** 4, 'TB'];
+  return `${(n / of).toFixed(1).replace(/\.0$/, '')} ${unit}`;
 }
 
 /** @param {number} h */
@@ -14264,6 +14265,8 @@ function instanceScene(inst) {
   let tubs = null;
   /** @type {Record<string, number> | null} */
   let days = null;
+  /** @type {{ since: string | null, bytesOut: number | null, visitors: number | null, days: { day: string, bytesOut: number, visitors: number }[] } | null} */
+  let totals = null;
   let nightly = false, weekAt = 0, daysTo = -1;
   const load = async () => {
     const old = performance.now() - weekAt > 600_000 || !weekAt;
@@ -14271,24 +14274,28 @@ function instanceScene(inst) {
     // Counted again when something changed.
     const recount = old || daysTo !== newestId;
     daysTo = newestId;
-    /** @type {[MachineStatsAnswer | null, Usage | null, Tub[] | null, { days: Record<string, number> } | null]} */
-    const [stats, usage, list, changes] = await Promise.all([
+    /** @type {[MachineStatsAnswer | null, Usage | null, Tub[] | null, { days: Record<string, number> } | null, typeof totals]} */
+    const [stats, usage, list, changes, sums] = await Promise.all([
       api('GET', '/v1/stats?machine=1').catch(() => null),
       old ? api('GET', '/v1/metrics?range=7d').catch(() => null) : null,
       old ? api('GET', '/v1/tubs').catch(() => null) : null,
       recount ? api('GET', '/v1/activity/days?zone=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)).catch(() => null) : null,
+      old ? api('GET', '/v1/analytics/totals').catch(() => null) : null,
     ]);
     if (changes) days = changes.days;
+    if (sums) totals = sums;
     if (usage) week = { at: usage.at, cpu: usage.cpuPercent, step: usage.step };
     if (list) tubs = list.filter((t) => fullTub(t) && placeOf(t) === 'list');
-    const m = stats?.machine, used = m?.memory ? m.memory.totalBytes - m.memory.availableBytes : 0, kept = m?.disk ? m.disk.totalBytes - m.disk.freeBytes : 0;
+    const m = stats?.machine;
+    /** @param {'bytesOut' | 'visitors'} key @param {(n: number) => string} text @param {(n: number) => string} tip */
+    const total = (key, text, tip) => (totals && totals[key] !== null ? { text: text(totals[key]), since: totals.since, days: totals.days.map((d) => ({ day: d.day, n: d[key] })), tip } : null);
     const running = tubs?.filter((t) => t.services.some((x) => x.state === 'running')) ?? [];
     scene.set({
       name: inst.name || 'tubs', version: inst.version, nightly, week,
       uptime: m?.uptimeSeconds != null ? 'Up ' + upFor(m.uptimeSeconds) : '',
       cpu: m?.cpuPercent == null ? null : m.cpuPercent / 100, days,
-      memory: m?.memory ? { share: used / m.memory.totalBytes, of: 'of ' + mem(m.memory.totalBytes) } : null,
-      disk: m?.disk ? { share: kept / m.disk.totalBytes, of: 'of ' + diskSize(m.disk.totalBytes) } : null,
+      served: total('bytesOut', bytes, (n) => bytes(n) + ' served'),
+      visitors: total('visitors', anInt, (n) => `${anInt(n)} ${n === 1 ? 'visitor' : 'visitors'}`),
       tubs: tubs?.length ?? null, marks: running.map((t) => tubMark(t)),
     });
   };

@@ -312,6 +312,13 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    proxy (NPM, Caddy, Traefik) are not. Not done: Coolify's per-path p95,
    its 395-day daily totals, an IP mode and GeoIP for tubs.dev and direct
    addresses.
+
+   Totals since counting began (Braven, 2026-12-29, for the picture in
+   Settings › General). The detail goes after 90 days and with its tub, so
+   `tidy` first adds each finished UTC day, every tub together, to `tr_days`
+   in traffic.db, which is kept for good and names no tub or visitor.
+   Yesterday stays open for log lines that come late. A visitor's hash lasts
+   a day, so someone who comes back another day counts again.
 6. **tubs mesh** (built 2026-11-27, Braven's call: per tub, no sign-in;
    since 0.25.0 one switch for the instance, Braven: "mesh should
    automatically enable per container as long as mesh is enabled"). With it
