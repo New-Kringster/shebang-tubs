@@ -160,7 +160,7 @@ Use this when GitHub Actions is down. Use two Linux machines, one amd64 and one 
    node ops/build-update.mjs stable 0.69.0 ../build --previous ../previous/tubs.signed.json
    ```
 2. Copy both `build` folders to the machine with the key. Name them `amd64` and `arm64`.
-3. Join, check and sign the update. Make sure `../update` doesn't exist yet. This block also stops at the first command that fails. If it does, don't sign. Delete `../update` before you run the block again. If you chose parts in step 1, add the same `--parts` to `check-update.mjs`. If `gateway-clients.tar.gz` is not the same in both, the machines had different Go images. Get the digest with `docker buildx imagetools inspect golang:1.27-alpine`, then build again on both with `--go golang:1.27-alpine@sha256:DIGEST`. After signing, publish as in step 4 above.
+3. Make sure `../update` doesn't exist yet. Then join, check and sign the update. This block also stops at the first command that fails. If it does, don't sign. Delete `../update` before you run the block again. If you chose parts in step 1, add the same `--parts` to `check-update.mjs`. If `gateway-clients.tar.gz` is not the same in both, the machines had different Go images. Get the digest with `docker buildx imagetools inspect golang:1.27-alpine`, then build again on both with `--go golang:1.27-alpine@sha256:DIGEST`. After signing, follow step 4 above to publish the update.
 
    ```bash
    (

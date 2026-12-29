@@ -19,7 +19,7 @@ export type Failed = 'failed' | 'old';
 export class NotHere extends TubError {
   readonly part: WantedPart;
   constructor(part: WantedPart, failed?: Failed) {
-    super(503, failed === 'old' ? 'The download needs a newer version of Tubs. Update Tubs to continue.'
+    super(503, failed === 'old' ? 'Tubs needs an update to download this part. Update Tubs to continue.'
       : failed ? 'The download failed. Tubs will try again automatically every five minutes.'
       : `Tubs is still setting up ${part === 'sites' ? 'sites' : 'the mesh'}. Try again shortly.`);
     this.part = part;

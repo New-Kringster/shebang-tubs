@@ -16,7 +16,7 @@ const LATEST = `${RELEASES}latest/download/tubs.signed.json`;
 const MESH = 'Tubs is still setting up the mesh. Try again shortly.';
 const SITES = 'Tubs is still setting up sites. Try again shortly.';
 const FAILED = 'The download failed. Tubs will try again automatically every five minutes.';
-const TOO_OLD = 'The download needs a newer version of Tubs. Update Tubs to continue.';
+const TOO_OLD = 'Tubs needs an update to download this part. Update Tubs to continue.';
 
 async function setup(t: TestContext, o: { version?: string; channel?: 'stable' | 'nightly'; retryMs?: number } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-slim-'));
