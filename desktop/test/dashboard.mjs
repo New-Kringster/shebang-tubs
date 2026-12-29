@@ -133,7 +133,7 @@ export async function checkDashboard(dir, flags, binary) {
       const rect = await win.evaluate((w) => w.contentView.children[0].getBounds());
       assert.deepEqual(rect, width === 390
         ? { x: 0, y: 56, width, height: height - 138 }
-        : { x: 90, y: 56, width: width - 90, height: height - 56 });
+        : { x: 80, y: 56, width: width - 80, height: height - 56 });
       assert.equal(await run("document.querySelector('.workspace > .nav')?.getBoundingClientRect().height"), 0);
       assert.equal(await page.locator('nav.nav:visible').count(), 1);
       if (name === 'network')

@@ -41,7 +41,7 @@ body.direct main { min-height: 0 !important; padding: 0 !important; }
   margin: clamp(10px, 5vh, 50px) auto;
 }
 .machine-picker select { flex: 1; min-width: 0; }
-.machine-picker .badge { width: 40px; height: 40px; border-radius: 12px; }
+.machine-picker .icon-box { width: 40px; height: 40px; border-radius: 12px; }
 .terminal-picker .tick {
   margin: 0;
 }
@@ -384,7 +384,7 @@ form > *:not(button) {
 .machine-top .actions { justify-content: flex-end; }
 .machine-top .identity { gap: 13px; }
 .machine-top .health small { margin-top: 3px; }
-.machine-top .badge:not(.device-look) { background: #222426; }
+.machine-top .icon-box:not(.device-look) { background: #222426; }
 .machine-top .btn[aria-expanded=true] { background: var(--raised); }
 .machine-details { display: grid; gap: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
 .machine-details .actions:empty { display: none; }
@@ -399,8 +399,8 @@ form > *:not(button) {
   .machine-top:has([data-key=details]:only-child) .actions { grid-area: 1/2; }
 }
 @container (max-width: 475px) {
-  .machine-top .badge { width: 36px; height: 36px; border-radius: 12px; }
-  .machine-top .badge .icon { width: 20px; height: 20px; }
+  .machine-top .icon-box { width: 36px; height: 36px; border-radius: 12px; }
+  .machine-top .icon-box .icon { width: 20px; height: 20px; }
   .machine-top .identity { gap: 9px; }
   .machine-top .health { max-width: 132px; }
   .machine-top .status { font-size: 13px; gap: 5px; }
@@ -412,7 +412,7 @@ form > *:not(button) {
 @container (max-width: 320px) {
   .machine-top [data-key=dashboard] .icon { display: none; }
   .machine-top .health { max-width: 100px; }
-  .machine-top .badge { width: 30px; height: 30px; }
+  .machine-top .icon-box { width: 30px; height: 30px; }
   .machine-top .btn:not(.btn-icon) { padding-inline: 10px; }
 }
 
@@ -540,8 +540,8 @@ form > *:not(button) {
   margin-bottom: var(--gap);
   padding: 16px 20px;
 }
-.fleet-connection .badge { background: #29423d; }
-.fleet-connection .badge .icon {
+.fleet-connection .icon-box { background: #29423d; }
+.fleet-connection .icon-box .icon {
   filter: brightness(0) saturate(100%) invert(95%) sepia(12%) saturate(837%) hue-rotate(95deg);
 }
 .fleet-connection b { font-size: 16px; }
@@ -712,7 +712,7 @@ body.desktop-setup .role-choice:is(:hover, :focus-visible) { background: #383b3e
 .welcome-note { display: flex; justify-content: center; align-items: center; min-height: 48px; margin-top: 5px; }
 .first-setup h1 { font-size: clamp(26px, 4vw, 36px); }
 .setup-account { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; }
-.setup-account .badge { background: #28423c; }
+.setup-account .icon-box { background: #28423c; }
 #separate-setup[open] { display: grid; gap: 18px; }
 .desktop-mode { display: flex; margin-bottom: var(--gap); padding: 16px 20px; gap: 14px; }
 .desktop-mode > div { flex: 1; min-width: 0; }
@@ -755,7 +755,7 @@ body.desktop-setup .role-choice:is(:hover, :focus-visible) { background: #383b3e
   .role-art { transform: scale(.69); }
   .role-title { font-size: 18px; gap: 6px; }
   .role-title .icon { width: 17px; height: 17px; }
-  .desktop-mode .badge { display: none; }
+  .desktop-mode .icon-box { display: none; }
   #setup-create .actions { align-items: start; flex-direction: column; }
 }
 
@@ -805,7 +805,7 @@ body.desktop-setup .role-choice:is(:hover, :focus-visible) { background: #383b3e
 .direct-peers, .direct-peers > span { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .direct-peers { padding: 8px 0; gap: 8px 20px; }
 .direct-peers > span { font-size: 14px; gap: 7px; overflow-wrap: anywhere; }
-.direct-peers .badge, .direct-peers .device-look { width: 28px; height: 28px; border-radius: 9px; }
+.direct-peers .icon-box, .direct-peers .device-look { width: 28px; height: 28px; border-radius: 9px; }
 .direct-peers > span .icon { width: 16px; height: 16px; }
 .leader-preview {
   display: grid;
@@ -831,7 +831,7 @@ body.desktop-setup .role-choice:is(:hover, :focus-visible) { background: #383b3e
 
 /* The two-color Connect mark is artwork, unlike the monochrome line icons. */
 .icon[src="assets/connect.svg"] { filter: none; }
-.badge .icon[src="assets/connect.svg"] { width: 32px; height: 32px; }
+.icon-box .icon[src="assets/connect.svg"] { width: 32px; height: 32px; }
 .workspace .nav .nav-item[data-nav=account] .icon { width: 26px; height: 26px; margin: -2.5px; }
 :is([aria-current], [aria-pressed=true]) .icon[src="assets/connect.svg"] { background: var(--raised); border-radius: 6px; }
 .first-setup button.connect-choice {
@@ -844,15 +844,15 @@ body.desktop-setup .role-choice:is(:hover, :focus-visible) { background: #383b3e
   background: #42524f;
   box-shadow: inset 0 0 0 1px #a1e2cf9c;
 }
-.connect-choice .badge { width: 64px; height: 64px; border-radius: 18px; }
-.connect-choice .badge .icon[src] { width: 48px; height: 48px; }
+.connect-choice .icon-box { width: 64px; height: 64px; border-radius: 18px; }
+.connect-choice .icon-box .icon[src] { width: 48px; height: 48px; }
 .connect-choice b { font-size: 22px; letter-spacing: -.025em; }
 .connect-choice small { margin-top: 5px; font-size: 14px; color: #e0ebe7; }
 .first-setup .btn[data-key=setup-later] { justify-self: start; }
 @media (max-height: 650px), (max-width: 520px) {
   .first-setup button.connect-choice { padding: 16px 12px; gap: 12px; }
-  .connect-choice .badge { width: 50px; height: 50px; border-radius: 15px; }
-  .connect-choice .badge .icon[src] { width: 40px; height: 40px; }
+  .connect-choice .icon-box { width: 50px; height: 50px; border-radius: 15px; }
+  .connect-choice .icon-box .icon[src] { width: 40px; height: 40px; }
   .connect-choice b { font-size: 19px; }
 }
 

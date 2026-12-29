@@ -1,16 +1,16 @@
 import { drawSea } from '../tide.js';
 import { pressureBands } from '../pressure.js';
 import { calendar } from './readings.js';
-import { machineMark } from './marks.js';
+import { machineMark, statusOf } from './marks.js';
 
 // The dashboard: one drawing for the whole fleet or for a single machine.
 const cards = [['cpu', 'CPU load', 'cpu'], ['memory', 'Memory', 'memory-stick'], ['disk', 'Disk', 'hard-drive']];
 const words = { problem: 'needs attention', partial: 'is partly running' };
 const percent = v => v === undefined || v === null ? '–' : Math.round(v * 100) + '%';
 
-export function tubCount({ apps, running }) {
-  const unknown = apps.filter(a => !a.current).length;
-  return unknown ? running + ' running · ' + unknown + ' unknown' : running + ' of ' + apps.length + ' running';
+function tubCount({ tubs, running }) {
+  const unknown = tubs.filter(a => !a.current).length;
+  return unknown ? running + ' running · ' + unknown + ' unknown' : running + ' of ' + tubs.length + ' running';
 }
 
 export function overviewScreen({ esc, icon, button, bytes, ago, uptime, appMark, sea }) {
@@ -63,8 +63,8 @@ export function overviewScreen({ esc, icon, button, bytes, ago, uptime, appMark,
   }
 
   function draw({ all, looks, scope, describe, notes, waiting }) {
-    const many = scope === 'fleet', { peak, busiest, apps, parts } = all;
-    const shown = [...apps].sort((a, b) => Number(a.state === 'stopped') - Number(b.state === 'stopped'));
+    const many = scope === 'fleet', { peak, busiest, apps, tubs, parts } = all;
+    const shown = [...tubs].sort((a, b) => Number(a.state === 'stopped') - Number(b.state === 'stopped'));
     const days = calendar(all.machines.map(r => r.view));
     const latest = all.events[0];
     const trouble = apps.filter(a => a.current && ['problem', 'partial'].includes(a.state));
@@ -85,9 +85,9 @@ export function overviewScreen({ esc, icon, button, bytes, ago, uptime, appMark,
           ${round('live-stress', 'How the Stress-o-meter works', 'info', 'help')}</section>
         ${serverCard(all, many, describe, looks)}
         <section class="block tubs" data-part="tubs"><button type="button" class="between" data-key="go-tubs"><h2>Tubs</h2><span class="sub">${all.listed ? tubCount(all) : ''}</span><span class="arrow">${icon('external-link')}</span></button>
-          <div class="profiles">${!all.listed ? waiting ? '' : '<p class="none">No reading yet</p>' : !apps.length ? `<p class="none">No tubs yet.</p>` : shown.slice(0, 8).map(a =>
-            `<button type="button" class="tub-link quick-tub" data-key="open" data-id="${esc(a.m.id + '/' + a.name)}" data-part="${esc(a.m.id + '/' + a.name)}" ${a.current ? '' : 'data-away'}
-              title="${esc(a.name)}${many ? ' on ' + esc(a.m.name) : ''}">${appMark(a.current ? a : { ...a, state: 'stopped' }, many && looks.get(a.m.id))}<span class="tub-name">${esc(a.name)}</span></button>`).join('')}</div></section>
+          <div class="profiles">${!all.listed ? waiting ? '' : '<p class="none">No reading yet</p>' : !tubs.length ? `<p class="none">No tubs yet.</p>` : shown.slice(0, 8).map(a =>
+            `<button type="button" class="tub-link quick-tub" data-key="open" data-id="${esc(a.m.id + '/' + a.name)}" data-part="${esc(a.m.id + '/' + a.name)}" data-tone="${statusOf(a.current ? a : { state: 'stopped' }).tone}"
+              title="${esc(a.name)}${many ? ' on ' + esc(a.m.name) : ''}">${appMark(a.current ? a : { ...a, state: 'stopped' }, { dot: true, look: many && looks.get(a.m.id) })}<span class="tub-name">${esc(a.name)}</span></button>`).join('')}</div></section>
       </div><div class="right"><div class="top"><div class="resources" aria-label="Resources">${cards.map((c, i) => resource(c, i, all, many, looks)).join('')}</div></div>
         <section class="block activity" data-part="activity"><button type="button" class="between" data-key="live-activity"><h2>Activity</h2><span class="sub">${days ? '7 days' : ''}</span><span class="arrow">${icon('external-link')}</span></button>
           ${days ? `<div class="signal" role="img" aria-label="Changes by hour over seven days, oldest day first">${days.map(d =>
@@ -96,13 +96,13 @@ export function overviewScreen({ esc, icon, button, bytes, ago, uptime, appMark,
       </div></div></div>
       <div class="board-side">
         ${trouble.length ? `<section class="panel trouble" data-part="trouble"><h2>${icon('circle-alert')}Needs attention</h2><div class="rows">${trouble.slice(0, 4).map(a =>
-          `<button type="button" data-key="open" data-id="${esc(a.m.id + '/' + a.name)}">${appMark(a, many && looks.get(a.m.id), 'small')}<span><b>${esc(a.name)}</b><small>${words[a.state]}${many ? ' on ' + esc(a.m.name) : ''}</small></span>${icon('chevron-right')}</button>`).join('')}</div></section>` : ''}
+          `<button type="button" data-key="open" data-id="${esc(a.m.id + '/' + a.name)}">${appMark(a, { size: 'small', dot: true, look: many && looks.get(a.m.id) })}<span><b>${esc(a.name)}</b><small>${words[a.state]}${many ? ' on ' + esc(a.m.name) : ''}</small></span>${icon('chevron-right')}</button>`).join('')}</div></section>` : ''}
         <section class="panel services" data-part="services"><h2>${icon('server')}Services</h2>
           <div class="service-total">${all.listed ? `<b>${parts.up}</b>of ${parts.total} running` : `<b>–</b>${waiting ? '' : 'No reading yet'}`}</div>
           <div class="service-strip" aria-hidden="true">${strip.map(([tone, n]) => `<i data-tone="${tone}"></i>`.repeat(n)).join('')}</div>
           ${!all.listed ? '' : `<div class="service-key"><span data-tone="${parts.bad ? 'bad' : all.reporting < all.machines.length ? 'off' : 'ok'}">${icon(parts.bad ? 'circle-alert' : all.reporting < all.machines.length ? 'cloud-off' : 'check')}${parts.bad ? parts.bad + (parts.bad === 1 ? ' needs' : ' need') + ' attention' : all.reporting < all.machines.length ? all.reporting + ' of ' + all.machines.length + ' machines reporting' : 'Nothing needs attention'}</span><span>${parts.total - parts.up - parts.bad} stopped</span></div>`}</section>
         ${top.length ? `<section class="panel busy-tubs" data-part="top"><h2>${icon('layers')}Top tubs by ${key === 'cpu' ? 'CPU' : key}</h2><div class="rows">${top.map(a =>
-          `<button type="button" data-key="open" data-id="${esc(a.m.id + '/' + a.name)}">${appMark(a, many && looks.get(a.m.id), 'small')}<span><b>${esc(a.name)}</b>
+          `<button type="button" data-key="open" data-id="${esc(a.m.id + '/' + a.name)}">${appMark(a, { size: 'small', dot: true, look: many && looks.get(a.m.id) })}<span><b>${esc(a.name)}</b>
             <svg viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="4" rx="2" fill-opacity=".1"/><rect width="${Math.max(1, Math.round(a[key] / top[0][key] * 100))}" height="4" rx="2"/></svg></span><em>${size(a)}</em></button>`).join('')}</div></section>` : ''}
       </div></div></div>`;
   }

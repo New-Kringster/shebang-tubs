@@ -3,7 +3,7 @@ import { serviceTerms, termsVersion } from './assets/services-terms.js';
 import { desktopTools } from './assets/desktop-tools.js';
 import * as hostTerminal from './host.js';
 import { sea } from './assets/scene.js';
-import { drawings } from './assets/drawings.js';
+import { drawings, logos } from './assets/drawings.js';
 import { lookClass } from './assets/fleet/devices.js';
 import { liveScreens, bytes } from './assets/fleet/live.js';
 import { palette } from './assets/fleet/palette.js';
@@ -23,7 +23,7 @@ const button = (key, label, img, style = '', id = '', context = '') => {
 const primary = (key, label, img, id) => button(key, label, img, 'primary', id);
 const submit = (label, disabled = false) => `<button class="btn btn-primary primary" ${disabled ? 'disabled' : ''}>${esc(label)}</button>`;
 const choice = (key, title, text, img, style = '') => `<button class="choice${style ? ' ' + style : ''}" data-key="${key}">
-  <span class="badge">${icon(img)}</span><span><b>${title}</b><small>${text}</small></span>${icon('chevron-right')}</button>`;
+  <span class="icon-box">${icon(img)}</span><span><b>${title}</b><small>${text}</small></span>${icon('chevron-right')}</button>`;
 const heading = (title, actions = '') => `<header><h1>${title}</h1><div class="actions">${actions}</div></header>`;
 const scene = `<div class="sea" aria-hidden="true"><div class="waves"></div><div class="sailor"></div><div class="water"></div><div class="kelp"></div><div class="bubbles"></div><div class="fan"></div></div>`;
 let state,
@@ -117,7 +117,7 @@ function confirmChange(dialog) {
 }
 
 const toggle = (key, checked, label) =>
-  `<button type="button" class="switch" role="switch" aria-label="${esc(label)}" aria-checked="${!!checked}" data-key="${key}"><span></span></button>`;
+  `<button type="button" class="switch" role="switch" aria-label="${esc(label)}" aria-checked="${!!checked}" data-key="${key}"></button>`;
 const terms = `<button type="button" data-key="terms" class="terms-link">Shebang services terms</button>`;
 function showTerms() {
   const dialog = $('#service-terms');
@@ -153,11 +153,11 @@ const logo = '<span class="wordmark"><span class="logo">tub<i>s</i></span><span>
 let setup = {};
 const setupScreen = () => onboarding({ icon, esc, button, primary, submit, logo, scene, terms, choice, state, setup })[page]();
 const deviceBadge = (profile, fallback) => lookClass(profile)
-  ? '<span aria-hidden="true" class="badge device-look ' + lookClass(profile) + '"></span>'
-  : '<span class="badge">' + icon(fallback) + '</span>';
-const machineBadge = m => machineMark(live.faces().get(m.id), 'badge');
+  ? '<span aria-hidden="true" class="icon-box device-look ' + lookClass(profile) + '"></span>'
+  : '<span class="icon-box">' + icon(fallback) + '</span>';
+const machineBadge = m => machineMark(live.faces().get(m.id), 'icon-box');
 
-const live = liveScreens({ api, esc, icon, button, primary, drawings, sea, getState: () => state, controlNote: () => controlNote(), connectionNote: () => connectionNote() });
+const live = liveScreens({ api, esc, icon, button, primary, drawings, logos, sea, getState: () => state, controlNote: () => controlNote(), connectionNote: () => connectionNote() });
 // Under the shared settings: what only Desktop can change.
 const moreLink = (key, label, image, id = '') => `<button type="button" class="more-link" data-key="${key}" data-id="${esc(id)}">${icon(image)}${label}${icon('chevron-right')}</button>`;
 const settingsLinks = m => !m ? moreLink('defaults', 'Defaults for new machines', 'settings-2') : m.origin?.startsWith('http:') ? moreLink('access', 'Remote control', 'connect', m.id) : '';
@@ -312,7 +312,7 @@ function nearbyButton() {
 }
 function nearbyScreen() {
   const rows = state.hints.map(h => `<button class="choice" data-key="pair-hint" data-id="${esc(h.key)}">
-    <span class="badge">${icon('server')}</span><span><b>${esc(h.address)}</b><small>Ready to pair</small></span>${icon('chevron-right')}</button>`).join('');
+    <span class="icon-box">${icon('server')}</span><span><b>${esc(h.address)}</b><small>Ready to pair</small></span>${icon('chevron-right')}</button>`).join('');
   return wizard('Nearby machines', rows
     ? `<p>Choose the address shown on your server.</p><div class="choices">${rows}</div>`
     : `<p role="status">No installers nearby. Leave the installer running to see it here.</p>`, 'return-pair');
@@ -340,7 +340,7 @@ function computerCard(hero = false) {
       <small>Use Docker to run a new private dashboard. Your existing one stays running.</small>${start}</details>` : ''}`;
   return hero
     ? `<section class="panel hero computer" aria-live="polite"><div>${logo}${body}</div>${scene}</section>`
-    : `<section class="panel computer inline-computer" aria-live="polite"><span class="badge">${icon('laptop')}</span><div>${body}</div></section>`;
+    : `<section class="panel computer inline-computer" aria-live="polite"><span class="icon-box">${icon('laptop')}</span><div>${body}</div></section>`;
 }
 const offlineMessage = 'Can’t reach Shebang Connect. Tubs will keep trying.';
 const retryDashboard = () => button(state.account ? 'discover' : 'refresh', 'Retry now', 'refresh-cw', 'small');
@@ -357,7 +357,7 @@ function fleetConnection() {
   const detail = hidden ? 'Your account is still signed in.' : state.expired ? 'Sign in again to see your machines.' : 'Your connected machines are hidden.';
   const action = hidden ? button('discover', 'Show machines here', 'connect') : button('signIn', 'Sign in with Shebang', 'arrow-up-right');
   return `<section class="panel fleet-connection" aria-label="Shebang Connect">
-    <span class="badge">${icon(state.expired ? 'clock-3' : 'connect')}</span>
+    <span class="icon-box">${icon(state.expired ? 'clock-3' : 'connect')}</span>
     <div role="status"><b>${title}</b><small>${detail}</small></div>${action}
   </section>`;
 }
@@ -663,7 +663,7 @@ function readyScreen() {
     'Ready',
     `<div class="row ok verified">${icon('circle-check')}${esc(m.name)} is set up.</div>
     <p>${m.connectIncomplete ? 'Setup finished locally. Open Fleet → Connect on the machine to finish linking it.' : 'Your server runs on its own. Sign in now or come back through Fleet.'}</p>
-    <div class="inset row"><span class="badge">${icon('key-round')}</span>
+    <div class="inset row"><span class="icon-box">${icon('key-round')}</span>
       <div><b>Use your saved owner password</b>
       <small>If the dashboard is private, the next screen helps you forward it with SSH.</small></div>
     </div>
@@ -753,7 +753,7 @@ function terminals() {
   if (!machine)
     return (
       heading('Terminal') +
-      `<section class="panel terminal-picker empty"><span class="badge">${icon('terminal')}</span>
+      `<section class="panel terminal-picker empty"><span class="icon-box">${icon('terminal')}</span>
       <h2>Choose a machine first</h2><p>Add a machine to open an SSH or tub terminal.</p>${primary('add', 'Add machine', 'plus')}</section>`
     );
   const saved = sshDraft || machine.ssh;
@@ -847,11 +847,11 @@ function syncPanel() {
     <p>Your defaults are saved on this computer.</p>
     ${primary('signIn', 'Sign in again', 'arrow-up-right')}
     ${button('off', 'Turn off sync', '', 'quiet')}`;
-  if (!syncing && direct.size) return `<span class="badge">${icon('network')}</span><h2>Sync your defaults</h2>
+  if (!syncing && direct.size) return `<span class="icon-box">${icon('network')}</span><h2>Sync your defaults</h2>
     <p>Share these four choices with your fleet. Sign-ins and access stay private.</p>
     <div class="stack">${[...direct.values()].map(m => button('get', 'Sync with ' + (m.leader.active || m.name), 'server', '', m.id)).join('')}
     ${account ? button('get', 'Use Shebang Connect', 'connect', 'quiet') : ''}</div>`;
-  if (!syncing) return `<span class="badge">${icon('connect')}</span><h2>Shebang Connect</h2>
+  if (!syncing) return `<span class="icon-box">${icon('connect')}</span><h2>Shebang Connect</h2>
     <p>Sync these four saved choices across computers. Credentials and permissions stay separate.</p>
     ${account ? `<small>${esc(account)}</small>${primary('get', 'Enable sync', 'cloud')}` :
       button('signIn', 'Sign in with Shebang', 'arrow-up-right')}`;
@@ -919,18 +919,18 @@ function account() {
   const here = state.machines.find(m => m.here && m.origin && (!m.owned || state.computer?.stage === 'running'));
   return (
     heading('Connect') +
-    `<div class="columns"><section class="panel"><span class="badge">${icon('connect')}</span>
+    `<div class="columns"><section class="panel"><span class="icon-box">${icon('connect')}</span>
     <h2>${esc(state.account || 'Shebang Connect')}</h2>
     <p>${state.account ? (state.remembered ? 'Signed in on this computer.' : 'Signed in for this session.') : state.keychainPaused ? 'Your saved sign-in is locked.' : state.expired ? 'Session expired. Sign in again to see your machines.' : state.restoring ? (state.unavailable ? restoreMessage : 'Checking your sign-in…') : 'Sign in to manage your linked machines, including files and terminals wherever remote control is on.'}</p>
     <div class="actions">${state.keychainPaused ? retryKeychain() : ''}
       ${state.account ? button('signOut', 'Sign out', 'log-out') : button('signIn', 'Sign in with Shebang', 'arrow-up-right', state.keychainPaused ? 'quiet' : 'primary')}</div></section>
-    <section class="panel"><span class="badge">${icon(state.unavailable && !state.keychainPaused ? 'cloud-off' : 'server')}</span><h2>Your machines</h2>
+    <section class="panel"><span class="icon-box">${icon(state.unavailable && !state.keychainPaused ? 'cloud-off' : 'server')}</span><h2>Your machines</h2>
     <p role="status">${state.unavailable && !state.restoring ? offlineMessage : state.remote ? 'Your machines appear in Fleet automatically.' : state.account ? 'Connected machines are hidden on this computer.' : 'Desktop connects directly when it can. Shebang Connect can read traffic it relays.'}</p>
     ${state.account ? `<div class="remote-control"><span>Show machines here</span>${toggle(state.remote ? 'disconnect' : 'discover', state.remote, 'Show remote machines here')}</div>` : ''}
     <div class="actions">${state.unavailable && !state.keychainPaused ? retryDashboard() : button('portal', 'Open in browser', 'arrow-up-right', 'small')}</div>
     ${here ? button('access', 'This computer', 'laptop', 'small', here.id) : '<small>To turn off remote control for a machine, go to Machines → ⋯ → Remote control.</small>'}</section></div>
     ${state.nearbyEnabled === undefined ? '' : `<section class="panel row discovery">
-    <span class="badge">${icon('radio')}</span>
+    <span class="icon-box">${icon('radio')}</span>
     <div><b>Nearby machines</b><small>Offer to pair when an installer is waiting on this network.</small></div>
     ${toggle('nearby-mode', state.nearbyEnabled, 'Nearby machines')}</section>`}`
   );

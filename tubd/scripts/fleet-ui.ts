@@ -4,6 +4,7 @@
 // with: its type, frame, buttons, overview, water and icons.
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { remains, threshold } from '../web/dots.js';
 
 const web = new URL('../web/', import.meta.url);
 const read = (name: string) => readFileSync(new URL(name, web));
@@ -24,7 +25,7 @@ function section(css: string, start: string, stop: string) {
 export function fleetUI(lucide = path.join(import.meta.dirname, '../node_modules/lucide-static')) {
   const files = new Map<string, string | Buffer>();
   for (const name of readdirSync(new URL('fleet/', web)).filter(f => /\.(js|css)$/.test(f)).sort()) files.set('fleet/' + name, read('fleet/' + name));
-  for (const name of ['pressure.js', 'tide.js', 'tubbie.js']) files.set(name, read(name));
+  for (const name of ['pressure.js', 'tide.js', 'tubbie.js', 'tub-look.js', 'logos.js', 'rule-names.js']) files.set(name, read(name));
   for (const name of ['brands/sailor-hat.svg', 'brands/dots-12.svg', 'brands/dots-25.svg', 'brands/dots-50.svg', 'brands/dots-75.svg',
     'fonts/Archivo-latin.woff2', 'fonts/OFL.txt']) files.set(path.basename(name), read(name));
   for (const name of ICONS) files.set(name + '.svg', readFileSync(path.join(lucide, 'icons', name + '.svg')));
@@ -39,22 +40,44 @@ export function fleetUI(lucide = path.join(import.meta.dirname, '../node_modules
   for (const file of readdirSync(path.join(lucide, 'icons')).filter(f => f.endsWith('.svg')).sort())
     drawings[file.slice(0, -4)] = readFileSync(path.join(lucide, 'icons', file), 'utf8')
       .replace(/^[\s\S]*?<svg[^>]*>|<\/svg>\s*$/g, '').replace(/>\s+</g, '><').trim();
-  files.set('drawings.js', 'export const drawings = ' + JSON.stringify(drawings) + ';\n');
+  // And the logos of the apps Tubs knows.
+  const logos = readdirSync(new URL('template-icons/', web)).filter(f => f.endsWith('.png')).sort();
+  for (const name of logos) files.set('template-icons/' + name, read('template-icons/' + name));
+  files.set('drawings.js', 'export const drawings = ' + JSON.stringify(drawings) + ';\nexport const logos = ' + JSON.stringify(logos.map(f => f.slice(0, -4))) + ';\n');
 
   const style = words('style.css'), tide = words('tide.css');
   // The grain of the panels, as a file. Neither app allows data: images.
   const grain = tide.match(/url\("data:image\/svg\+xml,([^"]+)"\)/);
   if (!grain) throw Error('Check the grain in tide.css');
   files.set('grain.svg', decodeURIComponent(grain[1]!));
+  // The dots a stopped tub breaks up into. The dashboard draws them on a canvas.
+  files.set('gone.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" shape-rendering="crispEdges"><path d="' +
+    Array.from({ length: 24 * 24 }, (_, i) => [i % 24, Math.floor(i / 24)] as const).filter(([x, y]) => remains(x / 24, y / 24) > threshold(x, y))
+      .map(([x, y]) => `M${x * 2} ${y * 2}h2v2h-2z`).join('') + '"/></svg>\n');
   files.set('tubs.css', [
-    section(style, '@font-face', '.icon-loader').replace('/fonts/', ''),
+    section(style, '@font-face', '.muted {').replace('/fonts/', ''),
+    section(style, '[data-tone="ok"]', '.disc {'),
     section(style, '.btn {', '.btn[aria-busy='),
+    // A tub: its icon and state, its tile and what the page says of them all.
+    section(style, '.mark {', '.mark-btn {'),
+    section(style, '.tally {', '/* ---- One tub'),
+    section(style, '.pending {', '@keyframes breathe'),
+    section(style, '.tile[data-tone="busy"]', '\n\n'),
+    section(style, '.hidden-tubs {', '\n\n'),
+    section(style, '.brand-s {', '\n\n').replace('/brands/', ''),
+    section(style, '.fleet-logo {', '\n'),
+    section(style, 'input.switch {', 'input.switch:focus-visible'),
+    section(tide, '.workspace .fleet-head {', '.workspace .tiles.fleet {'),
+    section(tide, '.workspace .btn-icon,', '.tub-banner .back {'),
+    section(tide, ':is(.tile, tr, .quick-tub):is(', '/* A folder kept open').replace("[style*='--gone']", '').replace('var(--gone) 0 0 / 100% 100%', 'url(gone.svg) 0 100% / 48px 48px'),
+    section(tide, '.workspace .tiles.fleet {\n  grid-template-columns', '\ndialog.usage-history {'),
     section(tide, '.workspace {', '\n.overview {'),
     section(tide, '  .wordmark {', '  .round,').replace('/brands/', ''),
     // The overview itself, with its sea, reading, resource cards and services.
     (section(tide, '@scope (.tide) {', '\n}\n') + '\n}\n').replace(grain[0], 'url(grain.svg)').replaceAll('/brands/', ''),
     section(tide, '.service-total {', '.tide-summary {').replaceAll('/brands/', ''),
     section(tide, '/* ==== Light', '/* ---- Settings: a menu'),
-  ].join('\n'));
+    // A switch is a button here: one for many machines can rest in between.
+  ].join('\n').replaceAll('input.switch:checked', '.switch:is(:checked, [aria-checked=true])').replaceAll('input.switch', '.switch'));
   return files;
 }

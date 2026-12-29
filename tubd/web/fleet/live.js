@@ -1,7 +1,7 @@
 import { morph } from './morph.js';
-import { appMarks, machineMark } from './marks.js';
-import { isUp, looks as facesOf, readable, together } from './readings.js';
-import { overviewScreen, tubCount } from './overview.js';
+import { appMarks, machineMark, statusOf, whereOf } from './marks.js';
+import { looks as facesOf, readable, together } from './readings.js';
+import { overviewScreen } from './overview.js';
 
 // The native screens: an overview and the tubs of the whole fleet or of one
 // machine, and a page per tub. The main process picks the route and sends
@@ -37,13 +37,15 @@ export function ceiling(max, floor) {
 }
 const percent = n => (n < 10 ? Math.round(n * 10) / 10 : Math.round(n)) + '%';
 
-export function liveScreens({ api, esc, icon, button, primary, getState, controlNote, connectionNote, drawings, sea }) {
+export function liveScreens({ api, esc, icon, button, primary, getState, controlNote, connectionNote, drawings, logos, sea }) {
   // `scope` is what the switcher at the top left says: every machine or one.
   let page, scope = 'fleet', name, range = '1h', service, problem, follow = true, filter = '', sheet;
   let logs = {}, absent = false;
   const views = new Map(), charts = new Map(), working = new Map(), routes = new Map(), lastSeen = new Map();
   const $ = s => document.querySelector(s);
-  const appMark = appMarks(drawings);
+  const { appMark, glyph } = appMarks(drawings, logos);
+  // Machines whose put-away tubs are on show.
+  const unfolded = new Set();
   const overview = overviewScreen({ esc, icon, button, bytes, ago, uptime, appMark, sea });
   const machineOf = id => getState().machines.find(m => m.id === id);
   const machine = () => machineOf(scope);
@@ -148,8 +150,7 @@ export function liveScreens({ api, esc, icon, button, primary, getState, control
   function appState(app, id = scope) {
     if (app.current === false) return '<span class="app-state" data-state="stopped">Last known · ' + esc(words[app.state]) + '</span>';
     const op = working.get(id + '/' + app.name);
-    const state = op ? 'busy' : app.state;
-    const label = op ? doing[op.op] : app.state === 'busy' && app.busy ? app.busy : words[app.state];
+    const state = op ? 'busy' : app.state, { label } = statusOf({ ...app, doing: op && doing[op.op] });
     return `<span class="app-state" data-state="${state}"><i aria-hidden="true"></i>${esc(label)}</span>`;
   }
 
@@ -223,30 +224,43 @@ export function liveScreens({ api, esc, icon, button, primary, getState, control
   function tubsPage() {
     if (scope !== 'fleet' && !machine()) return missing('This machine is no longer in your fleet.');
     const all = together(rows()), face = faces(), many = scope === 'fleet';
+    // By name, so that a tub stays under the pointer when it stops.
+    const byName = (a, b) => a.name.localeCompare(b.name);
     const terms = filter.trim().toLowerCase();
-    const tile = a => {
-      const host = a.url && new URL(a.url).host, id = a.m.id + '/' + a.name;
-      return `<div class="app-tile" data-part="${esc(id)}"${a.current ? '' : ' data-away'}>
-        <button type="button" class="app-open" data-key="open" data-id="${esc(id)}" aria-label="${esc(a.name)}, ${a.current ? '' : 'last known '}${words[a.state]}${many ? ', on ' + esc(a.m.name) : ''}">
-          ${appMark(a.current ? a : { ...a, state: 'stopped' })}<span><b>${esc(a.name)}</b>${appState(a, a.m.id)}</span></button>
-        ${host && a.current && a.state !== 'stopped' ? `<button type="button" class="app-visit" data-key="live-link" data-id="${esc(a.m.id + ' ' + a.url)}" title="Open ${esc(host)}"
-          aria-label="Open ${esc(host)} in your browser">${icon('arrow-up-right')}</button>` : ''}</div>`;
+    const tile = r => a => {
+      const id = a.m.id + '/' + a.name, op = working.get(id), known = a.current ? { ...a, doing: op && doing[op.op] } : { ...a, state: 'stopped' };
+      const status = statusOf(known), busy = status.tone === 'busy', off = a.state === 'stopped', where = whereOf(a);
+      const says = !a.current ? '<span class="tile-state">Last known · ' + esc(words[a.state]) + '</span>'
+        : status.tone === 'ok' ? `<span class="tile-where"${where.title ? ` title="${esc(where.title)}"` : ''}>${glyph(where.icon)}<b>${esc(where.text)}</b></span>`
+        : `<span class="tile-state">${busy ? `<span class="pending" role="status">${glyph('loader-circle', 'icon-loader')}<span class="shimmer">${esc(status.label)}</span></span>` : esc(status.label)}</span>`;
+      const act = (key, id, label, image) => `<button type="button" class="btn btn-icon btn-quiet" data-key="${key}" data-id="${esc(id)}" title="${label}" aria-label="${label} ${esc(a.name)}">${glyph(image)}</button>`;
+      const able = a.current && !busy && ['live', 'limited'].includes(r.status);
+      return `<article class="tile" data-part="${esc(id)}" data-tone="${status.tone}">${appMark(known)}
+        <div class="tile-main"><button type="button" class="tile-name" data-key="open" data-id="${esc(id)}" aria-label="${esc(a.name)}, ${a.current ? esc(status.label) : 'last known ' + esc(words[a.state])}${many ? ', on ' + esc(a.m.name) : ''}">${esc(a.name)}</button>${says}</div>
+        <div class="tile-actions">${able && a.url && !off ? act('live-link', a.m.id + ' ' + a.url, 'Open', 'external-link') : ''}${able ? off ? act('live-start', id, 'Start', 'play') : act('live-stop', id, 'Stop', 'stop') : ''}</div></article>`;
     };
+    const tiles = (r, tubs) => `<div class="tiles fleet">${tubs.map(tile(r)).join('')}</div>`;
     const groups = all.machines.map(r => {
-      const own = all.apps.filter(a => a.m.id === r.m.id), found = own.filter(a => a.name.includes(terms)), now = describe(r);
-      if (many && terms && !found.length) return '';
-      const known = r.view?.apps || r.m.tubs;
-      const issues = own.filter(a => ['problem', 'partial'].includes(a.state)).length;
-      const summary = issues ? issues + (issues === 1 ? ' needs attention' : ' need attention') : own.filter(isUp).length + ' of ' + own.length + ' running';
-      const grid = !known ? (['off', 'warn'].includes(now.tone) && now.text !== 'Connecting…' ? '' : `<div class="app-grid" aria-hidden="true">${'<div class="app-tile skeleton"></div>'.repeat(3)}</div>`)
-        : !own.length ? many ? '<small>No tubs here yet.</small>' : `<div class="panel live-empty">${icon('boxes')}<b>No tubs yet</b></div>`
-        : !found.length ? '<small role="status">No tub with that name.</small>' : `<div class="app-grid">${found.map(tile).join('')}</div>`;
+      const mine = a => a.m.id === r.m.id && a.name.includes(terms), now = describe(r), known = r.view?.apps || r.m.tubs;
+      const found = all.tubs.filter(mine).sort(byName), aside = all.apps.filter(a => mine(a) && !all.tubs.includes(a)).sort(byName);
+      if (many && terms && !found.length && !aside.length) return '';
+      const grid = !known ? (['off', 'warn'].includes(now.tone) && now.text !== 'Connecting…' ? '' : `<div class="tiles fleet" aria-hidden="true">${'<div class="tile tile-skel skeleton"></div>'.repeat(3)}</div>`)
+        : !all.apps.some(a => a.m.id === r.m.id) ? many ? '<small>No tubs here yet.</small>' : `<div class="panel live-empty">${icon('boxes')}<b>No tubs yet</b></div>`
+        : found.length ? tiles(r, found) : aside.length ? '' : '<small role="status">No tub with that name.</small>';
+      // A search looks among the ones put away too.
+      const away = aside.length ? `<details class="hidden-tubs" data-machine="${esc(r.m.id)}" data-part="aside"${terms || unfolded.has(r.m.id) ? ' open' : ''}>
+        <summary>${glyph('eye-off')}<span>Hidden</span><span class="fold-count">${aside.length}</span>${glyph('chevron-right', 'icon-chevron')}</summary>${tiles(r, aside)}</details>` : '';
       return `<section class="group" data-part="group-${esc(r.m.id)}" aria-label="${esc(r.m.name)}">${many ? `<button type="button" class="group-head" data-key="scope" data-id="${esc(r.m.id)}" title="View ${esc(r.m.name)}">
-        ${machineMark(face.get(r.m.id))}<b>${esc(r.m.name)}</b><small>${r.current && known ? summary : esc(now.text)}</small>${icon('chevron-right')}</button>` : ''}${grid}</section>`;
+        ${machineMark(face.get(r.m.id))}<b>${esc(r.m.name)}</b>${r.current && known ? '' : `<small>${esc(now.text)}</small>`}${icon('chevron-right')}</button>` : ''}${grid}${away}</section>`;
     }).join('');
+    // How they are doing together, the most urgent first.
+    const tones = all.tubs.map(a => !a.current ? 'away' : working.has(a.m.id + '/' + a.name) ? 'busy' : statusOf(a).tone), count = tone => tones.filter(t => t === tone).length;
+    const tally = [['warn', 'triangle-alert', count('warn') === 1 ? 'needs attention' : 'need attention'], ['busy', 'loader-circle', 'under way'], ['ok', 'check', 'running'],
+      ['off', 'stop', 'stopped'], ['away', 'cloud-off', 'out of reach']].filter(([tone]) => count(tone))
+      .map(([tone, image, word]) => `<span data-part="${tone}" data-tone="${tone === 'away' ? 'off' : tone}">${glyph(image, tone === 'busy' ? 'icon-loader' : '')}${count(tone)} ${word}</span>`).join('');
     return `<div class="live tubs-page" data-part="tubs-${esc(scope)}" data-route="${via()}">
-      <header class="page-head"><h1>Tubs</h1>${all.listed ? `<small>${tubCount(all)}</small>` : ''}<div class="actions">
-        ${all.apps.length > 6 ? '<input type="search" id="find-app" placeholder="Find a tub" aria-label="Find a tub" autocomplete="off">' : ''}</div></header>
+      <header class="page-head fleet-head"><div><h1 class="fleet-logo" aria-label="Tubs">tub<span class="brand-s">s</span></h1><div class="tally">${all.listed ? tally : ''}</div></div>
+        ${all.apps.length > 6 ? '<div class="row"><input type="search" id="find-app" placeholder="Find a tub" aria-label="Find a tub" autocomplete="off"></div>' : ''}</header>
       ${notes()}<div class="groups">${groups || '<small role="status">No tub with that name.</small>'}</div></div>`;
   }
 
@@ -274,7 +288,7 @@ export function liveScreens({ api, esc, icon, button, primary, getState, control
     return `<div class="live app-page" data-route="${via()}" data-part="app-${esc(id)}">
       <header class="panel app-hero" data-part="hero">
         <button type="button" class="round" data-key="go-back" aria-label="Back" title="Back">${icon('arrow-left')}</button>
-        ${appMark(a, undefined, 'big')}
+        ${appMark({ ...a, doing: op && doing[op.op] }, { size: 'big' })}
         <div class="live-title"><h1>${esc(a.name)}</h1><small>${a.unknown ? '<span class="app-state" data-state="busy"><i aria-hidden="true"></i>Connecting…</span>' : appState(a)}
           <button type="button" class="on-machine" data-key="scope" data-id="${esc(m.id)}" title="View ${esc(m.name)}">${machineMark(faces().get(m.id))}${esc(m.name)}</button>
           ${host ? `<button type="button" class="host-link" data-key="live-link" data-id="${link(a.url)}">${esc(host)}</button>` : ''}</small></div>
@@ -360,6 +374,11 @@ export function liveScreens({ api, esc, icon, button, primary, getState, control
   document.addEventListener('input', (/** @type {any} */ event) => {
     if (event.target.id === 'find-app') { filter = event.target.value; patch(); }
   });
+  document.addEventListener('toggle', (/** @type {any} */ event) => {
+    const id = event.target.dataset?.machine;
+    // During a search everything found is on show, whatever was unfolded.
+    if (id && !filter.trim()) unfolded[event.target.open ? 'add' : 'delete'](id);
+  }, true);
   document.addEventListener('change', (/** @type {any} */ event) => {
     if (event.target.id !== 'log-service') return;
     service = event.target.value || undefined;

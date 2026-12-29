@@ -70,9 +70,12 @@ export function together(rows) {
     const [up, bad, total] = a.parts ?? [a.state === 'running' ? 1 : 0, a.state === 'problem' ? 1 : 0, 1];
     parts.up += up; parts.bad += bad; parts.total += total;
   }
+  // What the pages list. A tub its owner put away comes back when it needs
+  // attention, as on its own dashboard.
+  const tubs = apps.filter(a => !a.aside || ['problem', 'partial'].includes(a.state));
   const events = machines.flatMap(({ m, view }) => (view?.activity ?? []).map(e => ({ ...e, m }))).sort((a, b) => b.at - a.at);
-  return { machines, peak: worst?.peak, busiest: worst?.m, cpu, memory, disk, apps, parts, events,
-    listed: machines.some(r => r.view?.apps || r.m.tubs), running: apps.filter(a => a.current && isUp(a)).length,
+  return { machines, peak: worst?.peak, busiest: worst?.m, cpu, memory, disk, apps, tubs, parts, events,
+    listed: machines.some(r => r.view?.apps || r.m.tubs), running: tubs.filter(a => a.current && isUp(a)).length,
     reporting: machines.filter(r => r.current && (r.view || r.m.tubs)).length };
 }
 

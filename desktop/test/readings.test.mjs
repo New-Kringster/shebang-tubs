@@ -91,3 +91,13 @@ test('a machine opens its own dashboard whenever that can be reached or signed i
   assert(!opens(own));
   assert(!opens({ ...own, status: 'Sign in', access: 'signin' }, { stage: 'running' }));
 });
+
+test('a tub its owner put away counts and shows only when it needs attention', () => {
+  const m = { id: 'one', name: 'one', access: 'full' };
+  const app = (name, state, more) => ({ name, state, parts: [state === 'running' ? 1 : 0, state === 'problem' ? 1 : 0, 1], ...more });
+  const all = together([{ m, status: 'live', view: { apps: [app('notes', 'running'), app('proxy', 'running', { aside: true }), app('mail', 'problem', { aside: true })] } }]);
+  assert.deepEqual(all.tubs.map(a => a.name), ['mail', 'notes']);
+  assert.equal(all.running, 1);
+  assert.equal(all.apps.length, 3, 'it still counts for what the machine uses');
+  assert.equal(all.parts.total, 3);
+});

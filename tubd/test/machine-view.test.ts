@@ -56,6 +56,17 @@ test('a machine view carries load, drawings, service counts and hours', async ()
   assert.equal((await ask([], { icon: '../secret.svg' })).apps[0].icon, undefined);
 });
 
+test('a machine view says which logo an app has, where it answers and whether its owner put it away', async () => {
+  const query = viewQuery({ view: 'machine' })!;
+  const [notes, home, core, odd] = (await buildView(query, async p => p === 'tubs' ? [tub({ app: 'jellyfin', tags: ['starred'] }),
+    tub({ name: 'home', publicUrl: undefined, tags: ['hidden'] }), tub({ name: 'base', external: [{ url: 'https://base.example.com' }], publicUrl: undefined, tags: ['core'] }),
+    tub({ name: 'odd', app: '../../secret', tags: 'hidden' })] : Promise.reject(new Error('Too old'))) as any).apps;
+  assert.deepEqual([notes.logo, notes.lan, notes.aside], ['jellyfin', undefined, undefined]);
+  assert.deepEqual([home.url, home.lan, home.aside], ['http://192.0.2.4:20001/', true, true], 'Only on its own network');
+  assert.deepEqual([core.lan, core.aside], [undefined, true]);
+  assert.deepEqual([odd.logo, odd.aside], [undefined, undefined]);
+});
+
 test('an app that crashed needs attention, and one that was stopped does not', async () => {
   const state = async (exitCode: number) => ((await buildView(viewQuery({ view: 'machine' })!, async p => {
     if (p !== 'tubs') throw new Error('Too old');
