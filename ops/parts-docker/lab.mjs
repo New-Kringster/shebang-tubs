@@ -205,7 +205,7 @@ async function throughUpdates(instance, { first, second, next }) {
     await until('mesh-a is being restarted', 120, async () => (await instance.api('GET', '/v1/updates')).restarts.tub === 'mesh-a', 20);
     await docker('kill', instance.core);
     const { approved } = JSON.parse(await readFile(`${instance.dir}/.tubd/holds.json`, 'utf8'));
-    assert.deepEqual(approved, { gateway: ['mesh-a'] }, 'it was not killed half way');
+    assert.deepEqual(approved, { gateway: { tubs: ['mesh-a'], to: [newGateway] } }, 'it was not killed half way');
     for (const name of before.keys()) if (name.startsWith(`${instance.prefix}mesh-b-`)) await docker('unpause', name);
     visitors.step('the core is down');
     await wait(5000);
