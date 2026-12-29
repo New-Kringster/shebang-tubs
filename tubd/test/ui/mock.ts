@@ -704,9 +704,11 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     { id: 'cdn', title: 'CDN & Functions', about: 'Public links for files, pages and small functions', losing: '6 links', without: 'will stop working, even in apps, but you’ll keep your files.' },
     { id: 'alerts', title: 'Alerts', about: 'Get notified when something goes wrong with your apps or server', losing: '2 channels', without: 'and your settings will stay saved, but you’ll stop getting alerts, even in the phone app.' },
     { id: 'registries', title: 'Private registry access', about: 'Use saved logins to download private images for your apps', losing: '2 logins', without: 'will stay saved, but apps that need to download private images won’t deploy or update.' },
+    { id: 'offsite', title: 'Off-site copies', about: 'Save a copy of every snapshot in your own S3 bucket', ownSwitch: true, losing: undefined, without: undefined },
   ].map(({ losing, without, ...f }) => {
-    const on = featureOn.get(`${mode} ${f.id}`) ?? !(f.id === 'cdn' && mode.startsWith('cdn-off')), failed = on && f.id === 'cdn' && mode === 'cdn-failed';
-    return { ...f, on, state: failed ? 'failed' : on ? 'on' : 'off', ...(failed ? { reason: 'Port 7072 is already in use.' } : {}), ...(on && !failed && mode !== 'empty' ? { losing, without } : {}) };
+    const on = featureOn.get(`${mode} ${f.id}`) ?? !mode.startsWith(f.id + '-off');
+    const reason = !on ? undefined : f.id === 'cdn' && mode === 'cdn-failed' ? 'Port 7072 is already in use.' : f.id === 'offsite' && mode === 'offsite-failed' ? 'The off-site settings can’t be read (.tubd/offsite.json).' : undefined;
+    return { ...f, on, state: reason ? 'failed' : on ? 'on' : 'off', ...(reason ? { reason } : {}), ...(on && !reason && losing && mode !== 'empty' ? { losing, without } : {}) };
   });
   /** What an agent asked the owner for, per ask-… state, until the page is opened again. */
   const asks = new Map<string, Record<string, unknown> & { results: unknown[] }>();
@@ -889,7 +891,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         kind: 'owner', username: 'sam@example.com', shebangEmail: 'sam@example.com', methods: { password: false, sherlock: true },
       });
       if (p === '/v1/session' && ownerState(mode)) return json(200, ownerState(mode)!.session);
-      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, modules: Object.fromEntries(features(mode).map((f) => [f.id, f.state])) });
+      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, modules: Object.fromEntries(features(mode).filter((f) => !f.ownSwitch || f.state !== 'on').map((f) => [f.id, f.state])) });
       if (p === '/v1/instance' && req.method === 'PUT') {
         const b = await body();
         if (b.name === 'www') return json(409, { error: 'www is reserved; choose another name' });
@@ -1420,6 +1422,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const t = b.templates.find((x) => x.slug === tplOne[1]);
         return t ? json(200, t) : json(404, { error: `no template ${tplOne[1]}` });
       }
+      if (p.startsWith('/v1/offsite') && features(mode).at(-1)!.state !== 'on') return json(409, { error: mode === 'offsite-failed' ? 'Off-site copies isn’t running. The off-site settings can’t be read (.tubd/offsite.json).' : 'Off-site copies is off. Turn it on in Settings or with module.set.' });
       if (p === '/v1/offsite/copies' && req.method === 'GET') {
         const mine = snapshots(u.searchParams.get('tub') ?? 'notes').snapshots.slice(1).map((x) => ({ tub: 'notes', id: x.id, key: `tubs/notes/${x.id}.zip.enc`, bytes: x.bytes, at: x.at, encrypted: true }));
         return json(200, [...mine, { tub: 'notes', id: '20261101T020000000Z-77aa', key: 'tubs/notes/20261101T020000000Z-77aa.zip.enc', bytes: 14_800_000, at: ago(26 * 86_400_000), encrypted: true }]);

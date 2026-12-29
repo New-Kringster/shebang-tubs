@@ -71,7 +71,6 @@ import type { Checks } from './check.ts';
 import type { TubAnalytics } from './analytics.ts';
 import { MOBILE_PREFIX, mobileRoute } from './mobile-api.ts';
 import type { AlertDesk } from './alert-desk.ts';
-import type { Offsite } from './offsite.ts';
 import { allowed, DEFAULT_GRANT, type Caller } from './access.ts';
 import { registry } from './actions/catalog/index.ts';
 import { fill, isReply, sensitiveFor, type Action, type CallCtx, type Reply } from './actions/registry.ts';
@@ -88,7 +87,7 @@ export type Store = Pick<
   TubStore,
   | 'list' | 'get' | 'deploy' | 'export' | 'start' | 'stop' | 'logs' | 'remove'
   | 'redeploy' | 'createHook' | 'deleteHook' | 'runHook'
-  | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'moveAddress' | 'pauseAddress' | 'pauseTub' | 'setRedirect' | 'setGate' | 'clearGate' | 'setMaintenance' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'sharedKeys' | 'setSharedKey' | 'removeSharedKey' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel' | 'setMainDomain'
+  | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'moveAddress' | 'pauseAddress' | 'pauseTub' | 'setRedirect' | 'setGate' | 'clearGate' | 'setMaintenance' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'sharedKeys' | 'setSharedKey' | 'removeSharedKey' | 'tasks' | 'runTask' | 'setTask' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel' | 'setMainDomain'
   | 'authProviders' | 'updateAuthProviders' | 'pauseTunnel' | 'tunnelConnect' | 'tunnelConnectFinish' | 'tunnelLogin'
   | 'clerkClaim' | 'testLogin' | 'servicesConsent' | 'setServicesConsent' | 'setHostedService'
   | 'setup' | 'setups' | 'answerSetup' | 'setupLater'
@@ -160,8 +159,6 @@ export interface HandlerDeps {
   analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic' | 'totals'>;
   /** The recent alerts, for the phone app. */
   alerts?: Pick<AlertDesk, 'recent'>;
-  /** Off-site storage for snapshots: its settings and a test. */
-  offsite?: Pick<Offsite, 'get' | 'set' | 'test'>;
   /** This instance as its own mesh head: the machines' routes, and its hub for the owner's actions. */
   meshHead?: Pick<MeshHead, 'hub' | 'machines'>;
 }

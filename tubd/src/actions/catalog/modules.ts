@@ -8,7 +8,7 @@ const NONE = 'this tubd has no features to turn on or off';
 export const moduleSwitches: Action[] = [
   action({
     id: 'module.list', method: 'GET', path: '/v1/modules', group: 'owner',
-    title: 'List features', doc: 'Lists features you can turn on or off while the rest of Tubs keeps running. Returns [{id, title, about, on, state, reason?, losing?, without?}]. on is the requested setting. state is off, starting, on, stopping or failed. reason explains a failure. losing and without together say what happens if you turn the feature off.',
+    title: 'List features', doc: 'Lists features you can turn on or off while the rest of Tubs keeps running. Returns [{id, title, about, ownSwitch?, on, state, reason?, losing?, without?}]. on is the requested setting. state is off, starting, on, stopping or failed. reason explains a failure. ownSwitch means the feature also has its own switch on its own settings page. losing and without together say what happens if you turn the feature off.',
     input: {}, run: (_i, _c, d) => need(d.modules, NONE).list(),
   }),
   action({

@@ -233,16 +233,6 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `slug` (string, path): the template
 
-### `GET /v1/offsite`
-
-`offsite.get`: Where snapshots are copied off-site (an S3-compatible bucket): {on, endpoint, region, bucket, prefix, accessKeyId, secretAccessKey (whether set), encrypted, keep, last}. Each snapshot, once taken, is copied there; the newest keep per tub stay.
-
-### `GET /v1/offsite/copies`
-
-`offsite.list`: The snapshot copies in the bucket, newest first: [{tub, id, key, bytes, at, encrypted}], for one tub or every one (also tubs no longer here).
-
-- `tub` (string, query, optional): only this tub's
-
 ### `GET /v1/keys`
 
 `keys.list`: Keys kept once for every tub (an OpenAI or Stripe key, an SMTP password), never with their values: {keys: [{key, about?, length, setAt, setBy?, tubs}], wanted: [{key, tubs, about?}]}. tubs: the tubs whose .env holds that value. wanted: keys tubs' tub.yaml needs that neither their .env nor the shared keys have: ask the owner for those once and keys.set them.
@@ -481,6 +471,16 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 ### `GET /v1/registries`
 
 `registries.list`: The private registries tubd signs in to before pulling images: each host and user, never the password.
+
+### `GET /v1/offsite`
+
+`offsite.get`: Where snapshots are copied off-site (an S3-compatible bucket): {on, endpoint, region, bucket, prefix, accessKeyId, secretAccessKey (whether set), encrypted, keep, last}. Each snapshot, once taken, is copied there; the newest keep per tub stay.
+
+### `GET /v1/offsite/copies`
+
+`offsite.list`: The snapshot copies in the bucket, newest first: [{tub, id, key, bytes, at, encrypted}], for one tub or every one (also tubs no longer here).
+
+- `tub` (string, query, optional): only this tub's
 
 ## Apps (`apps`)
 
@@ -881,13 +881,6 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `id` (string, path): the snapshot
 - `code` (boolean, body, optional): the code it ran too
 
-### `POST /v1/tubs/:name/offsite/:id/pull`
-
-`tub.offsite.pull`: Copies an off-site copy (offsite.list) back as one of the tub's snapshots; restore it with tub.snapshot.restore. Decrypts it with the passphrase set now.
-
-- `name` (string, path): the tub
-- `id` (string, path): the copy's id
-
 ### `GET /v1/tubs/:name/snapshots/:id/download`
 
 `tub.snapshot.download` (sensitive): The snapshot's zip (data and .env).
@@ -974,6 +967,13 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `fresh` (boolean, body, optional): with signedIn: a new test user instead of the last one
 - `start` (string, body, optional): with signedIn: the path that starts sign-in (default tub.yaml auth.login or /)
 - `shots` (boolean, body, optional): add a screenshot of each page at both widths
+
+### `POST /v1/tubs/:name/offsite/:id/pull`
+
+`tub.offsite.pull`: Copies an off-site copy (offsite.list) back as one of the tub's snapshots; restore it with tub.snapshot.restore. Decrypts it with the passphrase set now.
+
+- `name` (string, path): the tub
+- `id` (string, path): the copy's id
 
 ## Builds and previews (`builds`)
 
@@ -1407,28 +1407,6 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 - `rules` (any, body): the rules, a list
 
-### `PUT /v1/offsite`
-
-`offsite.set`: Sets where snapshots are copied: endpoint (https://s3.<region>.amazonaws.com, https://<account>.r2.cloudflarestorage.com, a MinIO URL), region (auto for R2), bucket, prefix (default tubs), accessKeyId, secretAccessKey, passphrase (encrypts each copy; keep it somewhere else too, as a copy can't be read without it), keep (copies per tub, default 30) and on. Fields left out keep their value. Run offsite.test after, then offsite.sync to copy the snapshots there now.
-
-- `on` (boolean, body, optional): copy each new snapshot
-- `endpoint` (string, body, optional): the storage's URL
-- `region` (string, body, optional): the bucket's region; auto for R2
-- `bucket` (string, body, optional): the bucket
-- `prefix` (string, body, optional): the folder in the bucket
-- `accessKeyId` (string, body, optional): the access key id
-- `secretAccessKey` (string, body, optional): the secret key; never shown again
-- `passphrase` (string, body, optional): encrypts the copies; empty: plain zips
-- `keep` (integer, body, optional): copies kept per tub
-
-### `POST /v1/offsite/test`
-
-`offsite.test`: Writes, reads back and deletes a small object in the bucket: {ok, ms}, or why it failed.
-
-### `POST /v1/offsite/sync`
-
-`offsite.sync`: Copies every snapshot not off-site yet, and waits: {copied: ["tub/id"]}.
-
 ### `PUT /v1/keys/:key`
 
 `keys.set`: Keeps a key for every tub that needs it: a tub gets it in .env when its tub.yaml needs lists the name and its .env has no value of its own (at once for tubs already deployed, and at every deploy). Replacing a key replaces it in every tub that had the old value, recreating their running services. The value is never shown again. Answers {key, about?, length, setAt, replaced, tubs: [{name, applied?, error?}]}.
@@ -1606,6 +1584,28 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 `registries.remove`: tubd stops signing in to the registry; images already pulled stay.
 
 - `host` (string, path): the registry, as registries.list shows it
+
+### `PUT /v1/offsite`
+
+`offsite.set`: Sets where snapshots are copied: endpoint (https://s3.<region>.amazonaws.com, https://<account>.r2.cloudflarestorage.com, a MinIO URL), region (auto for R2), bucket, prefix (default tubs), accessKeyId, secretAccessKey, passphrase (encrypts each copy; keep it somewhere else too, as a copy can't be read without it), keep (copies per tub, default 30) and on. Fields left out keep their value. Run offsite.test after, then offsite.sync to copy the snapshots there now.
+
+- `on` (boolean, body, optional): copy each new snapshot
+- `endpoint` (string, body, optional): the storage's URL
+- `region` (string, body, optional): the bucket's region; auto for R2
+- `bucket` (string, body, optional): the bucket
+- `prefix` (string, body, optional): the folder in the bucket
+- `accessKeyId` (string, body, optional): the access key id
+- `secretAccessKey` (string, body, optional): the secret key; never shown again
+- `passphrase` (string, body, optional): encrypts the copies; empty: plain zips
+- `keep` (integer, body, optional): copies kept per tub
+
+### `POST /v1/offsite/test`
+
+`offsite.test`: Writes, reads back and deletes a small object in the bucket: {ok, ms}, or why it failed.
+
+### `POST /v1/offsite/sync`
+
+`offsite.sync`: Copies every snapshot not off-site yet, and waits: {copied: ["tub/id"]}.
 
 ## Terminal (`terminal`)
 
@@ -2138,7 +2138,7 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/modules`
 
-`module.list`: Lists features you can turn on or off while the rest of Tubs keeps running. Returns [{id, title, about, on, state, reason?, losing?, without?}]. on is the requested setting. state is off, starting, on, stopping or failed. reason explains a failure. losing and without together say what happens if you turn the feature off.
+`module.list`: Lists features you can turn on or off while the rest of Tubs keeps running. Returns [{id, title, about, ownSwitch?, on, state, reason?, losing?, without?}]. on is the requested setting. state is off, starting, on, stopping or failed. reason explains a failure. ownSwitch means the feature also has its own switch on its own settings page. losing and without together say what happens if you turn the feature off.
 
 ### `PUT /v1/modules/:id`
 

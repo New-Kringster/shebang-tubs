@@ -8,7 +8,7 @@
 // action it can't do (`needs`), so it is never shown for the rest.
 import { allowed, type Caller } from './access.ts';
 import { registry } from './actions/catalog/index.ts';
-import { sensitiveFor } from './actions/registry.ts';
+import { sensitiveFor, type CallCtx } from './actions/registry.ts';
 import type { HandlerDeps } from './api.ts';
 import { TubError } from './errors.ts';
 
@@ -28,6 +28,11 @@ export interface Card {
 }
 
 const CREDENTIALS = 'it needs credentials only the owner has';
+
+/** What a read answers, or undefined when it doesn't: the feature it belongs to may be off. */
+async function ask<T>(id: string, d: HandlerDeps): Promise<T | undefined> {
+  try { return await registry.get(id)!.run({}, {} as CallCtx, d) as T; } catch { return undefined; }
+}
 
 export const CARDS: Record<string, Card> = {
   // --- the instance's Settings
@@ -65,7 +70,7 @@ export const CARDS: Record<string, Card> = {
   snapshots: { title: 'Snapshots', about: 'how often snapshots are taken and how many stay', does: ['snapshots.defaults.set'] },
   offsite: {
     title: 'Off-site copies', about: 'the bucket snapshots are copied to', does: ['offsite.set'], person: CREDENTIALS,
-    settled: async (d) => { const o = await d.offsite?.get(); return !!o?.on && o.secretAccessKey; },
+    settled: async (d) => { const o = await ask<{ on: boolean; secretAccessKey: boolean }>('offsite.get', d); return !!o?.on && o.secretAccessKey; },
   },
   disks: { title: 'Disks', about: 'space on the machine and old images', does: ['images.prune', 'instance.set'] },
   // --- one tub's settings
