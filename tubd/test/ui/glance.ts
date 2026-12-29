@@ -14,10 +14,15 @@ try {
   const url = mock.url + '/#/tub/flashdeck';
   const alerts = page.locator('.tub-banner .tub-warning');
   const order = () => alerts.evaluateAll(rows => rows.map(r => r.getAttribute('data-tone')));
+  const counted = page.waitForResponse((r) => /\/v1\/tubs\/flashdeck\/analytics\?range=7d/.test(r.url()));
   await page.goto(url);
-  // Who is there and who came, first and largest.
+  // Who is there and who came, first and largest. The stand-in's numbers follow the day and the hour.
+  type Counts = { live: { visitors: number }; totals: { visitors: number } };
+  const report = await (await counted).json() as Counts & { basis?: string; traffic?: Counts };
+  const seen = report.basis === 'traffic' && report.traffic ? report.traffic : report;
   await page.waitForSelector('.glance-visits .an-big');
-  assert.match(await page.locator('.glance-visits').innerText(), /Live visitors\s+3[\s\S]*Unique visitors\s+338/);
+  assert.ok(seen.totals.visitors > 0 && seen.totals.visitors < 1000);
+  assert.match(await page.locator('.glance-visits').innerText(), new RegExp(`Live visitors\\s+${seen.live.visitors}\\s[\\s\\S]*Unique visitors\\s+${seen.totals.visitors}\\s`));
   const size = (sel: string) => page.locator(sel).first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
   assert.ok(await size('.glance-visits .an-big b') > 2 * await size('.use-now b'));
   // What it uses, with its limit under it: CPU as a share of the machine. Each has its last two hours as dots.
@@ -85,10 +90,11 @@ try {
     await last.click();
     const remove = page.locator('.snap .menu.open .menu-item.danger');
     await remove.waitFor();
-    assert.ok(await remove.evaluate(item => {
-      const r = item.getBoundingClientRect();
-      return item.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-    }), 'Last snapshot action reachable at ' + width);
+    // With reduced motion it can take a frame to leave the place it was last opened at.
+    await page.waitForFunction((item) => {
+      const r = item!.getBoundingClientRect();
+      return item!.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }, await remove.elementHandle(), { timeout: 1500 }).catch(() => assert.fail('Last snapshot action reachable at ' + width));
     await page.keyboard.press('Escape');
     assert.equal(await last.getAttribute('aria-expanded'), 'false');
   }

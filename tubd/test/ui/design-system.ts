@@ -20,7 +20,9 @@ const plain = (source: string) => source.replace(/^import .*\n/gm, '').replace(/
 const helpers = [
   part(app, 'function h(tag', 'const main ='),
   part(app, 'const SVG_NS', '// ---- Hover notes'),
-  part(app, '// Slider stops', "/**\n * The tub's limits: Off"),
+  part(app, '/** "1.5 GB", "512 MB" for memory figures', '/** A tub\'s mode in a few words'),
+  part(app, 'const openMore = ', '/** A settings section\'s one action'),
+  part(app, '// Slider stops', "/**\n * What the tub uses (`el`, a card o"),
   // The drawing keeps its own scope, since its names are short.
   'const { drawMascot } = (() => {\n' + plain(await read('web/tubbie.js')) + '\nreturn { drawMascot };\n})();',
   ...(await Promise.all(['tide', 'pressure'].map(async name => plain(await read('web/' + name + '.js'))))),
@@ -41,7 +43,7 @@ try {
     if (/^https?:/.test(request.url())) errors.push('External request ' + request.url());
   });
   const examples: Record<string, string> = {};
-  const screens = ['overview', 'overview-advanced', 'tub', 'tub-limits', 'settings-network', 'settings-alerts', 'settings-snapshots', 'settings-agents-setup'];
+  const screens = ['overview', 'overview-advanced', 'tub', 'tub-limits', 'settings-network', 'settings-snapshots', 'settings-agents-setup'];
   for (const screen of screens) {
     for (const device of ['desktop', 'mobile']) {
       const key = screen + '.' + device;
@@ -96,16 +98,16 @@ try {
         await page.locator('#neutrals button').first().click();
       }
       if (name === 'controls') {
-        await page.locator('[name=cpus]').fill('1.37');
+        await page.locator('[name=cpus]').fill('5.7');
         const slider = page.getByRole('slider', { name: 'CPU' });
-        assert.equal(await slider.getAttribute('aria-valuetext'), '1.37 cores');
+        assert.equal(await slider.getAttribute('aria-valuetext'), '5.7%');
         await slider.press('End');
-        assert.equal(await page.locator('[name=cpus]').inputValue(), '24');
+        assert.equal(await page.locator('[name=cpus]').inputValue(), '100');
         await page.locator('[name=memory]').fill('512M');
         await page.locator('#save').click();
         assert.match(await page.locator('#feedback').innerText(), /must fit/);
         await page.locator('#reset').click();
-        assert.equal(await page.locator('[name=cpus]').inputValue(), '1.5');
+        assert.equal(await page.locator('[name=cpus]').inputValue(), '6.25');
       }
       if (name === 'layouts') {
         for (const device of ['mobile', 'desktop']) {
