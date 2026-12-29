@@ -168,7 +168,7 @@ rules and proxy routes when retiring the head.
 
 ## Dashboard setup
 
-Open Settings → Mesh for the mesh, and App services for MQTT, TURN and
+Open Fleet → Network for the mesh, and Settings → App services for MQTT, TURN and
 Port relay. Press a service to see its apps and where it runs. A private head hosts MQTT and TURN together. Each tub selects
 the services it uses through `relay: [mqtt, turn]` in tub.yaml. A change
 of provider applies on the next deployment. Explicit `shebang:` requests
@@ -231,7 +231,7 @@ and still uses a mesh code.
 ### Connect codes for another owner
 
 Both owners turn on Shebang Connect in Settings → Shebang services. On a
-private head, open Settings → Sharing → New share. Select services, set
+private head, open Fleet → Sharing → New share. Select services, set
 limits and send the code privately to one friend. It works once and expires
 after 15 minutes. Create another share for each additional friend.
 
@@ -290,8 +290,8 @@ instructions above.
 
 ## Service switches
 
-Mesh, MQTT, TURN and Port relay have separate switches in Settings → Mesh
-and relay. A private head applies MQTT and TURN changes to all its nodes.
+Mesh has its switch in Fleet → Network. MQTT, TURN and Port relay have theirs
+in Settings → App services. A private head applies MQTT and TURN changes to all its nodes.
 A remote client controls which services its next deployment can request with
 `relay:`. Existing remote credentials and explicit `shebang:` requests are
 unchanged. Turning off Port relay stops forwarding while retaining the

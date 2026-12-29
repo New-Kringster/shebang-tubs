@@ -1,6 +1,6 @@
 # Agents on your machines
 
-**Settings → Agents** shows the machines your agents run on. Press an agent to see and change which other machines it can open.
+**Fleet** shows the machines your agents run on. Press an agent to see and change which other machines it can open.
 
 | | Starts | What it gives |
 | --- | --- | --- |

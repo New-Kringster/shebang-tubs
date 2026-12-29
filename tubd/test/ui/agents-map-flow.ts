@@ -16,7 +16,7 @@ const p = await ctx.newPage();
 const errors: string[] = [];
 p.on('pageerror', (e) => errors.push(e.message));
 try {
-  await p.goto(`${mock.url}/#/settings/agents`);
+  await p.goto(`${mock.url}/#/fleet/agents`);
   const card = (name: string) => p.locator('.am-card', { has: p.getByText(name, { exact: true }) });
   const sw = (name: string, kind: 'ssh' | 'sudo') => card(name).locator(`.am-sw.${kind} input`);
   const ok = () => p.locator('dialog[open] .btn-primary, dialog[open] .btn-danger').last();

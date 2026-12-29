@@ -58,10 +58,10 @@ async function capture() {
       try {
         // Wording opens the editor directly. Photograph it in the actual dashboard.
         const editor = s.hash.startsWith('mesh/index.html');
-        await page.goto(mock.url + '/' + (editor ? s.hash.slice('mesh/index.html'.length) || '#/mesh' : s.hash));
+        await page.goto(mock.url + '/' + (editor ? s.hash.slice('mesh/index.html'.length) || '#/fleet/network' : s.hash));
         if (editor) {
           const frame = await (await page.waitForSelector('iframe.mesh-editor')).contentFrame();
-          if (!frame) throw new Error('Network center did not open');
+          if (!frame) throw new Error('The network map did not open');
           await frame.waitForSelector(s.ready, { timeout: 10_000 });
           if (s.editorThen) await s.editorThen(frame);
         } else await page.waitForSelector(s.ready, { timeout: 10_000 });

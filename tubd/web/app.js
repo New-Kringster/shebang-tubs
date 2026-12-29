@@ -400,6 +400,7 @@ const ICONS = {
   back: ['M19 12H5', 'M12 19l-7-7 7-7'],
   refresh: ['M21 12a9 9 0 1 1-3-6.7', 'M21 3v6h-6'],
   calendar: [['r', 3, 5, 18, 16, 2], 'M3 10h18', 'M8 3v4', 'M16 3v4'],
+  ship: ['M12 10.2V14', 'M12 2v3', 'M19 13V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v6', 'M19.4 20A11.6 11.6 0 0 0 21 14l-8.2-3.6a2 2 0 0 0-1.6 0L3 14a11.6 11.6 0 0 0 2.8 7.8', 'M2 21c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1s1.2 1 2.5 1c2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1'],
   network: ['M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4'],
   laptop: [['r', 4, 4, 16, 13, 2], 'M4 17l-2 3h20l-2-3'],
   monitor: [['r', 2, 3, 20, 14, 2], 'M12 17v4M8 21h8'],
@@ -893,18 +894,19 @@ function sectioned(secs, hrefOf, label) {
  * under the other, two that are short (`half`) beside each other. A section stays a fold, open while its page shows and
  * closed otherwise, since that is what loads it and stops its polling.
  * An address may name a page or a section (#/settings/network,
- * #/settings/mesh); a section's opens its page there. On a phone
+ * #/settings/relay); a section's opens its page there. On a phone
  * #/settings is the menu alone, and a page has a way back to it.
  * A tub's Settings are the same thing at the tub's address (`at`), and its
- * Usage one page of it with no menu (`alone`).
+ * Usage one page of it with no menu (`alone`). Fleet's are tabs across the top
+ * (`tabs`), on a phone too, so there is no menu to come back to.
  * @param {{ id: string, title: string, icon: string, about: string, apart?: boolean, secs: { id: string, el: HTMLDetailsElement, half?: boolean }[] }[]} pages apart: set off from the ones before it
  * @param {Record<string, string>} words what a section is for, where its name does not say it
- * @param {{ at?: string, home?: string, label?: string, alone?: boolean }} [opts] at: what an address starts with; home: the menu's own address
+ * @param {{ at?: string, home?: string, label?: string, alone?: boolean, tabs?: boolean }} [opts] at: what an address starts with; home: the menu's own address
  */
-function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', label = 'Settings', alone = false } = {}) {
+function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', label = 'Settings', alone = false, tabs = false } = {}) {
   const nav = h('nav', { class: 'set-nav', 'aria-label': label, hidden: alone });
   const stage = h('div', { class: 'sec-stage set-stage' });
-  const el = h('div', { class: alone ? 'settings-page alone' : 'settings-page' }, nav, stage);
+  const el = h('div', { class: `settings-page${alone ? ' alone' : tabs ? ' tabbed' : ''}` }, nav, stage);
   /** @type {(typeof pages)[number] | undefined} */
   let shown;
   const views = new Map(pages.map((page) => {
@@ -932,7 +934,8 @@ function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', 
       sec.el.addEventListener('foldstatus', sync);
       // The address follows the section being used, so a reload or a copied link comes back to it.
       sec.el.addEventListener('focusin', () => {
-        if (shown !== page || !(location.hash + '/').startsWith(at)) return;
+        // A tab with one section keeps its own address, which may say more.
+        if (shown !== page || !(location.hash + '/').startsWith(at) || tabs && page.secs.length === 1) return;
         shownHash = at + sec.id;
         if (location.hash !== shownHash) history.replaceState(history.state, '', shownHash);
       });
@@ -948,7 +951,7 @@ function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', 
     sync();
     nav.append(link);
     const view = h('section', { class: 'set-page', hidden: true, dataset: { page: page.id } },
-      alone ? null : h('header', { class: 'set-head' }, h('a', { class: 'set-back', href: home }, icon('chevron', 17), 'Settings'), heading),
+      alone || tabs ? null : h('header', { class: 'set-head' }, h('a', { class: 'set-back', href: home }, icon('chevron', 17), 'Settings'), heading),
       ...page.secs.map((x) => x.el));
     stage.append(view);
     return [page, { link, view, heading }];
@@ -975,7 +978,7 @@ function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', 
     const page = pages.find((x) => x.id === id || x.secs.some((sec) => sec.id === id)) ?? pages[0];
     const view = views.get(page);
     if (!view) return;
-    el.classList.toggle('at-menu', !id && !alone);
+    el.classList.toggle('at-menu', !id && !alone && !tabs);
     if (shown !== page) {
       shown = page;
       for (const [other, v] of views) {
@@ -992,7 +995,7 @@ function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', 
     settle++;
     if (target) hold(target);
     else if (focus) window.scrollTo({ top: 0 });
-    if (focus && !(alone && !target)) (target?.querySelector('summary') ?? (id ? view.heading : view.link)).focus({ preventScroll: true });
+    if (focus && !(alone && !target)) (target?.querySelector('summary') ?? (id && !tabs ? view.heading : view.link)).focus({ preventScroll: true });
   };
   /** Off the screen: nothing on it loads or polls. */
   const close = () => {
@@ -4078,10 +4081,15 @@ const TUB_SECTION_NAMES = /** @type {[string, string, string?][]} */ ([
 ]);
 /** Settings' sections, in words. */
 const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
-  ['updates', 'Updates'], ['connect', 'Connect'],
+  ['updates', 'Updates'],
   ['public', 'Web addresses'], ['signin', 'Sign-in for your apps'], ['services', 'Shebang services'],
   ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'],
-  ['rules', 'House rules'], ['keys', 'Shared keys'], ['mesh', 'Mesh'], ['relay', 'App services'], ['sharing','Sharing'], ['disks', 'Disks'], ['agents', 'Connected agents'], ['key', 'Instance API key'], ['about', 'About this instance'], ['profile', 'Name and icon'],
+  ['keys', 'Shared keys'], ['relay', 'App services'], ['disks', 'Disks'], ['about', 'About this instance'], ['profile', 'Name and icon'],
+]);
+
+/** What Fleet holds, for the search box and for links to where it was before. */
+const FLEET_NAMES = /** @type {[string, string][]} */ ([
+  ['agents', 'Connected agents'], ['connect', 'Connect'], ['rules', 'House rules'], ['key', 'Instance API key'], ['mesh', 'Mesh'], ['sharing', 'Sharing'],
 ]);
 
 /** @typedef {{ label: string, sub?: string, ic: string, words: string, go: () => void, rank: number, tool?: string }} GoItem */
@@ -4137,11 +4145,13 @@ function openGoTo() {
     { label: 'Tubs', ic: 'grid', words: 'tubs apps all', go: to('#/tubs'), rank: 0 },
     { label: 'Metrics', sub: 'This machine\'s CPU, memory, load and disk over the last week', ic: 'chart', words: 'metrics usage monitoring cpu memory load disk graph over time', go: to('#/metrics'), rank: 0 },
     { label: 'Templates', sub: 'Ready-made apps to deploy', ic: 'box', words: 'templates apps ready-made catalogue install new', go: to('#/templates'), rank: 0 },
+    { label: 'Fleet', sub: 'Machines, agents, private network and sharing', ic: 'ship', words: 'fleet machines agents ssh sudo network center map vlan connect sharing', go: to('#/fleet'), rank: 0 },
     { label: 'Settings', ic: 'gear', words: 'settings', go: to('#/settings'), rank: 0 },
     { label: 'Deploy a tub zip or compose file', ic: 'upload', words: 'deploy upload new zip compose add', go: () => deployDialog(), rank: 1 },
     { label: 'Deploy from GitHub', ic: 'github', words: 'deploy github repository repo git new', go: () => sourceDialog(undefined, undefined), rank: 1 },
     { label: 'Activity', sub: 'Every change, by you or an agent', ic: 'clock', words: 'activity changes receipts history log', go: () => openReceipts(), rank: 1 },
     ...SETTINGS_NAMES.map(([id, w]) => ({ label: w, sub: 'Settings', ic: 'gear', words: `settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/settings/${id}`), rank: 2 })),
+    ...FLEET_NAMES.map(([id, w]) => ({ label: w, sub: 'Fleet', ic: 'ship', words: `fleet settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/fleet/${id}`), rank: 2 })),
     { label: 'Show aquarium', sub: 'Settings', ic: 'gear', words: 'settings show aquarium background fish animation moving seaweed', go: to('#/settings/profile'), rank: 2 },
   ]);
   // Only a matching Desktop host provides these destinations. Keep the
@@ -6256,27 +6266,11 @@ function meshAdminHub(head) {
  * @param {MeshHeadView | null} head @param {Instance} inst @param {ShebangServicesStatus | null} st */
 function networkCenterUrl(head, inst, st) {
   if (!inst.mesh?.on && !head?.own.on) return '';
-  if (head?.choice.kind === 'join' || (head?.choice.kind === 'own' && head.own.on)) return '#/mesh';
+  if (head?.choice.kind === 'join' || (head?.choice.kind === 'own' && head.own.on)) return '#/fleet/network';
   if (head?.choice.kind === 'shebang' && head.choice.via === 'hub' && st?.connected && inst.services?.agreed) {
-    return '#/mesh';
+    return '#/fleet/network';
   }
   return '';
-}
-
-/** Keep mesh setup reachable when this instance cannot administer the head.
- * @param {string} url */
-function setNetworkNav(url) {
-  const link = document.getElementById('network-center');
-  if (link instanceof HTMLAnchorElement) link.href = url || '#/settings/mesh';
-}
-
-/** @param {Instance} inst */
-async function loadNetworkNav(inst) {
-  /** @type {MeshHeadView | null} */
-  const head = await api('GET', '/v1/mesh/head').catch(() => null);
-  const st = head?.choice.kind === 'shebang' && head.choice.via === 'hub'
-    ? await api('GET', '/v1/services').catch(() => null) : null;
-  setNetworkNav(networkCenterUrl(head, inst, st));
 }
 
 /** @param {MeshHeadChoice} choice */
@@ -6287,10 +6281,9 @@ function meshHeadName(choice) {
 }
 
 function meshOverview() {
-  const center = h('a', { class: 'network-center-link', href: '#/settings/mesh' }, icon('route'), 'Mesh');
+  const center = h('a', { class: 'network-center-link', href: '#/fleet/network' }, icon('route'), 'Mesh');
   const body = h('div', { class: 'mesh-body' }, skelRows(2));
-  const el = h('section', { class: 'panel ov-mesh' }, h('div', { class: 'ov-head' }, h('h2', {}, center),
-    h('a', { class: 'ov-more', href: '#/settings/mesh', 'aria-label': 'Mesh settings', 'data-tip': 'Settings' }, icon('gear', 17))), body);
+  const el = h('section', { class: 'panel ov-mesh' }, h('div', { class: 'ov-head' }, h('h2', {}, center)), body);
   /** @type {Tub[] | null} */
   let tubs = null;
   /** @type {Instance | undefined} */
@@ -6324,15 +6317,13 @@ function meshOverview() {
     }
     swap(notices,
       sync?.running ? pending(`${inst.mesh?.on ? 'Joining' : 'Leaving'}: ${sync.done} of ${sync.total}`) : null,
-      sync && Object.keys(sync.errors).length ? h('a', { class: 'small tone', href: '#/settings/mesh', dataset: { tone: 'warn' } }, 'Review mesh errors') : null);
+      sync && Object.keys(sync.errors).length ? h('a', { class: 'small tone', href: '#/fleet/network', dataset: { tone: 'warn' } }, 'Review mesh errors') : null);
   }
   const refresh = async () => {
     try {
       /** @type {[Instance, MeshHeadView | null, ShebangServicesStatus | null]} */
       const [info, hv, st] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/mesh/head').catch(() => null), api('GET', '/v1/services').catch(() => null)]);
       const url = networkCenterUrl(hv, info, st);
-      setNetworkNav(url);
-      center.href = url || '#/settings/mesh';
       if ((hv?.choice.kind ?? 'shebang') === 'shebang' && !url && !inServicesBeta(info, st)) {
         inst = undefined;
         return swap(body, h('p', { class: 'muted small' }, 'A private network across your tubs and machines. ', MESH_PICK));
@@ -10644,7 +10635,7 @@ function relayCard(inst) {
     const onThis = (now) => {
       if (s.privateKind==='join') {
         form.append(note('This Tubs uses '+(s.member?.host??'another machine')+'. Disconnect from it before hosting here.'));
-        if (guest) form.append(link('#/settings/sharing','Open Sharing'));
+        if (guest) form.append(link('#/fleet/sharing','Open Sharing'));
         return;
       }
       const isPorts=editing==='ports';
@@ -10683,7 +10674,7 @@ function relayCard(inst) {
         if (invite || (now!=='join' && (editing!=='ports' || opens))) form.append(act(invite?'Join':'Use this machine',()=>save({kind:'join',approval:invite?.approval},invite?'Join':'Use',
           ['Public to local ports for ',m.name,': ',notable(routes(m)||'none'),'.'],[invite?'Join':'Use',m.host])));
         else if (editing==='ports' && !opens) form.append(note('Its owner opens ports for you there.'));
-        if (guest) form.append(link('#/settings/sharing','Open Sharing'));
+        if (guest) form.append(link('#/fleet/sharing','Open Sharing'));
         return;
       }
       if (request) {
@@ -11101,7 +11092,7 @@ function sharingCard(open) {
     }
     if(on){
       root.append(identityCard(null,'Devices and networks','Share devices or entire networks with a friend.',
-        h('a',{class:'btn btn-small',href:'#/mesh'},'Network center')));
+        h('a',{class:'btn btn-small',href:'#/fleet/network'},'Open network')));
     }
     const guest=s.privateKind==='join' && s.member?.name.match(/^guest-[a-z2-7]{20}$/);
     if(guest && s.member){
@@ -11187,15 +11178,16 @@ function sharingCard(open) {
   return f.el;
 }
 
-/** The private network: where it runs, and its switch. Topology lives in Network center.
- * @param {Instance} inst @param {boolean} [open] */
-function meshCard(inst,open) {
+/** The private network: where it runs, and its switch. In Fleet its map is under them.
+ * @param {Instance} inst @param {boolean} [open] @param {ReturnType<typeof meshViews>} [views] */
+function meshCard(inst, open, views) {
   const f = fold('route', 'Mesh', open);
   f.el.classList.add('mesh-settings');
   const pic = banner(f, 'buoys');
   const head = h('div', { class: 'svc-incs mesh-head' }, skelRows(2));
   const status = h('div', { class: 'mesh-sync' });
-  f.body.append(head, status);
+  f.body.append(head, status, ...(views ? [views.frame] : []));
+  f.el.addEventListener('mesh-lost', (e) => { e.preventDefault(); views?.set(''); void load(); });
   let timer = 0;
   const load = async () => {
     clearTimeout(timer);
@@ -11218,7 +11210,8 @@ function meshCard(inst,open) {
     const sync = inst.mesh?.sync;
     const busy = !!sync?.running;
     const url = active ? networkCenterUrl(v, inst, st) : '';
-    setNetworkNav(url);
+    views?.set(url, v);
+    f.el.classList.toggle('mesh-live', !!views && !!url);
     pic.set(active);
     f.status(active ? meshHeadName(c) : 'Off', active ? 'ok' : 'off');
     status.replaceChildren();
@@ -11275,10 +11268,10 @@ function meshCard(inst,open) {
         serviceHost(mark(), c.kind === 'shebang' ? 'Shebang' : name,
           btn('gear', 'Configure', { class: 'btn btn-small mesh-configure', disabled: busy, onclick: () => { d.close(); configure(); } })), facts));
     };
-    // A phone has it in the bar at the foot already.
     const row = serviceRow('mesh', mark(), name, line, h('div', { class: 'service-actions' },
-      url ? h('a', { class: 'btn btn-small mesh-center', href: url }, 'Network center') : null, sw), open);
+      views ? null : url ? h('a', { class: 'btn btn-small mesh-center', href: url }, 'Open network') : null, sw), open);
     row.el.classList.add('mesh-current');
+    if (views && url) row.el.querySelector('.svc-copy')?.after(views.nav);
     swap(head, row.el);
     if (active && !busy) void api('GET', '/v1/mesh').then((/** @type {{ nodes?: unknown[], limit?: number | null }} */ m) =>
       row.reading(m.nodes?.length ?? 0, 'device', own ? c.maxDevices ?? v.defaults.maxDevices : m.limit)).catch(() => {});
@@ -11571,7 +11564,7 @@ function meshLink(name) {
     let parts;
     membership.replaceChildren();
     if (!meshOn && !m.on) {
-      parts = [besidePicture('buoys', false, h('p', { class: 'muted' }, 'Off for this instance. Turn on the mesh in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh'), '.'))];
+      parts = [besidePicture('buoys', false, h('p', { class: 'muted' }, 'Off for this instance. Turn on the mesh in ', h('a', { href: '#/fleet/network' }, 'Fleet › Network'), '.'))];
     } else if (noWeb && !m.on) {
       parts = [h('p', { class: 'muted small' }, 'This tub has no web page for other machines to open.')];
     } else {
@@ -13656,7 +13649,7 @@ function connectCard(inst, computer) {
     s.status('');
     const at = inst.privateDashboard;
     s.body.replaceChildren(identityCard(null, 'Remote access', at ? 'Open the private address to change this setting.' : 'Change this in Tubs Desktop or at localhost.',
-      ...(at ? [out(at + '/#/settings/connect', { class: 'btn btn-small' }, 'Open private address')] : [])));
+      ...(at ? [out(at + '/#/fleet/connect', { class: 'btn btn-small' }, 'Open private address')] : [])));
   };
   if (!(inst.canManageFleet ?? canCheckConnect)) {
     privateOnly();
@@ -13793,11 +13786,11 @@ function connectCard(inst, computer) {
  * Every section of Settings, or only one of them: a card on its own can be
  * shown elsewhere, as when an agent brings it to the owner.
  * @param {(id: string) => Promise<void>} redraw draws it anew after a change, at this section
- * @param {{ only?: string, open?: string }} [o]
+ * @param {{ only?: string, open?: string, fleet?: ReturnType<typeof meshViews> }} [o] fleet: the sections Fleet shows instead
  */
 async function settingsSections(redraw, o = {}) {
   /** @param {string} id */
-  const want = (id) => !o.only || o.only === id;
+  const want = (id) => o.only ? o.only === id : FLEET_NAMES.some(([x]) => x === id) === !!o.fleet;
   /** @type {[DashboardOwner, Instance]} */
   const [me, inst] = await Promise.all([api('GET', '/v1/session'), api('GET', '/v1/instance')]);
   if (!me || !inst) return;
@@ -14013,7 +14006,7 @@ async function settingsSections(redraw, o = {}) {
         inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => redraw('profile')) }) : null));
   // This browser's own choice, so it stays out of the card an agent opens. Someone who
   // asked for less transparency or more contrast never sees the aquarium (style.css).
-  if (!o.only && !matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches) {
+  if (!o.only && !o.fleet && !matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches) {
     const swim = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: swims, 'aria-label': 'Show aquarium', onchange: () => {
       swims = swim.checked;
       showSea();
@@ -14048,25 +14041,26 @@ async function settingsSections(redraw, o = {}) {
       ...sec('signin', () => asFold(providersCard(false))),
       ...sec('keys', () => sharedKeys.el),
     ] },
-    { id: 'network', title: 'Network', icon: 'globe', about: 'Web addresses, mesh, app services and sharing', secs: [
+    { id: 'network', title: 'Network', icon: 'globe', about: 'Web addresses and app services', secs: [
       ...sec('public', () => asFold(tunnelCard(false))),
-      ...sec('mesh', () => asFold(meshCard(inst, false))),
       ...sec('relay', () => asFold(relayCard(inst))),
-      ...(inst.leaderAvailable || inst.connectAvailable || o.open === 'connect' || o.only === 'connect' ? sec('connect', () => asFold(connectCard(inst, desktopOwner)), true) : []),
-      ...sec('sharing', () => asFold(sharingCard(false)), true),
-    ] },
-    { id: 'agents', title: 'Agents', icon: 'bot', about: 'Access, house rules and the API key', secs: [
-      ...sec('agents', () => agents.el),
-      ...sec('rules', () => rules.el),
-      ...sec('key', () => apiKey.el),
     ] },
     { id: 'storage', title: 'Storage', icon: 'drive', about: 'Snapshots, off-site copies and disks', secs: [
       ...sec('snapshots', () => asFold(snapshotsCard(false)), true),
       ...sec('offsite', () => asFold(offsiteCard(false)), true),
       ...sec('disks', () => asFold(disksCard(false))),
     ] },
+    // Fleet's: whatever reaches another machine or person.
+    { id: 'machines', title: 'Machines', icon: 'server', about: '', secs: [
+      ...sec('agents', () => agents.el),
+      ...(inst.leaderAvailable || inst.connectAvailable || o.open === 'connect' || o.only === 'connect' ? sec('connect', () => asFold(connectCard(inst, desktopOwner))) : []),
+      ...sec('rules', () => rules.el),
+      ...sec('key', () => apiKey.el),
+    ] },
+    { id: 'network', title: 'Network', icon: 'network', about: '', secs: sec('mesh', () => asFold(meshCard(inst, false, o.fleet))) },
+    { id: 'sharing', title: 'Sharing', icon: 'share', about: '', secs: sec('sharing', () => asFold(sharingCard(false))) },
   ];
-  return { pages, checkStar };
+  return { pages: pages.filter((x) => x.secs.length), checkStar };
 }
 
 /**
@@ -14144,7 +14138,7 @@ async function showSettings(open) {
   const parts = await settingsSections((id) => showSettings(id), { open });
   if (!parts) return;
   const page = settingsPages(parts.pages, { // Only where the name alone does not say it.
-    services: 'Optional services for your apps, run by Shebang.', rules: 'What every agent reads before it starts.',
+    services: 'Optional services for your apps, run by Shebang.',
     keys: 'Add a key once and every app that needs it gets it.', design: 'One look for every app built here.' });
   const head = h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Settings'));
   render(head, page.el);
@@ -14158,6 +14152,25 @@ async function showSettings(open) {
   show(open);
   sectionPage = { key: 'settings', show, title: page.title };
   pageTitle(`${page.title()} · Settings`);
+}
+
+
+/** Everything that connects this instance to other machines and people. @param {string} [open] a tab, a section, or a view of the network map (network/devices) */
+async function showFleet(open = '') {
+  const views = meshViews();
+  const parts = await settingsSections((id) => showFleet(id), { open, fleet: views });
+  if (!parts) return;
+  const page = settingsPages(parts.pages, { rules: 'What every agent reads before it starts.' }, { at: '#/fleet/', home: '#/fleet', label: 'Fleet', tabs: true });
+  render(h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Fleet')), page.el);
+  /** @param {string | undefined} id @param {boolean} [focus] */
+  const show = (id = '', focus) => {
+    const [tab, view = ''] = id.split('/');
+    views.show(view);
+    page.show(tab, focus && !view);
+  };
+  show(open);
+  sectionPage = { key: 'fleet', show, title: page.title };
+  pageTitle(`${page.title()} · Fleet`);
 }
 
 
@@ -16278,7 +16291,7 @@ async function servicesAgreement(o = {}) {
   };
   const reviewConnect = () => error.replaceChildren(identityCard(null, 'Shebang Connect is on',
     'Disconnect this machine from Fleet before turning off services.',
-    h('a', { class: 'btn btn-small review-connect', href: '#/settings/connect' }, 'Review Connect')));
+    h('a', { class: 'btn btn-small review-connect', href: '#/fleet/connect' }, 'Review Connect')));
   /** @param {boolean} on */
   const save = async (on) => {
     error.replaceChildren();
@@ -17446,7 +17459,7 @@ async function showApprove(code) {
         if (yes) await api('POST', '/v1/agent-login/approve', { code: it.userCode, name: name.value.trim() || undefined, ...(pick ? pick.value() : {}) });
         else await api('POST', '/v1/agent-login/deny', { code: it.userCode });
         toast(yes ? `${name.value.trim() || it.name} can use this instance` : 'Sign-in refused');
-        location.hash = '#/settings/agents';
+        location.hash = '#/fleet/agents';
       } catch (err) {
         error.replaceChildren(errorBox(err));
         for (const b of card instanceof HTMLElement ? card.querySelectorAll('button') : []) /** @type {HTMLButtonElement} */ (b).disabled = false;
@@ -17528,7 +17541,7 @@ async function pullPending() {
     const asking = keys?.filter((k) => k.asked) ?? [];
     agentBar.hidden = !asking.length || here || accessNow?.mode === 'full';
     if (!asking.length) return;
-    agentBar.href = '#/settings/agents';
+    agentBar.href = '#/fleet/agents';
     agentBar.replaceChildren(icon('shield', 16), h('span', {}, h('strong', {}, asking[0]?.name ?? 'An agent'), asking.length > 1 ? ` and ${asking.length - 1} more ask` : ' asks', ' for more access'), h('span', { class: 'agent-bar-go' }, 'Review'));
     return;
   }
@@ -17560,45 +17573,73 @@ async function finishCloudflare(q) {
 }
 
 // The dashboard owns navigation. The editor has its own styles and polling
-// lifecycle, and is discarded when the user leaves the network center.
-const meshTabs = [
-  ['', 'Map', 'network'], ['devices', 'Machines', 'server'],
-  ['rules', 'Rules', 'shuffle'], ['traffic', 'Traffic', 'gauge'],
-];
+// lifecycle, and is discarded when the user leaves the page.
+const meshTabs = [['', 'Map'], ['devices', 'Devices'], ['rules', 'Rules'], ['traffic', 'Traffic']];
 
-/** @param {string} [tab] @param {string} [project] */
-async function showNetworkCenter(tab = '', project = '') {
-  const current = location.hash;
-  const head = await api('GET', '/v1/mesh/head');
-  if (location.hash !== current || side.hidden) return;
-  const joined = head.choice.kind === 'join';
-  if (joined) tab = '';
-  const tabs = h('nav', { class: 'secnav', 'aria-label': 'Network center', hidden: joined },
-    meshTabs.map(([id, label, glyph]) => h('a', {
-      class: 'secnav-item', href: id ? '#/mesh/' + id : '#/mesh',
-      'aria-current': id === tab ? 'page' : undefined,
-    }, h('span', { class: 'secnav-icon' }, icon(glyph, 19)),
-    h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, label)))));
-  const label = meshTabs.find(([id]) => id === tab)?.[1] ?? 'Map';
-  pageTitle(label + ' · Network center');
+/** @param {MeshHeadView} head @param {string} [project] */
+function meshEditor(head, project = '') {
   const url = new URL('/mesh/index.html', location.origin);
   if (head.choice.kind === 'shebang') url.searchParams.set('hosted', '1');
   if (project) url.searchParams.set('project', project);
-  url.hash = '/mesh/' + tab;
-  const frame = h('iframe', { class: 'mesh-editor', title: 'Network center · ' + label, src: url.href });
+  return url.href;
+}
+
+/** The network map in Fleet, and the links between its views. */
+function meshViews() {
+  const nav = h('nav', { class: 'mesh-views', 'aria-label': 'Network' }, meshTabs.map(([id, label]) =>
+    h('a', { href: '#/fleet/network' + (id && '/' + id), dataset: { view: id } }, label)));
+  const frame = h('div', { class: 'mesh-frame', hidden: true });
+  /** @type {HTMLIFrameElement | undefined} */
+  let editor;
+  let src = '', view = '';
+  const mark = () => {
+    for (const a of nav.querySelectorAll('a')) {
+      if (a.dataset.view === view) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    }
+    if (editor) editor.title = 'Network · ' + meshTabs.find(([id]) => id === view)?.[1];
+  };
+  mark();
+  return { nav, frame,
+    /** Where it runs, or nothing while there is no map to show. @param {string} url @param {MeshHeadView} [head] */
+    set(url, head) {
+      const next = url && head ? meshEditor(head) : '';
+      nav.hidden = head?.choice.kind === 'join';
+      frame.hidden = !next;
+      if (next === src) return;
+      src = next;
+      editor = next ? h('iframe', { class: 'mesh-editor', src: next + '#/mesh/' + view }) : undefined;
+      frame.replaceChildren(...(editor ? [editor] : []));
+      mark();
+    },
+    /** @param {string} id */
+    show(id) {
+      if (id === view || !meshTabs.some(([x]) => x === id)) return;
+      view = id;
+      mark();
+      // Replaced, so Back leaves the view in one press.
+      editor?.contentWindow?.location.replace(src + '#/mesh/' + view);
+    } };
+}
+
+/** The network map with one project's machines. @param {string} project */
+async function showProjectNetwork(project) {
+  const current = location.hash;
+  const head = await api('GET', '/v1/mesh/head');
+  if (location.hash !== current || side.hidden) return;
+  pageTitle('Network · ' + project);
+  const frame = h('iframe', { class: 'mesh-editor', title: 'Network · ' + project, src: meshEditor(head, project) + '#/mesh/' });
   render(h('div', { class: 'network-workspace' },
-    h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Network center'),
-      project ? h('a', { class: 'btn btn-small project-return', href: projectPath(project), title: project },
-        icon('back', 16), h('span', {}, project)) :
-      h('a', { class: 'btn btn-small', href: '#/settings/mesh' }, icon('gear', 16), 'Mesh settings')),
-    h('div', { class: 'sectioned settings-page' }, joined ? null : tabs, frame)));
+    h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Network'),
+      h('a', { class: 'btn btn-small project-return', href: projectPath(project), title: project }, icon('back', 16), h('span', {}, project))),
+    h('div', { class: 'sectioned settings-page' }, frame)));
 }
 
 // ---- Router -----------------------------------------------------------------
 
 /** The address of the page showing, to go back to if leaving it is cancelled. */
 let shownHash = location.hash || '#/';
-const PAGE_TITLES = /** @type {Record<string, string>} */ ({ overview: 'Dashboard', tubs: 'Tubs', cdn: 'CDN & Functions', settings: 'Settings', metrics: 'Monitoring', templates: 'Templates' });
+const PAGE_TITLES = /** @type {Record<string, string>} */ ({ overview: 'Dashboard', tubs: 'Tubs', cdn: 'CDN & Functions', fleet: 'Fleet', settings: 'Settings', metrics: 'Monitoring', templates: 'Templates' });
 let tabPage = '';
 let faviconKey = '';
 
@@ -17667,7 +17708,7 @@ function pageTitle(where) {
 function navKeyOf(hash) {
   if (cdnRoute(hash)) return 'cdn';
   const settings = /^#\/settings(?:\/([a-z]+))?/.exec(hash);
-  if (/^#\/mesh(?:\/|$)/.test(hash) || /^#\/project\/[^/]+\/mesh$/.test(hash)) return 'mesh';
+  if (/^#\/fleet(?:\/|$)/.test(hash) || /^#\/project\/[^/]+\/mesh$/.test(hash)) return 'fleet';
   if (hash === '#/settings/account') return 'account';
   if (settings) return 'settings';
   if (/^#\/(tubs?|core|project)\b/.test(hash)) return 'tubs';
@@ -17702,10 +17743,15 @@ function route() {
   const tub = /^#\/tub\/([^/]+)(?:\/([a-z][a-z0-9-]*))?$/.exec(hash);
   const moved = tub?.[2] && MOVED_SECTIONS[tub[2]];
   if (moved) return void location.replace(`#/tub/${tub[1]}/${moved}`);
+  // Network center and these sections of Settings were pages of their own before Fleet.
+  const center = /^#\/mesh(?:\/(devices|rules|traffic))?\/?$/.exec(hash);
+  if (center) return void location.replace('#/fleet/network' + (center[1] ? '/' + center[1] : ''));
+  const was = /^#\/settings\/([a-z]+)$/.exec(hash)?.[1];
+  if (FLEET_NAMES.some(([id]) => id === was)) return void location.replace('#/fleet/' + was);
   const core = /^#\/core\/([^/]+)$/.exec(hash);
   const project = /^#\/project\/([^/]+)(\/mesh)?$/.exec(hash);
-  const mesh = /^#\/mesh(?:\/(devices|rules|traffic))?\/?$/.exec(hash);
-  const section = cdnRoute(hash) ? 'cdn' : (mesh || project?.[2]) ? 'mesh' : hash.startsWith('#/settings') ? 'settings' : tub || core || project || hash.startsWith('#/tubs') ? 'tubs' : hash.startsWith('#/templates') ? 'templates' : hash.startsWith('#/metrics') ? 'metrics' : 'overview';
+  const fleet = /^#\/fleet(?:\/([a-z]+(?:\/[a-z]+)?))?\/?$/.exec(hash);
+  const section = cdnRoute(hash) ? 'cdn' : (fleet || project?.[2]) ? 'fleet' : hash.startsWith('#/settings') ? 'settings' : tub || core || project || hash.startsWith('#/tubs') ? 'tubs' : hash.startsWith('#/templates') ? 'templates' : hash.startsWith('#/metrics') ? 'metrics' : 'overview';
   markNav(hash);
   const welcome = /^#\/welcome(?:\/(\d))?$/.exec(hash);
   const settings = /^#\/settings(?:\/([a-z]+))?$/.exec(hash);
@@ -17713,10 +17759,10 @@ function route() {
   const approve = /^#\/approve(?:\/([A-Za-z0-9-]+))?$/.exec(hash);
   // Another section of the page already showing: switch to it in place.
   const settingsHere = /^#\/settings(?:\/([a-z]+))?$/.exec(hash);
-  const pageKey = tub ? `tub:${decodeURIComponent(tub[1])}` : settingsHere ? 'settings' : cdnRoute(hash) ? 'cdn' : '';
+  const pageKey = tub ? `tub:${decodeURIComponent(tub[1])}` : settingsHere ? 'settings' : fleet ? 'fleet' : cdnRoute(hash) ? 'cdn' : '';
   if (pageKey && sectionPage?.key === pageKey) {
-    sectionPage.show(tub ? tub[2] : settingsHere?.[1], true);
-    pageTitle([sectionPage.title(), tub ? decodeURIComponent(tub[1]) : settingsHere ? 'Settings' : PAGE_TITLES.cdn].filter(Boolean).join(' · '));
+    sectionPage.show(tub ? tub[2] : (fleet ?? settingsHere)?.[1], true);
+    pageTitle([sectionPage.title(), tub ? decodeURIComponent(tub[1]) : settingsHere ? 'Settings' : fleet ? 'Fleet' : PAGE_TITLES.cdn].filter(Boolean).join(' · '));
     shownHash = hash;
     return;
   }
@@ -17748,7 +17794,7 @@ function route() {
   // First-run setup has no side menu, so a stray click can't leave it; Open dashboard and Done are the ways out.
   document.body.classList.toggle('onboarding', !!welcome);
   const go = () => {
-    const show = mesh ? showNetworkCenter(mesh[1]) : connect
+    const show = fleet ? showFleet(fleet[1]) : connect
       ? finishCloudflare(new URLSearchParams(connect[1]))
       : approve
         ? showApprove(approve[1])
@@ -17759,7 +17805,7 @@ function route() {
           : core
             ? showCore(decodeURIComponent(core[1]))
           : project
-            ? (project[2] ? showNetworkCenter('', decodeURIComponent(project[1])) : showProject(decodeURIComponent(project[1])))
+            ? (project[2] ? showProjectNetwork(decodeURIComponent(project[1])) : showProject(decodeURIComponent(project[1])))
             : settings
               ? showSettings(settings[1])
               : hash.startsWith('#/metrics')
@@ -17834,7 +17880,6 @@ async function start() {
     const inst = await api('GET', '/v1/instance');
     if (inst) {
       updateHomeMark(inst);
-      void loadNetworkNav(inst);
     }
     if (inst && !inst.onboarded && !location.hash.startsWith('#/welcome') && !location.hash.startsWith('#/connect/') && !location.hash.startsWith('#/approve')) {
       location.hash = '#/welcome';

@@ -364,8 +364,8 @@ export async function run({
     } catch {
       if (pendingLink !== intent) return;
       computer.linkError = intent.source === 'connect'
-        ? 'Connect couldn’t link this computer. Try again or finish later in Settings → Connect.'
-        : 'Check that your leader is online. You can use a new invitation in Settings → Connect.';
+        ? 'Connect couldn’t link this computer. Try again or finish later in Fleet → Connect.'
+        : 'Check that your leader is online. You can use a new invitation in Fleet → Connect.';
     }
   }
   function ensureHere(mode = 'check', name) {
@@ -844,7 +844,7 @@ export async function run({
       // Coming back to the page that is already open keeps what was started there.
       const back = dashboard.parked && dashboard.state?.id === id && dashboard.state.navigation?.current === key;
       if (dashboard.navigate(id, back ? 'resume' : key)) return true;
-      return actions.dashboard(id, '/#/' + { tubs: 'tubs', settings: 'settings', mesh: 'mesh', cdn: 'settings' }[key]);
+      return actions.dashboard(id, '/#/' + { tubs: 'tubs', settings: 'settings', mesh: 'fleet', cdn: 'settings' }[key]);
     },
     async openLink({ id, url }) {
       check(live.allows(id, url), 'This address is no longer listed.');

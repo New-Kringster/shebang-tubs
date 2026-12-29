@@ -193,7 +193,7 @@ export class Projects {
     const missing = mine.filter(p => !p.head).map(p => p.tub);
     const asker = mine.find((p) => p.head);
     if (!asker) {
-      note = 'Switch the mesh on in Settings > Mesh if needed. Each part also needs to join.';
+      note = 'Switch the mesh on in Fleet > Network if needed. Each part also needs to join.';
     } else {
       try {
         head = await this.ask(name, asker);

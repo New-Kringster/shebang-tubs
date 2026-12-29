@@ -29,7 +29,7 @@ const NO_REGISTRIES = 'registry logins are not set up on this instance';
 /** This instance's own mesh head's hub, or a 409 that says how to turn it on. */
 function ownHub(d: { meshHead?: Pick<MeshHead, 'hub'> }) {
   const hub = d.meshHead?.hub;
-  if (!hub) throw new TubError(409, d.meshHead ? 'this instance\'s own mesh head is off: choose it in Settings > Mesh (mesh.head.set with kind own)' : 'a mesh head needs tubd to run in Docker');
+  if (!hub) throw new TubError(409, d.meshHead ? 'this instance\'s own mesh head is off: choose it in Fleet > Network (mesh.head.set with kind own)' : 'a mesh head needs tubd to run in Docker');
   return hub;
 }
 
@@ -723,7 +723,7 @@ export const instanceActions: Action[] = [
       // Withdrawing the agreement also invalidates Connect. Never make
       // that an implicit disconnect, which would tear down shared tunnels.
       if (!i.agreed && (await d.remoteDashboard?.connection())?.connected)
-        return json({ error: 'Disconnect from Fleet in Settings → Shebang Connect first.' }, 409);
+        return json({ error: 'Turn off Connect in Fleet > Machines first.' }, 409);
       return d.store.setServicesConsent(i.agreed, i.agreed ? i.terms : undefined);
     },
   }),

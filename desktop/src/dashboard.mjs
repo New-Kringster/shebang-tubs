@@ -228,7 +228,7 @@ export class Dashboard {
       // Opening an owner decision is the only possible request here.
       // The machine is fixed by this view, never supplied by a page.
       if (trustedFrame(event) && !this.parked && origin.startsWith('http:') &&
-          wc.getURL() === origin + '/#/settings/connect') this.choose('access', id);
+          wc.getURL() === origin + '/#/fleet/connect') this.choose('access', id);
     });
     if (service)
       wc.once('dom-ready', () => {

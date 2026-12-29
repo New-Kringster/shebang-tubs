@@ -191,11 +191,20 @@ The [network map](tubd/web/mesh/map.js) should feel like plugging in real equipm
 - Mark traffic that goes through the hub with the hub icon, on the wire and in any control that causes it.
 - Show a machine by its own icon and name. Add no counts or status text the map already shows.
 
-### Fleet and desktop
+### Fleet
+
+Fleet is one page for everything that connects this instance to other machines and people. It has three tabs across the top, on a phone too: Machines, Network and Sharing. Its sections are built like those in Settings.
+
+- Machines opens first: the agents map, then Connect, then House rules and the API key.
+- Network is the private network. Its row says where it runs and how many devices it has, with its switch and the map's four views, and the map fills the rest of the window. Without a map to show, the row is a card with its picture. On a phone the map keeps its full height and the page scrolls; a popup or panel that opens in it scrolls into view.
+- Call the computers Machines and what is on the private network Devices, so the two lists are never taken for each other.
+- Don't add a second page with a map of machines. A new kind of connection goes on one of these tabs.
+
+### Tubs Desktop
 
 - The icon at the top left names the machine on screen and switches to another. Opening a tub on another machine switches it too.
 - Keep each machine's icon and color with it wherever it appears.
-- Fleet shows every machine together in the same dashboard. A switch that differs between machines sits halfway.
+- Machines shows every machine together in the same dashboard. Fleet is the page of the machine on screen. A switch that differs between machines sits halfway.
 - Use the dashboard’s own parts and lighting in Desktop. Render all machine pages and the map from the installed app. Fetch the readings and actions from the machine so its version never decides how Desktop looks.
 - Connect, discover and choose a leader without being asked. When a person must act, offer it where they already are.
 - Tubs Desktop needs no phone layout. Check it in a tall window instead.
@@ -241,7 +250,7 @@ Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names a
 
 ### Settings
 
-Use six pages in a menu on the left: General, Account, Apps, Network, Agents and Storage. Put a new setting in a section on one of them, never in a tab of its own. On phones the menu is the first screen, and each page shows its title and a way back; beside the menu the title is only for screen readers. A dot on a page says something on it needs a look.
+Use five pages in a menu on the left: General, Account, Apps, Network and Storage. They set up this instance alone. Whatever reaches another machine or person belongs in Fleet. Put a new setting in a section on one of them, never in a tab of its own. On phones the menu is the first screen, and each page shows its title and a way back; beside the menu the title is only for screen readers. A dot on a page says something on it needs a look.
 
 - General opens with this instance at sea: its name over the water, and Tubbie riding it. The swell follows a week of CPU, but it is a decoration: give it no label, number or tooltip. The changes, memory, disk and tubs stand below. The changes are a calendar of up to half a year, a square for each day, and open Activity. CPU has no reading there. Count what the owner, agents and GitHub did, never tubd's own schedule: snapshots taken on time would paint every day the same. It is made to be posted, so keep every word on it large, and never put an address, an account or a tub's name on it. Share makes the same picture at 16 by 9, and the app icons can be left out.
 - This instance's icon and name have a card of their own below the scene, as large as its importance: the icon at 104 px and the name beside it, with Rename.
@@ -260,7 +269,7 @@ Use six pages in a menu on the left: General, Account, Apps, Network, Agents and
 - Agents is a map ([agents-map.js](tubd/web/agents-map.js)): each machine is a card with its agents inside, and a line is one machine opening another. One agent is picked at a time, and everything on the map is then about it: its machine has a green edge and says This machine, its lines are lit, and every other machine carries its SSH and Sudo switches. Green is SSH, amber is sudo or root, dots are off, and the faint lines are what is open between the rest. A machine waiting for Allow has a dashed edge and no switches. On phones, and with more than eight machines, the cards stack beside one shared line. Turning on sudo or root asks first; nothing else does. An agent wears the logo of the assistant that uses it, or one for each when several share its account, and a robot when nobody knows. A machine that runs Tubs wears the picture chosen for it in Personalize; the rest show a laptop or a server.
 - Whether a tub's visits are counted is that tub's own setting, in the Visitors card beside its addresses. The instance has no Analytics section.
 - Shebang services are one list, whatever opened them: say Beta once, beside the heading, with a note on what it gives. A service's row is its mark, its name, what it is for and its switch. Pressing the row opens the apps that use it and its limits, so neither needs a button or a tag on the row. A reading shows only once something is used, and names its limit only when that is near. Usage and limits holds every total.
-- Network is Web addresses, Mesh, App services, Connect and Sharing. Mesh is one row: where it runs, how many devices, its switch. App services (MQTT, TURN, Port relay, Email) are rows of the same kind as Shebang services, built with `serviceRow`: always the same four in the same places, each with the number of apps using it and either its switch or Set up. Where a service runs, its address, its limits and Configure are in the popup its row opens, never on the page. Set up and Configure ask one question, “Where should this run?”, with `placePicker`: a picture for each answer, the one in use marked, and nothing chosen for the owner on a first setup. Under the pictures goes only what the chosen one needs. Words like head, node and relay stay out of it. The owner's own machines, signed in to one account, connect when they press Connect: never ask them to approve themselves on the other one.
+- Network is Web addresses and App services. App services (MQTT, TURN, Port relay, Email) are rows of the same kind as Shebang services, built with `serviceRow`: always the same four in the same places, each with the number of apps using it and either its switch or Set up. Where a service runs, its address, its limits and Configure are in the popup its row opens, never on the page. Set up and Configure ask one question, “Where should this run?”, with `placePicker`: a picture for each answer, the one in use marked, and nothing chosen for the owner on a first setup. Under the pictures goes only what the chosen one needs. Words like head, node and relay stay out of it. The owner's own machines, signed in to one account, connect when they press Connect: never ask them to approve themselves on the other one.
 - When a setting can't be changed from here, say where it can and link there. Never leave a card with nothing to press if there is a place to send people.
 - Never leave a button or a line on its own under a row. Give it a row with a name, or fold it into the row it belongs to.
 - Use the instance image on Home, on the phone’s Overview button and in its own card in General. The sailor hat is the default. A camera badge marks the editable image there. Reuse the tub icon picker for library icons, colours and uploads.

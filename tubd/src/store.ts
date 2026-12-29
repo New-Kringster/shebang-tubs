@@ -1191,7 +1191,7 @@ export class TubStore {
   }
 
   /**
-   * Where this instance puts tubs (Settings > Mesh): its own head, another head
+   * Where this instance puts tubs (Fleet > Network): its own head, another head
    * it joined with a code, or shebang's (the hub with TUBD_MESH=hub, else the
    * tubs mesh). Shebang's need the services agreed to and connected; a 409 says so.
    */
@@ -1226,7 +1226,7 @@ export class TubStore {
     const c = this.cfg.instance?.meshHead;
     if (c?.kind === 'own') {
       const head = this.cfg.meshHead;
-      if (!head?.on) throw new TubError(409, 'this instance\'s own mesh head is off: turn it on in Settings > Mesh');
+      if (!head?.on) throw new TubError(409, 'this instance\'s own mesh head is off: turn it on in Fleet > Network');
       return { kind: 'own', api: head.api, server: OWN_HEAD_SERVER };
     }
     if (c?.kind === 'join') return { kind: 'join', api: this.joinedApi(c.server, c.code), server: c.server.replace(/\/$/, '') };
@@ -1311,7 +1311,7 @@ export class TubStore {
    * its machine leaves the mesh and the sidecar goes.
    */
   setMesh(name: string, on: boolean, opts: { auto?: boolean } = {}): Promise<TubInfo> {
-    if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Settings > Mesh first'));
+    if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Fleet > Network first'));
     return this.busy(name, on ? 'joining the mesh' : 'leaving the mesh', async () => {
       const state = await this.known(name);
       const rec = state.tubs[name];
@@ -2489,7 +2489,7 @@ export class TubStore {
       if (off) throw new TubError(409, 'Turn on ' + off.toUpperCase() + ' in Shebang services first.');
     }
     const svc = hosted ? this.meshServices(false) : meta.relay ? await relayClient(this.stateDir) : this.cfg.shebang;
-    if (!svc) throw new TubError(409, meta.relay ? 'Set up a fleet relay first in Settings > Mesh' : 'this tubd was started without shebang services');
+    if (!svc) throw new TubError(409, meta.relay ? 'Set up a fleet relay first in Settings > App services' : 'this tubd was started without shebang services');
     const app = svc.appName(name);
     const haveSecrets = rec.shebang?.app === app && /^SHEBANG_APP_KEY=./m.test(env) && (!uses.includes('mqtt') || /^MQTT_PASSWORD=./m.test(env));
     const got = await svc.provision(name, uses, haveSecrets);

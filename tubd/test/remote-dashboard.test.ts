@@ -260,7 +260,7 @@ test('manual approvals and older Connect directories survive changing the login 
         const response = await fetch(url + '/v1/services/consent', { method: 'PUT', body: '{"agreed":false}',
           headers: { cookie: 'tubd_session=' + token, 'x-tubd-csrf': '1', 'content-type': 'application/json' } });
         assert.equal(response.status, 409);
-        assert.match(await response.text(), /Disconnect from Fleet/);
+        assert.match(await response.text(), /Turn off Connect in Fleet/);
         assert.equal(withdrawals, 0);
         assert.equal(hidden, 0);
         assert.equal((await remote.connect({ scope: 'hide' })).connected, false);

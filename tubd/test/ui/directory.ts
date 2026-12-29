@@ -18,7 +18,7 @@ try {
       ['relay-wait','Cancel connection',{kind:'cancel'}],
     ] as const) {
       await p.context().addCookies([{name:'mock',value:mode,url:mock.url}]);
-      await p.goto(mock.url+'/?state='+mode+'#/settings/mesh');
+      await p.goto(mock.url+'/?state='+mode+'#/settings/relay');
       await p.click('[data-service=mqtt] .service-setup');
       if(mode==='relay-directory') {
         await p.click('.places [data-kind=join]');
@@ -37,7 +37,7 @@ try {
     // A connection still being made finishes on screen without a press.
     let done=false;
     await p.route('**/v1/relay/settings',r=>done?r.fulfill({json:{configured:['mqtt','turn'],kind:'join',privateKind:'join',beta:true,switches:{mqtt:true,turn:true},member:{name:'tubs-a',host:'relay.example.com',routes:[]},members:[],targets:[],directory:{heads:[]}}}):r.fallback());
-    await p.goto(mock.url+'/?state=finish#/settings/mesh');
+    await p.goto(mock.url+'/?state=finish#/settings/relay');
     await p.getByText('Connecting to relay.example.com').waitFor();
     done=true;
     await p.getByText('Connected to relay.example.com').waitFor({timeout:12000});

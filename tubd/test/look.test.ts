@@ -272,7 +272,7 @@ describe('tags, groups and the mesh switch on a store', () => {
 
   it('a single tub can\'t join while the mesh is off for the instance', async () => {
     assert.equal(store.meshOn, false);
-    await assert.rejects(store.setMesh('notes', true), /switch it on in Settings/);
+    await assert.rejects(store.setMesh('notes', true), /switch it on in Fleet/);
     assert.deepEqual(store.meshStatus(), { on: false, sync: { running: false, done: 0, total: 0, errors: {} } });
   });
 });

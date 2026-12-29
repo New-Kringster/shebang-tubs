@@ -23,6 +23,7 @@
   background: var(--plate); border: 0; border-radius: var(--tile); box-shadow: var(--rim);
 }
 .page { height: 100%; }
+.in-card .page { border-radius: 0; box-shadow: none; }
 .top-status { display: flex; margin-right: auto; }
 .page { padding: 18px; }
 .page-head, .center-tools { gap: 10px; flex-wrap: wrap; align-items: center; }

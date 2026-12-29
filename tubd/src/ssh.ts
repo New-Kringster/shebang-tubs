@@ -144,7 +144,7 @@ export class AgentSsh {
     return this.change((s) => {
       const known = s.machines[facts.id];
       if (known && !known.hostKeys.some((k) => facts.hostKeys.includes(k)))
-        throw new TubError(409, `${known.name} is known with different SSH host keys. If you reinstalled SSH there, the owner removes the machine on the Agents page, then you run this again.`);
+        throw new TubError(409, `${known.name} is known with different SSH host keys. If you reinstalled SSH there, the owner removes the machine on the Fleet page, then you run this again.`);
       const was = s.agents[agent] ?? (previous ? s.agents[previous] : undefined);
       if (auto && was && was.machine !== facts.id) throw new TubError(409, 'this agent is set up on another machine');
       const off = auto && was?.off === true;
@@ -263,12 +263,12 @@ export class AgentSsh {
   async certificate(agent: string, name: string) {
     const a = this.state.agents[agent];
     if (!a) throw new TubError(409, 'this machine is not set up for SSH yet: run `shebang-tubs ssh setup`');
-    if (!a.allowed) throw new TubError(403, 'the owner has not allowed this agent yet: ask them to press Allow on the Agents page in Settings');
+    if (!a.allowed) throw new TubError(403, 'the owner has not allowed this agent yet: ask them to press Allow on the Fleet page');
     const m = Object.values(this.state.machines).find((x) => x.name === name || x.id === name);
     if (!m) throw new TubError(404, `no machine called ${name}; \`shebang-tubs ssh\` lists them`);
     if (m.id === a.machine) throw new TubError(400, `you are already on ${m.name}`);
     const access = this.access(this.state, agent, m);
-    if (!access.ssh) throw new TubError(403, `the owner has not given this agent SSH to ${m.name}; they can on the Agents page in Settings`);
+    if (!access.ssh) throw new TubError(403, `the owner has not given this agent SSH to ${m.name}; they can on the Fleet page`);
     await this.ca();
     const dir = await mkdtemp(path.join(this.dir, 'sign-'));
     try {

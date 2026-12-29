@@ -11,7 +11,7 @@ try {
   const errors: Error[] = [];
   page.on('pageerror', e => errors.push(e));
   await page.context().addCookies([{ name: 'mock', value: 'mesh-off', url: mock.url }]);
-  await page.goto(mock.url + '/#/settings/mesh');
+  await page.goto(mock.url + '/#/fleet/mesh');
   const setup = async (name: string) => {
     // Set up once already, its row opens the popup that changes where it runs.
     await page.locator(':is(.mesh-setup-open, .mesh-current)').waitFor();
@@ -56,12 +56,12 @@ try {
   await save.click();
   await details('10');
   await page.keyboard.press('Escape');
-  assert.doesNotMatch(await page.locator('.mesh-settings').innerText(), /Join codes|Your tubs on the mesh|Rules|Networks/);
+  assert.doesNotMatch(await page.locator('.mesh-settings').innerText(), /Join codes|Your tubs on the mesh|Networks/);
   await page.goto(mock.url + '/#/tubs');
   await page.locator('.core-group .group-open').click();
   await page.getByText('Tubs Mesh', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
-  await page.goto(mock.url + '/#/settings/mesh');
+  await page.goto(mock.url + '/#/fleet/mesh');
   await disable();
   await setup('Another Tubs');
   await page.locator('.mesh-head-form summary').click();
@@ -74,10 +74,9 @@ try {
   await save.click();
   await page.locator('.mesh-current', { hasText: 'Shebang MESH' }).waitFor();
   await page.locator('.mesh-current img[src="/brands/shebang.svg"]').waitFor();
-  await page.locator('.mesh-settings a[href="#/mesh"]').click();
   const editor = page.frameLocator('.mesh-editor');
   await editor.getByText('4 slots left').waitFor();
-  await page.locator('a[href="#/mesh/devices"]').click();
+  await page.locator('a[href="#/fleet/network/devices"]').click();
   await editor.getByRole('radio', { name: 'Tubs', exact: true }).click();
   await editor.getByText('notes-tub', { exact: true }).first().click();
   await editor.locator('a[href="/#/tub/notes"]').waitFor();

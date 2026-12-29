@@ -336,7 +336,7 @@ export class MeshHead {
   };
 
   private need(): Hub {
-    if (!this.hub) throw new HttpError(409, 'this instance\'s mesh head is off: turn it on in Settings > Mesh');
+    if (!this.hub) throw new HttpError(409, 'this instance\'s mesh head is off: turn it on in Fleet > Network');
     return this.hub;
   }
 }
