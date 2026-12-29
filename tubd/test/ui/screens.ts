@@ -129,11 +129,6 @@ export const SCREENS: Screen[] = [
   { name: 'setup-info', mode: 'setup', hash: '', ready: '.setup-admin', then: (p) => p.locator('.auth-head button').click() },
   { name: 'signin-desktop', mode: 'signin-desktop', hash: '', ready: '.auth-body .identity-card' },
   { name: 'signin', mode: 'signin', hash: '', ready: '.sherlock-embed:not(.loading) iframe' },
-  { name: 'signin-aquarium-on', mode: 'signin', hash: '', ready: '.sherlock-embed:not(.loading) iframe', then: async p => {
-    await p.evaluate(() => localStorage.setItem('tubs.aquarium', 'on'));
-    await p.reload();
-    await p.waitForSelector('.sherlock-embed:not(.loading) iframe');
-  } },
   // The embedded sign-in can't start: why, and the old button.
   { name: 'signin-embed-down', mode: 'signin-embed-down', hash: '', ready: '.sherlock-fallback:not([hidden]) .btn' },
   // Settings › Shebang services › Your account: linking shebang in a dialog, with the embedded sign-in.
