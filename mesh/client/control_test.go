@@ -456,7 +456,7 @@ func TestATunnelRunByHandIsStopped(t *testing.T) {
 		go func() { ended <- cmd.Wait() }()
 		dir := t.TempDir()
 		saveStatus(dir, Status{PID: cmd.Process.Pid, UpdatedAt: updated.Unix()})
-		if err := stopByHand(dir); err != nil {
+		if _, err := stopByHand(dir); err != nil {
 			t.Fatal(err)
 		}
 		return cmd, ended
@@ -464,7 +464,7 @@ func TestATunnelRunByHandIsStopped(t *testing.T) {
 	_, ended := run(time.Now())
 	select {
 	case <-ended:
-	default:
+	case <-time.After(5 * time.Second):
 		t.Fatal("it still runs")
 	}
 	// That one ended long ago. Something else may have its number now.
@@ -476,7 +476,7 @@ func TestATunnelRunByHandIsStopped(t *testing.T) {
 		_ = other.Process.Kill()
 		<-ended
 	}
-	if err := stopByHand(t.TempDir()); err != nil {
+	if _, err := stopByHand(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 }

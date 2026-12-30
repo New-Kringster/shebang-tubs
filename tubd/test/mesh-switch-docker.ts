@@ -136,6 +136,17 @@ try {
   assert.equal((await until('the switch is back', view)).on, false);
   await turn(true);
   assert.equal((await connected(home.mesh)).node.id, hand.node.id);
+  // Without a service manager nothing could start it again, so it isn't stopped either.
+  const byHand = async () => (await sudo('pgrep', 'shebang-mesh')).trim();
+  const first = await byHand();
+  assert(await refused(sudo('unshare', '-m', 'sh', '-c', 'mount -t tmpfs none /run/systemd && shebang-mesh control 1001')));
+  assert.equal(await byHand(), first, 'it was stopped');
+  // A move that can't be saved: the tunnel comes back, without the terminal it had.
+  await sudo('mkdir', '/var/lib/shebang-mesh/state.json.tmp');
+  assert(await refused(sudo('shebang-mesh', 'join', await code(work, 'laptop'), '--server', work.mesh, '--replace')));
+  await sudo('rmdir', '/var/lib/shebang-mesh/state.json.tmp');
+  assert.equal((await connected(home.mesh)).node.id, hand.node.id);
+  assert.notEqual(await byHand(), first, 'it never stopped');
   await sudo('shebang-mesh', 'join', await code(work, 'laptop'), '--server', work.mesh, '--replace');
   await connected(work.mesh);
   assert.equal((await sudo('pgrep', '-c', 'shebang-mesh')).trim(), '1', 'the one run by hand is still there');

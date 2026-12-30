@@ -53,6 +53,9 @@ func cmdControl(dir string, user int) {
 	if st, err := loadState(dir); err != nil || st.Token == "" {
 		fail("This machine isn't on a mesh hub.")
 	}
+	if !serviceAvailable() {
+		fail("There's no service manager here to start the tunnel again, so nothing was changed.")
+	}
 	// The running tunnel saves too, and would put back who could switch it before.
 	resume, err := stopTunnel(dir)
 	if err != nil {
@@ -147,13 +150,16 @@ func enroll(server, code, dir string) (*State, error) {
 // stopTunnel stops the tunnel this machine has, before what it saved changes,
 // and says how to go back to it. The tests have one of their own.
 var stopTunnel = func(dir string) (func(), error) {
-	resume, err := stopService()
-	if err == nil {
-		if err = stopByHand(dir); err != nil {
-			resume()
-		}
+	service, err := stopService()
+	if err != nil {
+		return nil, err
 	}
-	return resume, err
+	byHand, err := stopByHand(dir)
+	if err != nil {
+		service()
+		return nil, err
+	}
+	return func() { service(); byHand() }, nil
 }
 
 // usable: whether a tunnel can be made from what a head sent.
