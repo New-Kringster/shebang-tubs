@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +15,10 @@ type State struct {
 	Token      string  `json:"token"`
 	PrivateKey string  `json:"privateKey"`
 	Config     *Config `json:"config"`
+	// Off: switched off at this computer. It stays joined, and stays off after a restart.
+	Off bool `json:"off,omitempty"`
+	// Control: the user who may switch it without being root (control.go). 0 is nobody.
+	Control int `json:"control,omitempty"`
 }
 
 func defaultStateDir() string {
@@ -35,10 +40,21 @@ func loadState(dir string) (*State, error) {
 	return &s, json.Unmarshal(b, &s)
 }
 
+// saveState and saveRunning take turns, also between programs: joining runs
+// beside the tunnel it replaces.
 func saveState(dir string, s *State) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return writeState(dir, s)
+}
+
+func writeState(dir string, s *State) error {
 	b, _ := json.MarshalIndent(s, "", "  ")
 	tmp := filepath.Join(dir, "state.json.tmp")
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
@@ -75,8 +91,29 @@ func loadStatus(dir string) (Status, bool) {
 	return s, json.Unmarshal(b, &s) == nil
 }
 
-func markRemoved(dir string) error {
-	if err := saveState(dir, &State{Removed: true}); err != nil {
+// errMoved: this machine has joined another head since this tunnel started.
+var errMoved = errors.New("this machine is on another mesh hub now")
+
+// saveRunning saves what a running tunnel keeps, unless it is no longer the
+// one this machine has: another join, or leaving, wins over an old tunnel.
+func saveRunning(dir, token string, s *State) error {
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	now, err := loadState(dir)
+	if err != nil {
+		return err
+	}
+	if now.Token != token {
+		return errMoved
+	}
+	return writeState(dir, s)
+}
+
+func markRemoved(dir, token string) error {
+	if err := saveRunning(dir, token, &State{Removed: true}); err != nil {
 		return err
 	}
 	_ = os.Remove(filepath.Join(dir, "status.json"))

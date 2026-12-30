@@ -113,6 +113,19 @@ Host SSH needs the system OpenSSH client, an existing verified host key and a us
 
 Desktop runs one foreground SSH session at a time. Leaving it asks to disconnect. The local xterm display resizes with the window. OpenSSH requests a remote TTY over pipes, so the remote program may retain its default rows and columns. This web terminal is part of Desktop and does not start a browser-accessible SSH server.
 
+## Tunnel
+
+Open **Tunnel** to see which private network this computer is on. The cable connects this computer to a socket. Each machine has one socket per active private network. Machines on the same Shebang account share a network called **Shebang services**.
+
+- Turn the switch off to disconnect. This computer keeps its place and address and stays disconnected after a restart. Switching on or off needs no password.
+- Drag the cable to another socket or click the socket to move. Moving between networks on the same machine needs no password. Moving to another machine requires this computer’s password because the tunnel runs as a system service. This computer then leaves the previous machine’s network.
+- If you set up the tunnel in a terminal, choose **Allow** once to let Tubs switch it on and off.
+- Choose **Remove from network** to leave the network and remove the service.
+
+Only online machines you can manage from this computer appear here. To join a network, this computer must be able to reach the machine’s own address.
+
+Tunnel works on Linux and macOS. It’s not available on Windows yet.
+
 ## Set up a machine
 
 - **Add machine → Install on a new server** creates a single-use invitation. Choose **Local only** or sign in for **Shebang Connect**. Review **New machine defaults**, choose **Get install command → Copy command** and paste it into the server console or SSH session from the Tubs checkout. Both paths match automatically. Treat the command and shell history as secrets. A failed Desktop invitation cannot become a website installation.
@@ -143,7 +156,7 @@ An active direct dashboard on a compatible controller renews its existing 30-day
 
 ## Packages and checks
 
-Run `npm run package` on each target OS with its matching Electron runtime. Use a clean runtime directory. Move an earlier output aside before rebuilding. The native build script assembles the app, its production dependencies and only the necessary sibling adapters into `dist/<platform>-<arch>/`. Entry points are `Tubs Desktop.exe`, `Tubs Desktop.app` and `tubs-desktop`. macOS defaults to ad hoc signing. For builds from the same signer, set `TUBS_MAC_SIGN_IDENTITY` to the 40-character SHA-1 fingerprint of your installed code signing identity before packaging. Use the same identity and bundle ID for updates. Distribution and notarization are separate steps.
+Run `npm run package` on each target OS with its matching Electron runtime. Use a clean runtime directory. Move an earlier output aside before rebuilding. It first builds the program that holds this computer's tunnel ([`mesh/client`](../mesh/client)) with Go, or with Docker if Go isn't installed. There is none for Windows. Run `npm run mesh` for it alone. The native build script assembles the app, its production dependencies and only the necessary sibling adapters into `dist/<platform>-<arch>/`. Entry points are `Tubs Desktop.exe`, `Tubs Desktop.app` and `tubs-desktop`. macOS defaults to ad hoc signing. For builds from the same signer, set `TUBS_MAC_SIGN_IDENTITY` to the 40-character SHA-1 fingerprint of your installed code signing identity before packaging. Use the same identity and bundle ID for updates. Distribution and notarization are separate steps.
 
 On macOS, [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) uses the **Tubs Desktop Safe Storage** item in the login keychain. An ad hoc update can look like a different application to Keychain. **Allow** works once. **Always Allow** is for a trusted app identity. After a denial, this launch pauses background retries until **Retry Keychain access** in Connect or Fleet, or an explicit sign-in. A saved encrypted login stays in place.
 
@@ -158,6 +171,9 @@ xvfb-run -a -s '-screen 0 2000x2100x24' node test/onboarding.mjs
 xvfb-run -a -s '-screen 0 2150x2640x24' node test/leader-setup.mjs
 xvfb-run -a -s '-screen 0 2000x2100x24' node test/fleet-session.mjs
 xvfb-run -a node test/live.mjs
+xvfb-run -a -s '-screen 0 1600x1600x24' node test/tunnel.mjs
+# With Docker on Linux: the Tunnel page's code against real networks
+npm run mesh && node test/tunnel-docker.mjs
 ```
 
 The tests use loopback fixtures, temporary profiles and the sibling services and tubd modules. Install those projects’ test dependencies first. The Electron harness is a separate entry point excluded from packaging. It uses the real setup peers and tubd session and upload handlers, with a disposable identity provider and workload store. The dashboard smoke test starts two loopback machines. The first refuses dashboard files so a remote UI dependency fails the test. It checks navigation at desktop and compact sizes, keyboard and mouse search, draft recovery, the native menu callbacks, restart, session isolation, blocked links, browser handoffs, file selection, downloads, removal, an unreachable machine and a non-default service terminal. A test-only SSH stream exercises the host terminal and its input without logging in anywhere. Dashboard screenshots combine the two Chromium surfaces at their native bounds. Use an isolated display on Linux and Windows because these smoke tests exercise the clipboard. Screenshots are under `.shots/` with the invitation masked. The smoke suite requires no Docker workload or hosted account.

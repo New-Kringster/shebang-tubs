@@ -18,6 +18,7 @@ for (const path of [
   '../brand/connect.svg',
   '../tubd/web/services-terms.js',
   '../tubd/web/desktop-tools.js',
+  '../tubd/web/mesh/vlan.js',
   '../tubd/web/brands/instance-hat.svg',
 ]) {
   await copyFile(path, dir + path.split('/').pop());
