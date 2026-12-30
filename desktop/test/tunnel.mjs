@@ -212,6 +212,7 @@ try {
   await socket('studio', 'home').click();
   await ask(page).getByRole('button', { name: 'Move' }).click();
   await page.locator('#notice.error').filter({ hasText: 'Couldn’t plug in to studio.' }).waitFor();
+  assert(await page.evaluate(() => document.querySelector('#notice').getBoundingClientRect().top - document.querySelector('.tunnel').getBoundingClientRect().bottom) >= 10, 'The message touches the picture');
   await plugged('workshop', 'tools');
   await page.screenshot({ path: join(out, 'failed.png') });
   await page.getByRole('button', { name: 'Dismiss message' }).click();

@@ -692,6 +692,7 @@ body.desktop-setup .role-choice:is(:hover, :focus-visible) { background: #383b3e
 .tunnel-plug.in::after { display: none; }
 .tunnel:is([data-state=off], [data-state=disabled], [data-state=moving], [data-state=connecting]) .tunnel-plug.in { background: #8b9197; }
 .tunnel.pulling, .tunnel.pulling * { cursor: grabbing; user-select: none; }
+.tunnel ~ #notice { margin-top: 14px; }
 .tunnel-empty { grid-column: 1 / -1; display: grid; justify-items: center; gap: 12px; text-align: center; }
 .tunnel-empty > .icon { width: 34px; height: 34px; opacity: .6; }
 .tunnel-empty :is(h2, p) { margin: 0; }

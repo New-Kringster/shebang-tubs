@@ -27,6 +27,24 @@ npm run typecheck # uses tubd's TypeScript (run npm install in ../tubd)
 The real kernel side (WireGuard, nftables, machines joining) is tested by
 shebang services' `test/hub-lab.ts` and tubd's own-head lab.
 
+## The switch at the computer
+
+`shebang-mesh join CODE --server URL` installs a service that runs as root.
+With `--control UID` that person can also reach `/var/run/shebang-mesh/control.sock`.
+`GET /` says where the tunnel goes and `PUT / {"on": false}` turns it off
+until it is turned on again, also after a restart. It never gives out the
+token or the private key. Joining, moving to another head and leaving still
+need root:
+
+- `join --replace` moves a computer to another head. The first enrollment is
+  given up only after the new head has accepted the code. The switch stays
+  with the same person.
+- `control UID` adds the switch to a computer that joined without one.
+
+Tubs Desktop's Tunnel page uses this (`desktop/src/tunnel.mjs`). After changing
+the client, build it into `mesh/dist` and run `node test/mesh-switch-docker.ts`
+in tubd: a computer with systemd and two heads, all in Docker.
+
 ## IPv6 transport
 
 WireGuard can reach the head and direct peers over IPv4 or IPv6. The
