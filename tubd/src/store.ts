@@ -4,13 +4,13 @@ import { relaySwitches } from './relay/switches.ts';
 import { isIPv6 } from 'node:net';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { chmod, copyFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, cp, lstat, mkdir, readdir, readFile, readlink, rename, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse, parseDocument } from 'yaml';
 import { extractTubZip, OUTSIDE_MARK, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
 import { TubCompose, type ServiceStatus } from './compose.ts';
-import { checkOwnFiles, lintFiles } from './compose-files.ts';
+import { checkOwnFiles, lintFiles, strayFiles } from './compose-files.ts';
 import { ImageScans } from './scans.ts';
 import { databaseTransfer } from './database.ts';
 import { dockerExec, dockerRun, SHELL, type ExecOptions, type ExecResult, type ExecSession } from './terminal.ts';
@@ -25,7 +25,7 @@ import { runGuide } from './guide.ts';
 import { ICON_COLOR, ICON_MAX_BYTES, ICON_NAME, ICON_TYPES, isIconFile, UPLOADED_ICON, type IconLibrary } from './icons.ts';
 import { TubError } from './errors.ts';
 import { listDir, readText as readTubFile, writeText as writeTubFile, type FileListing, type FileText } from './files.ts';
-import { checkOwn, fixedHostPorts, leavesTub, lintTub, type LintIssue } from './lint.ts';
+import { checkOwn, fixedHostPorts, leavesTub, lintTub, refuse, type ComposeConfig, type LintIssue } from './lint.ts';
 import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
 import { Organizer, type Arrangement, type PageOrder } from './organize.ts';
 import { BLOCK_BITS, type Cidr, overlaps, parseCidr, SubnetError, Subnets, planNetworks, type NetworkPlan } from './subnets.ts';
@@ -242,8 +242,11 @@ interface StagedDeploy {
 interface RestoredData {
   /** The .env the tub will have. */
   env: string;
-  /** Stops the tub and swaps its data for the snapshot's. Resolves to the snapshot of what was there, taken just before. */
-  put(): Promise<string | undefined>;
+  /**
+   * Stops the tub and swaps its data for the snapshot's. Resolves to the snapshot of what was there, taken just before.
+   * `check` gets a folder with the data that comes in, before anything goes: it may add the rest of the tub, and refuse.
+   */
+  put(check: (tree: string) => Promise<void>): Promise<string | undefined>;
   /** The deploy failed: puts the tub back as it was before put(). `started`: its version may have containers by now. Resolves to the error to give, which says so. */
   back(err: unknown, started: boolean): Promise<unknown>;
 }
@@ -3261,9 +3264,13 @@ export class TubStore {
     let newClient: { provider: ProviderId; client?: string } | undefined;
     let newApp: (() => Promise<void>) | undefined;
     let started = false;
+    /** The images the version there now was built into: a build takes over their names. */
+    let built: Map<string, string> | undefined;
     try {
       await rm(path.join(staging, '.git'), { recursive: true, force: true });
       checkOwnFiles(staging);
+      // What the tub keeps. A restore brings an .env of its own.
+      if (existing) checkOwn(live, ['data', 'restore', ...(opts.data ? [] : ['.env'])]);
       // No compose file at all: a build pack writes one (and what it builds from) into the tub.
       const packed = await applyPack(staging, name, opts.build ?? {}, { onOutput: log.output, sites: this.cfg.sitesBin });
       if (packed) {
@@ -3356,17 +3363,8 @@ export class TubStore {
       // Checked before its owner has answered: a value the compose file insists on may still be missing.
       const unanswered = new Set(missingKeys(meta, parseEnv(await readText(path.join(staging, '.env')))));
       const staged = () => Object.assign(this.compose(name, staging, { port, ...recPorts, domain, addresses }), { unanswered });
-      // Before Compose reads the tub: which files that would be.
-      const named = await lintFiles(staging, (values) => staged().fillIn(values));
-      if (named.always.length) throw new TubError(422, 'the tub did not pass checks', named.always);
-      const [config, exporting] = await Promise.all([staged().config(), staged().exportConfig()]).catch((err: unknown) => {
-        // What Compose says may be about such a file, and quote it.
-        if (named.whileOn.length) throw new TubError(422, 'the tub did not pass checks', [...named.whileOn, { level: 'error', message: 'Compose can\'t read this tub either. Correct the above to see why' }]);
-        throw err;
-      });
+      const { config, issues } = await this.examine(name, staging, staged(), meta, state, { dataOf: existing && !opts.data ? live : staging });
       const raw = parse(await readFile(path.join(staging, 'compose.yaml'), 'utf8')) as unknown;
-      const issues = lintTub({ tubDir: staging, config, exporting, meta, takenPorts: takenPorts(state, name), keptVolumes: new Set(namedVolumes(raw)) });
-      issues.push(...named.whileOn.filter((i) => Object.hasOwn(config.services, i.service!) || Object.hasOwn(exporting.services, i.service!)));
       if (packed?.pack === 'dockerfile' || packed?.pack === 'railpack') {
         issues.push({
           level: 'warning',
@@ -3386,8 +3384,7 @@ export class TubStore {
       if (namedVolumes(raw).length) issues.push({ level: 'warning', message: `named volumes (${namedVolumes(raw).join(', ')}) are kept in data/volumes, so they travel with the tub` });
       const noAccount = accountRequired(meta, this.cfg.providers?.default);
       if (noAccount) issues.push({ level: 'error', message: noAccount });
-      const errors = issues.filter((i) => i.level === 'error');
-      if (errors.length) throw new TubError(422, 'the tub did not pass checks', errors);
+      refuse(issues);
       if (meta.auth) issues.push(...(await authWarnings(staging, meta, this.cfg.providers)));
       issues.push(...(await this.iconWarnings(staging, meta)));
       if (withheld.length) issues.push({ level: 'warning', message: `${withheld.join(', ')} ${withheld.length === 1 ? 'was' : 'were'} withheld from this third-party version. The owner can set ${withheld.length === 1 ? 'it' : 'them'} on the tub` });
@@ -3468,6 +3465,7 @@ export class TubStore {
 
       // Built before anything changes, from the new version's own folder: a
       // build that fails leaves the tub, its folder and its history as they were.
+      if (existing && !opts.data) built = await this.builtImages(name, live);
       // Images that arrived in the zip become this tub's images; the rest are built.
       const fromZip = new Set<string>();
       const files = await composeFiles(staging);
@@ -3535,7 +3533,12 @@ export class TubStore {
         }
         if (opts.data) {
           log.step('Putting the data of the snapshot back');
-          snapshot = await opts.data.put();
+          snapshot = await opts.data.put(async (tree) => {
+            await copyToCheck(staging, tree, KEEP_ON_UPDATE);
+            await rm(path.join(tree, '.env'), { force: true });
+            await copyFile(path.join(staging, '.env'), path.join(tree, '.env'));
+            refuse((await this.examine(name, tree, Object.assign(this.compose(name, tree, draft), { unanswered }), meta, state)).issues);
+          });
         } else if (opts.snapshot !== false && Snapshots.hasData(live)) {
           try {
             log.step('Taking a snapshot of the data');
@@ -3547,16 +3550,10 @@ export class TubStore {
       }
 
       if (existing) {
-        for (const entry of await readdir(live)) {
-          if (!KEEP_ON_UPDATE.has(entry)) await rm(path.join(live, entry), { recursive: true, force: true });
-        }
-        for (const entry of await readdir(staging)) {
-          if (!KEEP_ON_UPDATE.has(entry) || entry === '.env') {
-            await rm(path.join(live, entry), { recursive: true, force: true });
-            await rename(path.join(staging, entry), path.join(live, entry));
-          }
-        }
-        await mkdir(path.join(live, 'restore'), { recursive: true });
+        await this.swapIn(name, staging, async () => {
+          // With the data as it is now: the app may have changed it since, or `data` holds files that Compose reads.
+          if (!opts.data) refuse((await this.examine(name, live, Object.assign(this.compose(name, live, draft), { unanswered }), meta, state)).issues);
+        });
       } else {
         await mkdir(path.join(staging, 'restore'), { recursive: true });
         await rename(staging, live);
@@ -3568,9 +3565,9 @@ export class TubStore {
             issues.push({ level: 'warning', message: `it keeps its data in a plain folder: no disk of its own was made (${(err as Error).message})` });
           }
         }
+        await rename(this.overrideFile(name, staging), this.overrideFile(name));
       }
-
-      await rename(this.overrideFile(name, staging), this.overrideFile(name));
+      built = undefined;
 
       // The new version in the history, before it is built: the history matches the folder even if the build fails.
       try {
@@ -3657,10 +3654,63 @@ export class TubStore {
       };
     } catch (err) {
       await rm(this.overrideFile(name, staging), { force: true });
+      if (built) await this.nameImages(name, built).catch((e: Error) => console.error(`${name}: images not named again: ${e.message}`));
       if (newClient) await this.cfg.providers?.release(newClient.provider, name, newClient.client).catch(() => undefined);
       if (newApp) await newApp().catch(() => undefined);
       throw opts.data ? await opts.data.back(err, started) : err;
     }
+  }
+
+  /**
+   * The checks a version has to pass, on its files in `dir`: that they are the tub's own, and lintTub on what Compose
+   * makes of them. Compose reads the tub only when `judge` has let the files pass that it would read. `dataOf`: where
+   * the tub's data is, if not there.
+   */
+  private async examine(name: string, dir: string, compose: TubCompose, meta: TubMeta, state: InstanceState, { dataOf, judge = refuse }: { dataOf?: string; judge?: (issues: LintIssue[]) => void } = {}): Promise<{ config: ComposeConfig; issues: LintIssue[] }> {
+    const own = strayFiles(dir);
+    judge(own);
+    const named = await lintFiles(dir, (values) => compose.fillIn(values));
+    judge(named.always);
+    const [config, exporting] = await Promise.all([compose.config(), compose.exportConfig()]).catch((err: unknown) => {
+      // What Compose says may be about such a file, and quote it.
+      const files = [...own, ...named.always, ...named.whileOn];
+      refuse(files.length ? [...files, { level: 'error', message: 'Compose can\'t read this tub either. Correct the above to see why' }] : []);
+      throw err;
+    });
+    const kept = new Set(namedVolumes(parse(await readFile(path.join(dir, 'compose.yaml'), 'utf8'))));
+    const issues = lintTub({ tubDir: dir, dataOf, config, exporting, meta, takenPorts: takenPorts(state, name), keptVolumes: kept });
+    issues.push(...named.whileOn.filter((i) => Object.hasOwn(config.services, i.service!) || Object.hasOwn(exporting.services, i.service!)));
+    return { config, issues };
+  }
+
+  /** Puts the version in `staging` in the place of the one the tub has, and runs `check`. If that fails, the tub has its files back. */
+  private async swapIn(name: string, staging: string, check: () => Promise<void>): Promise<void> {
+    const live = this.tubDir(name);
+    const old = this.stagingDir(name);
+    const via = path.join(this.stateDir, 'staging');
+    const putBack = [await keepFile(path.join(live, '.env'), via), await keepFile(this.overrideFile(name), via)];
+    let out = false;
+    try {
+      await moveCode(live, old);
+      out = true;
+      await moveCode(staging, live);
+      await rename(path.join(staging, '.env'), path.join(live, '.env'));
+      await rename(this.overrideFile(name, staging), this.overrideFile(name));
+      await mkdir(path.join(live, 'restore'), { recursive: true });
+      await check();
+    } catch (err) {
+      try {
+        if (out) for (const entry of await readdir(live)) if (!KEEP_ON_UPDATE.has(entry)) await rm(path.join(live, entry), { recursive: true, force: true });
+        await moveCode(old, live);
+        for (const put of putBack) await put();
+      } catch (e) {
+        (err as Error).message += `. Going back failed too: ${(e as Error).message}. The files of the version before are in ${old}`;
+        throw err;
+      }
+      await rm(old, { recursive: true, force: true });
+      throw err;
+    }
+    await rm(old, { recursive: true, force: true }).catch((e: Error) => console.error(`${name}: the files of the version before are still in ${old}: ${e.message}`));
   }
 
   // --- history --------------------------------------------------------------
@@ -3982,6 +4032,7 @@ export class TubStore {
       if (opts.code && !snap.code) throw new TubError(409, 'this snapshot is older than the tub\'s history, so it records no code version: restore its data only');
       const dir = this.tubDir(name);
       if (!existsSync(dir)) throw new TubError(409, `the folder of ${name} is gone: deploy it again, then restore the data`);
+      checkOwn(dir, ['data', 'restore']);
       const taken = snap.at.slice(0, 16).replace('T', ' ');
       const compose = this.compose(name, dir, rec);
       const env = await readText(path.join(dir, '.env'));
@@ -3992,7 +4043,7 @@ export class TubStore {
         }),
       );
       const was: Before = { rec, deployment: this.deployments.get(name), images: await this.builtImages(name, dir), putOverrideBack: await keepFile(this.overrideFile(name), path.join(this.stateDir, 'staging')), code: this.stagingDir(name) };
-      const put = async () => {
+      const put = async (check: (tree: string) => Promise<void>) => {
         was.cutShort = existsSync(this.restartMark(name, rec));
         was.ran = (await compose.ps()).some((s) => ['running', 'restarting', 'paused'].includes(s.state)) || was.cutShort;
         if (Snapshots.hasData(dir)) {
@@ -4009,7 +4060,7 @@ export class TubStore {
         was.leftOut = Snapshots.leftOut(dir, (await readMeta(dir)).export.exclude, this.snapshotDisk(rec));
         was.stopped = true;
         await compose.stop();
-        await this.snapshots.restore(name, id, dir, { ...this.snapshotDisk(rec), swapping: () => { was.dataGone = true; } });
+        await this.snapshots.restore(name, id, dir, { ...this.snapshotDisk(rec), swapping: async (tree) => { await check(tree); was.dataGone = true; } });
         if (Object.keys(managed).length) await setEnv(path.join(dir, '.env'), managed);
         return was.safety;
       };
@@ -4019,11 +4070,10 @@ export class TubStore {
       if (opts.code && snap.code !== (rec.version ?? (await this.history.head(name)))) {
         const sha = await this.history.resolve(name, snap.code!);
         const data: RestoredData = {
-          env: withEnv(await this.snapshots.envOf(name, id), managed),
-          put: async () => {
-            await put();
-            await mkdir(was.code, { recursive: true });
-            for (const entry of await readdir(dir)) if (!KEEP_ON_UPDATE.has(entry)) await rename(path.join(dir, entry), path.join(was.code, entry));
+          env: withEnv(await this.snapshots.envOf(name, id, dir), managed),
+          put: async (check) => {
+            await put(check);
+            await moveCode(dir, was.code);
             was.codeGone = true;
             return was.safety;
           },
@@ -4034,7 +4084,22 @@ export class TubStore {
         await rm(was.code, { recursive: true, force: true }).catch((e: Error) => console.error(`${name}: its code from before the restore is still in ${was.code}: ${e.message}`));
       } else {
         try {
-          safety = await put();
+          // This version runs already. What refuses it is only what comes with that data.
+          const meta = await readMeta(dir);
+          const had: LintIssue[] = [];
+          const note = (issues: LintIssue[] = []) => void had.push(...issues);
+          await this.examine(name, dir, compose, meta, state, { judge: note }).then((r) => note(r.issues), (err: TubError) => note(err.issues));
+          const judge = (issues: LintIssue[]) => refuse(issues.filter((i) => !had.some((h) => isDeepStrictEqual(h, i))));
+          safety = await put(async (tree) => {
+            await copyToCheck(dir, tree, KEEP_ON_UPDATE);
+            const override = this.overrideFile(name, tree);
+            await copyFile(this.overrideFile(name), override);
+            try {
+              judge((await this.examine(name, tree, this.compose(name, tree, rec, managed), meta, state, { judge })).issues);
+            } finally {
+              await rm(override, { force: true });
+            }
+          });
           await compose.up({ repair: was.cutShort });
           await rm(this.restartMark(name, rec), { force: true });
         } catch (err) {
@@ -5444,7 +5509,7 @@ export class TubStore {
   async followLogs(name: string, service: string | undefined, tail: number): Promise<{ stream: NodeJS.ReadableStream; stop: () => void }> {
     const state = await this.known(name);
     if (service && !(await this.compose(name, this.tubDir(name), state.tubs[name]).ps().catch(() => [])).some((s) => s.service === service)) throw new TubError(404, `${name} has no service named ${service}`);
-    const child = this.compose(name, this.tubDir(name), state.tubs[name]).followLogs(service, tail);
+    const child = await this.compose(name, this.tubDir(name), state.tubs[name]).followLogs(service, tail);
     return { stream: child.stdout!, stop: () => child.kill('SIGTERM') };
   }
 
@@ -6473,8 +6538,7 @@ export class TubStore {
       const sha = await this.history.head(name);
       const subject = sha ? (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim() : name;
       // The folder itself, not its last version: that one lacks what the app keeps out of its history.
-      await mkdir(staging, { recursive: true });
-      for (const entry of await readdir(live)) if (!KEEP_ON_UPDATE.has(entry)) await cp(path.join(live, entry), path.join(staging, entry), { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+      await copyCode(live, staging);
       await this.deployStaged(name, staging, {
         by: 'tubd', reason: 'deploy', message: `Started after setup: ${subject}`, images,
         ...(sha ? { facts: await this.factsOf(name, sha, subject) } : {}), ...(setup.hold ? { snapshot: false } : {}),
@@ -6671,7 +6735,7 @@ export class TubStore {
     const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
     if (!meta?.icon || !isIconFile(meta.icon)) throw new TubError(404, `${name} has no icon image`);
     const file = path.join(this.tubDir(name), meta.icon);
-    const st = await stat(file).catch(() => undefined);
+    const st = leavesTub(this.tubDir(name), file) ? undefined : await stat(file).catch(() => undefined);
     if (!st?.isFile() || st.size > ICON_MAX_BYTES) throw new TubError(404, `${name} has no icon image`);
     return { file, type: ICON_TYPES[path.extname(file).toLowerCase()]! };
   }
@@ -7334,6 +7398,44 @@ export function serviceAlias(tub: string, service: string, main: string): string
 /** A service name as it appears in an environment variable: TUB_PUBLIC_URL_<NAME>. */
 function envName(service: string): string {
   return service.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+}
+
+/** Moves all of a tub's folder but its data and its .env to another folder. */
+async function moveCode(from: string, to: string): Promise<void> {
+  await mkdir(to, { recursive: true });
+  for (const entry of await readdir(from)) {
+    if (KEEP_ON_UPDATE.has(entry)) continue;
+    await rename(path.join(from, entry), path.join(to, entry)).catch(async (err: unknown) => {
+      // An empty folder that Docker made for a mount: only root can move it, and it is no loss.
+      await rmdir(path.join(from, entry)).catch(() => {
+        throw err;
+      });
+    });
+  }
+}
+
+/** The same, copied. */
+async function copyCode(from: string, to: string): Promise<void> {
+  await mkdir(to, { recursive: true });
+  for (const entry of await readdir(from)) if (!KEEP_ON_UPDATE.has(entry)) await cp(path.join(from, entry), path.join(to, entry), { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+}
+
+/**
+ * Copies a tub's folder only to check it: all that Compose could read, and the links, `but` for these. The tub is
+ * stopped meanwhile, so many files at a time.
+ */
+async function copyToCheck(from: string, to: string, but?: ReadonlySet<string>): Promise<void> {
+  const copied = await Promise.allSettled((await readdir(from, { withFileTypes: true })).filter((e) => !but?.has(e.name)).map(async (e) => {
+    const [here, there] = [path.join(from, e.name), path.join(to, e.name)];
+    await rm(there, { recursive: true, force: true });
+    if (e.isSymbolicLink()) await symlink(await readlink(here), there);
+    else if (e.isDirectory()) {
+      await mkdir(there, { mode: 0o700 });
+      await copyToCheck(here, there);
+    } else if (e.isFile() && (await lstat(here)).size <= 1024 ** 2) await copyFile(here, there);
+  }));
+  // One that tubd can't read is as good as missing to Compose too.
+  for (const c of copied) if (c.status === 'rejected' && !['EACCES', 'ENOENT'].includes((c.reason as NodeJS.ErrnoException).code!)) throw c.reason;
 }
 
 /**

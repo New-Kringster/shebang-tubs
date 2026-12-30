@@ -137,7 +137,7 @@ describe('build packs', () => {
     };
     const refused = async (work: Promise<unknown>, ...names: string[]) => {
       const err = await work.then(() => assert.fail('it went ahead'), (e: unknown) => e as TubError);
-      assert.deepEqual(err.issues?.map((i) => i.message) ?? err.message, names.map((n) => `${n} is a link out of the tub folder, so it would not travel with the tub`));
+      assert.deepEqual(err.issues?.map((i) => i.message) ?? err.message, names.map((n) => `${n} is a link out of the tub folder, so it would not travel with the tub. Replace the link with the file itself`));
     };
     const railpack = path.join(elsewhere, 'railpack');
     await writeFile(railpack, '#!/bin/sh\necho \'{}\' > railpack-plan.json\necho \'{}\' > railpack-info.json\n');

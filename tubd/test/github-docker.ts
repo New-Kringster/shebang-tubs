@@ -318,16 +318,18 @@ try {
     assert.ok(err instanceof TubError && err.status === 422, String(err));
     return err.issues!.map((i) => (i.service ? `${i.service}: ${i.message}` : i.message));
   };
-  const leaves = 'is a link out of the tub folder, so it would not travel with the tub';
+  const leaves = 'is a link out of the tub folder, so it would not travel with the tub. Replace the link with the';
+  const file = `${leaves} file itself`;
+  const any = `${leaves} file or folder itself, or mount the other disk at that folder`;
   await link('pages', '../site/site');
-  assert.deepEqual(await refused(), [`web: bind mount pages ${leaves}`]);
+  assert.deepEqual(await refused(), [`web: bind mount pages ${any}`]);
   await link('app.env', '../site/tub.yaml');
-  assert.deepEqual(await refused(), [`web: env_file app.env ${leaves}`]);
+  assert.deepEqual(await refused(), [`web: env_file app.env ${any}`]);
   await link('.env', '../site/tub.yaml');
-  assert.deepEqual(await refused(), [`.env ${leaves}`]);
+  assert.deepEqual(await refused(), [`.env ${file}`]);
   await rm(path.join(links, '.env'));
   await link('images/web.tar', '../../web.tar');
-  assert.deepEqual(await refused(), [`images/web.tar ${leaves}`]);
+  assert.deepEqual(await refused(), [`images/web.tar ${file}`]);
   assert.equal(await page(linked.deploy!.port!), 'linked');
   await store.remove('ghlinks');
 

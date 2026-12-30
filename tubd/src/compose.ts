@@ -1,9 +1,10 @@
 // Docker Compose for one tub: its own compose.yaml plus tubd's override,
 // under the project name tub-<name> (TUBD_PROJECT_PREFIX changes tub-).
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { parseEnv } from './env.ts';
 import type { ComposeConfig } from './lint.ts';
 import { PROJECT_PREFIX } from './override.ts';
 import { LOCALE, passedOn, run, RunError } from './run.ts';
@@ -33,6 +34,12 @@ export function interruptedReplacements(project: string, listing: string): strin
   }
   return leftovers;
 }
+
+/** Compose writes a $ as $$, so its output can be read again. This reads it as what it stands for: a name in it is the one Compose uses. */
+const plain = (_: string, v: unknown): unknown => (typeof v === 'string' ? v.replaceAll('$$', '$') : v);
+
+/** The time zone and languages that an .env sets, by a hash of what goes into it: asked once, not before every command. */
+const ownLocales = new Map<string, Promise<string[]>>();
 
 export class TubCompose {
   readonly project: string;
@@ -70,26 +77,39 @@ export class TubCompose {
   unanswered: ReadonlySet<string> | undefined;
 
   /** What Compose gets beside what every command does: the tub's TUB_* variables, and what keeps the tub's own choices the tub's. */
-  private ownEnv(): Record<string, string | undefined> {
-    // A variable Compose was started with beats the one in the tub's .env. For the time zone and language the tub's wins,
-    // unless it is left blank.
-    let dotenv = '';
-    try {
-      dotenv = readFileSync(path.join(this.tubDir, '.env'), 'utf8');
-    } catch {
-      // No .env: nothing to give way to.
-    }
-    const theirs = [...parseEnv(dotenv)].filter(([key, value]) => value && LOCALE.test(key));
+  private async ownEnv(): Promise<Record<string, string | undefined>> {
     return {
-      ...Object.fromEntries(theirs.map(([key]) => [key, undefined])),
+      // A variable Compose was started with beats the one in the tub's .env. For the time zone and language the tub's wins.
+      ...Object.fromEntries((await this.ownLocale()).map((key) => [key, undefined])),
       ...this.env,
       // A tub is built as the folder of files it is: Docker's build tools don't look for a git repository around it.
       BUILDX_GIT_INFO: '0',
     };
   }
 
+  /** Which of those the tub's .env sets. Compose says so: only it knows when a value comes out empty, and then tubd's stays. */
+  private async ownLocale(): Promise<string[]> {
+    const dotenv = await readFile(path.join(this.tubDir, '.env'), 'utf8').catch(() => '');
+    const named = new Set([...dotenv.matchAll(/^\s*(?:export\s+)?([A-Z_]+)\s*[=:]/gm)].map((m) => m[1]!).filter((key) => LOCALE.test(key)));
+    if (!named.size) return [];
+    const hash = createHash('sha256').update(JSON.stringify([dotenv, this.env])).digest('hex');
+    let set = ownLocales.get(hash);
+    if (!set) {
+      const asked = { services: {}, 'x-values': Object.fromEntries([...named].map((key) => [key, `\${${key}-}`])) };
+      const env = { ...Object.fromEntries([...named].map((key) => [key, undefined])), ...this.env };
+      set = run('docker', [...this.base(false), 'config', '--format', 'json'], { cwd: this.tubDir, env, input: JSON.stringify(asked) })
+        .then((out) => Object.entries((JSON.parse(out) as { 'x-values': Record<string, string> })['x-values']).filter(([, value]) => value).map(([key]) => key));
+      ownLocales.set(hash, set);
+    }
+    return set.catch(() => {
+      // Compose says why in answer to the command this is for.
+      ownLocales.delete(hash);
+      return [];
+    });
+  }
+
   private async exec(args: string[], input?: string, onOutput?: (chunk: string) => void, base = this.base()): Promise<string> {
-    const env = this.ownEnv();
+    const env = await this.ownEnv();
     for (;;) {
       try {
         return await run('docker', [...base, ...args], { cwd: this.tubDir, env, input, ...(onOutput ? { onOutput } : {}) });
@@ -121,13 +141,13 @@ export class TubCompose {
   }
 
   /** `docker compose logs --follow`: the caller reads stdout and kills it when done. */
-  followLogs(service: string | undefined, tail: number): ChildProcess {
-    return spawn('docker', [...this.base(), 'logs', '--no-color', '--follow', '--tail', String(tail), ...(service ? [service] : [])], { cwd: this.tubDir, env: { ...passedOn(), ...this.ownEnv() }, stdio: ['ignore', 'pipe', 'pipe'] });
+  async followLogs(service: string | undefined, tail: number): Promise<ChildProcess> {
+    return spawn('docker', [...this.base(), 'logs', '--no-color', '--follow', '--tail', String(tail), ...(service ? [service] : [])], { cwd: this.tubDir, env: { ...passedOn(), ...(await this.ownEnv()) }, stdio: ['ignore', 'pipe', 'pipe'] });
   }
 
   async config(profiles: string[] = [], flags: string[] = []): Promise<ComposeConfig> {
     const p = profiles.flatMap((x) => ['--profile', x]);
-    return JSON.parse(await this.exec([...p, 'config', '--format', 'json', ...flags])) as ComposeConfig;
+    return JSON.parse(await this.exec([...p, 'config', '--format', 'json', ...flags]), plain) as ComposeConfig;
   }
 
   /**
@@ -145,8 +165,7 @@ export class TubCompose {
   /** The same values, with the variables in them filled in as Compose does it in the tub's compose files. */
   async fillIn<T>(values: T): Promise<T> {
     const out = await this.exec(['config', '--format', 'json'], JSON.stringify({ services: {}, 'x-values': values }), undefined, this.base(false));
-    // Compose writes a $ as $$, so its output can be read again.
-    return (JSON.parse(out, (_, v: unknown) => (typeof v === 'string' ? v.replaceAll('$$', '$') : v)) as { 'x-values': T })['x-values'];
+    return (JSON.parse(out, plain) as { 'x-values': T })['x-values'];
   }
 
   /**

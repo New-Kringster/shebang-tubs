@@ -34,7 +34,9 @@ export const PROVIDER = 'uses provider, which starts a program on this machine i
 
 /** What is said of a file that is not in the tub's folder, after its name. */
 export const OUTSIDE = 'is outside the tub folder, so it would not travel with the tub';
-const LINKED = 'is a link out of the tub folder, so it would not travel with the tub';
+type Kind = 'file' | 'folder' | 'file or folder';
+/** What is said of a link out of it, and what to do instead. */
+const linkOut = (is: Kind) => `is a link out of the tub folder, so it would not travel with the tub. Replace the link with the ${is} itself${is === 'file' ? '' : ', or mount the other disk at that folder'}`;
 /** Linux gives up on a path after as many. */
 const MAX_LINKS = 40;
 
@@ -43,11 +45,14 @@ const MAX_LINKS = 40;
  * in the folder, and so is what any link on the way leads to. That goes by
  * what the links say, not by what is there now: the tub is checked in another
  * folder than it runs in, and may make the file later. So an absolute link
- * never stays in the tub.
+ * never stays in the tub. `dataOf`: the folder of the tub whose data/ and
+ * restore/ it will have, if not its own. `is`: what the file is, where that is known.
  */
-export function leavesTub(tubDir: string, file: string): string | undefined {
+export function leavesTub(tubDir: string, file: string, dataOf = tubDir, is: Kind = 'file or folder'): string | undefined {
   const rel = path.relative(tubDir, file);
   if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return OUTSIDE;
+  // This stands for bytes that are no text. Compose's output doesn't say which.
+  if (rel.includes('\ufffd')) return 'can\'t be checked: the path contains bytes that aren\'t valid UTF-8, so Tubs can\'t tell which file Docker would open';
   // A name on disk need not be text, so these hold a byte in each character.
   const left = Buffer.from(rel).toString('latin1').split('/');
   const at: string[] = [];
@@ -56,39 +61,52 @@ export function leavesTub(tubDir: string, file: string): string | undefined {
     const part = left.shift()!;
     if (part === '' || part === '.') continue;
     if (part === '..') {
-      if (!at.length) return LINKED;
+      if (!at.length) return linkOut(is);
       at.pop();
       continue;
     }
     at.push(part);
     let to: string;
     try {
-      to = readlinkSync(Buffer.concat([Buffer.from(`${tubDir}/`), Buffer.from(at.join('/'), 'latin1')]), 'buffer').toString('latin1');
+      to = readlinkSync(Buffer.concat([Buffer.from(`${at[0] === 'data' || at[0] === 'restore' ? dataOf : tubDir}/`), Buffer.from(at.join('/'), 'latin1')]), 'buffer').toString('latin1');
     } catch (err) {
       // No link, or nothing there yet.
       if (['EINVAL', 'ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code!)) continue;
       return `can't be checked: ${(err as Error).message.split(',')[0]}`;
     }
-    if (to.startsWith('/') || ++links > MAX_LINKS) return LINKED;
+    if (to.startsWith('/') || ++links > MAX_LINKS) return linkOut(is);
     at.pop();
     left.unshift(...to.split('/'));
   }
   return undefined;
 }
 
-/** Refuses the tub in `tubDir` when one of these files of it leaves its folder: to do before tubd opens them. */
-export function checkOwn(tubDir: string, files: readonly string[]): void {
-  const issues = files.flatMap((name) => {
-    const why = leavesTub(tubDir, path.join(tubDir, name));
+/** Those of the tub's own that are folders. */
+const FOLDERS = new Set(['data', 'restore', 'images']);
+
+/** Which of these files of the tub in `tubDir` leave its folder. */
+export function strays(tubDir: string, files: readonly string[]): LintIssue[] {
+  return files.flatMap((name) => {
+    const why = leavesTub(tubDir, path.join(tubDir, name), tubDir, FOLDERS.has(name) ? 'folder' : 'file');
     return why ? [{ level: 'error' as const, message: `${name} ${why}` }] : [];
   });
-  if (issues.length) throw new TubError(422, 'the tub did not pass checks', issues);
+}
+
+/** Refuses a tub that has errors among these. */
+export function refuse(issues: readonly LintIssue[]): void {
+  const errors = issues.filter((i) => i.level === 'error');
+  if (errors.length) throw new TubError(422, 'the tub did not pass checks', errors);
+}
+
+/** Refuses the tub in `tubDir` when one of these files of it leaves its folder: to do before tubd opens them. */
+export function checkOwn(tubDir: string, files: readonly string[]): void {
+  refuse(strays(tubDir, files));
 }
 
 /** What is said of a file that leaves the tub. A link is shown by its place in the tub. */
-function leaving(tubDir: string, what: string, file: string): string | undefined {
+function leaving(tubDir: string, what: string, file: string, dataOf?: string): string | undefined {
   const at = path.resolve(tubDir, file);
-  const why = leavesTub(tubDir, at);
+  const why = leavesTub(tubDir, at, dataOf);
   return why && `${what} ${why === OUTSIDE ? file : path.relative(tubDir, at)} ${why}`;
 }
 
@@ -97,7 +115,7 @@ function leaving(tubDir: string, what: string, file: string): string | undefined
  * beside its mounts: what to call each, and its path. `env_file` and
  * `label_file` are not in the resolved config (see compose-files.ts).
  */
-function filesOf(svc: ComposeService, tubDir: string): [what: string, file: string][] {
+function filesOf(svc: ComposeService, tubDir: string, dataOf?: string): [what: string, file: string][] {
   const out: [string, string][] = [];
   for (const opt of svc.security_opt ?? []) {
     const profile = /^seccomp[:=](.+)$/.exec(opt)?.[1];
@@ -106,9 +124,10 @@ function filesOf(svc: ComposeService, tubDir: string): [what: string, file: stri
   const { context = '', dockerfile, additional_contexts, ssh, cache_from, cache_to } = svc.build ?? {};
   // Compose makes the paths of folders full. The rest is an address, an image or another service.
   const local = path.isAbsolute(context);
-  if (local && leavesTub(tubDir, context)) out.push(['build context', context]);
+  const leaves = local && leavesTub(tubDir, context, dataOf);
+  if (leaves) out.push(['build context', context]);
   else if (dockerfile && (local || path.isAbsolute(dockerfile))) out.push(['dockerfile', path.resolve(context, dockerfile)]);
-  if (local && !leavesTub(tubDir, context)) out.push(['ignore file', path.join(context, '.dockerignore')]);
+  if (local && !leaves) out.push(['ignore file', path.join(context, '.dockerignore')]);
   for (const at of Object.values(additional_contexts ?? {})) {
     const layout = /^oci-layout:\/\/(.*)$/.exec(at)?.[1];
     if (layout !== undefined || path.isAbsolute(at)) out.push(['build context', layout ?? at]);
@@ -132,6 +151,8 @@ export interface LintIssue {
 
 export interface LintInput {
   tubDir: string;
+  /** The folder of the tub whose data/ and restore/ it will run with, if not its own. */
+  dataOf?: string;
   config: ComposeConfig;
   meta: TubMeta;
   /** The same with the tub-export profile on: services tubd runs by itself, for an export or a snapshot. */
@@ -142,7 +163,7 @@ export interface LintInput {
   keptVolumes?: ReadonlySet<string>;
 }
 
-export function lintTub({ tubDir, config, exporting, meta, takenPorts, keptVolumes = new Set() }: LintInput): LintIssue[] {
+export function lintTub({ tubDir, dataOf, config, exporting, meta, takenPorts, keptVolumes = new Set() }: LintInput): LintIssue[] {
   const issues: LintIssue[] = [];
   const services = config.services ?? {};
 
@@ -157,7 +178,7 @@ export function lintTub({ tubDir, config, exporting, meta, takenPorts, keptVolum
   }
 
   const inTub = (what: string, file: string, service?: string) => {
-    const message = leaving(tubDir, what, file);
+    const message = leaving(tubDir, what, file, dataOf);
     if (message) issues.push({ level: 'error', ...(service ? { service } : {}), message });
   };
   if (meta.icon && isIconFile(meta.icon)) inTub('tub.yaml icon', meta.icon);
@@ -171,7 +192,7 @@ export function lintTub({ tubDir, config, exporting, meta, takenPorts, keptVolum
   const reach = (name: string, svc: ComposeService) => {
     if (svc.provider) issues.push({ level: 'error', service: name, message: PROVIDER });
     if (svc.use_api_socket) issues.push({ level: 'error', service: name, message: 'mounts the Docker socket (use_api_socket), which would give the tub control of every tub on this machine' });
-    for (const [what, file] of filesOf(svc, tubDir)) inTub(what, file, name);
+    for (const [what, file] of filesOf(svc, tubDir, dataOf)) inTub(what, file, name);
     for (const v of svc.volumes ?? []) {
       if (v.type === 'volume' && v.source && keptVolumes.has(v.source)) {
         // tubd binds it to data/volumes/<name>: it travels.

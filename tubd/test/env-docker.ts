@@ -3,7 +3,7 @@
 // never does, a stopped tub stays stopped, and a compose file that starts a
 // program or reads files outside the tub is refused. Run: node test/env-docker.ts (needs Docker, 7z and busybox:1.36).
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { TubError } from '../src/errors.ts';
@@ -110,6 +110,37 @@ try {
   await store.deploy('envy', zip, undefined, 'agent');
   await store.snapshot('envy', { by: 'agent' });
   await stat(path.join(root, 'tubs', 'envy', 'restore', 'made'));
+
+  step('a mount is checked under the name Docker gives it, on the data the tub has');
+  const live = path.join(root, 'tubs', 'envy');
+  const compose = (await readFile(path.join(src, 'compose.yaml'), 'utf8')).replace('    environment:\n', '    volumes: ["./data/a$$$$b:/x"]\n    environment:\n      TZ: ${TZ}\n');
+  await writeFile(path.join(src, 'compose.yaml'), compose);
+  await rm(zip);
+  await run('7z', ['a', '-tzip', '-bso0', '-bsp0', zip, '.'], { cwd: src });
+  await mkdir(path.join(root, 'elsewhere'));
+  await mkdir(path.join(live, 'data'), { recursive: true });
+  await symlink('../../../elsewhere', path.join(live, 'data', 'a$b'));
+  const files = async () => [await readFile(path.join(live, 'compose.yaml'), 'utf8'), await readFile(path.join(live, '.env'), 'utf8'), await readFile(path.join(store.stateDir, 'overrides', 'envy.yaml'), 'utf8')];
+  const had = await files();
+  const refused = await store.deploy('envy', zip, undefined, 'agent').then(() => undefined, (e: unknown) => e as TubError);
+  assert.deepEqual(refused?.issues?.map((i) => i.message), ['bind mount data/a$b is a link out of the tub folder, so it would not travel with the tub. Replace the link with the file or folder itself, or mount the other disk at that folder']);
+  assert.deepEqual(await files(), had);
+  assert.equal(await get(d.port!), 'later');
+  await rm(path.join(live, 'data', 'a$b'));
+  await mkdir(path.join(live, 'data', 'a$b'));
+  await writeFile(path.join(live, 'data', 'a$b', 'f'), 'its own');
+  await store.deploy('envy', zip, undefined, 'agent');
+  const inside = async (command: string) => (await store.exec('envy', 'web', command)).stdout.trim();
+  assert.equal(await inside('cat /x/f'), 'its own');
+
+  step('the time zone is tubd\'s, unless the tub has one');
+  process.env.TZ = 'Asia/Tokyo';
+  const env = (await readFile(path.join(live, '.env'), 'utf8')).trimEnd();
+  for (const [lines, zone] of [['TZ="" # as here', 'Asia/Tokyo'], ['TZ=${NOT_SET}', 'Asia/Tokyo'], ['ZONE=Europe/Paris\nTZ="$ZONE" # home', 'Europe/Paris'], ['TZ: Europe/Oslo', 'Europe/Oslo']]) {
+    await writeFile(path.join(live, '.env'), `${env}\n${lines}\n`);
+    await store.start('envy');
+    assert.equal(await inside('echo $TZ'), zone, lines);
+  }
   console.log('ok');
 } finally {
   await store.remove('envy').catch(() => undefined);

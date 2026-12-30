@@ -1,7 +1,7 @@
 // A tub's icon and colour (kept in its tub.yaml) and pausing an address,
 // against a real TubStore on a temp folder with a stub tunnel.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -83,6 +83,10 @@ describe('icon and pause on a store', () => {
     const f = await store.iconFile('notes');
     assert.equal(f.type, 'image/svg+xml');
     assert.equal(path.basename(f.file), 'tub-icon.svg');
+    // Only a file of the tub's own.
+    await rename(f.file, path.join(dir, 'icon.svg'));
+    await symlink('../../icon.svg', f.file);
+    await assert.rejects(store.iconFile('notes'), /no icon image/);
     await assert.rejects(store.setLook('notes', { image: { data: Buffer.from('x'), type: 'image/gif' } }), /must be one of/);
   });
 

@@ -33,7 +33,10 @@ async function check(files: Files, vars: Record<string, string> = {}): Promise<s
   return [...always.map((i) => [i, ''] as const), ...whileOn.map((i) => [i, 'while on, '] as const)].map(([i, when]) => `${when}${i.service ? `${i.service}: ` : ''}${i.message}`).sort();
 }
 const OUTSIDE = 'is outside the tub folder, so it would not travel with the tub';
-const LINKED = 'is a link out of the tub folder, so it would not travel with the tub';
+const LINKED = 'is a link out of the tub folder, so it would not travel with the tub. Replace the link with the file or folder itself, or mount the other disk at that folder';
+/** The same of what is known to be one or the other. */
+const FILE = LINKED.replace('file or folder itself, or mount the other disk at that folder', 'file itself');
+const FOLDER = LINKED.replace('file or folder', 'folder');
 const PROVIDER = 'uses provider, which starts a program on this machine instead of a container';
 
 describe('a tub\'s compose files', () => {
@@ -96,6 +99,8 @@ describe('a tub\'s compose files', () => {
     assert.deepEqual(await check(web('env_file: ~/x.env')), [`web: env_file ~/x.env ${OUTSIDE}`]);
     assert.deepEqual(await check(web('env_file: "${UP}/x.env"'), { UP: '..' }), [`web: env_file ../x.env ${OUTSIDE}`]);
     assert.deepEqual(await check(web(`env_file: !!binary ${Buffer.from('../x.env').toString('base64')}`)), [`web: env_file ../x.env ${OUTSIDE}`]);
+    // A name in .env need not be text. What Compose opens then is not what it says.
+    assert.deepEqual(await check(web('env_file: "${UP}/x.env"'), { UP: 'caf\ufffd' }), ['web: env_file caf\ufffd/x.env can\'t be checked: the path contains bytes that aren\'t valid UTF-8, so Tubs can\'t tell which file Docker would open']);
     // A name may begin with dots.
     assert.deepEqual(await check(web('env_file: ./..conf/a.env, label_file: ..labels')), []);
     assert.deepEqual(await check(web('env_file: ..')), [`web: env_file .. ${OUTSIDE}`]);
@@ -162,11 +167,11 @@ describe('a tub\'s compose files', () => {
       }
     };
     assert.deepEqual(await own({ 'compose.yaml': '', 'tub.yaml': { link: 'conf/tub.yaml' }, '.env': { link: 'data/env' }, 'notes.md': { link: '../notes.md' } }), []);
-    for (const name of ['tub.yaml', 'compose.yaml', 'compose.override.yaml', '.env', 'deployment.yaml', 'data', 'restore']) assert.deepEqual(await own({ [name]: { link: '../../x' } }), [`${name} ${LINKED}`]);
+    for (const name of ['tub.yaml', 'compose.yaml', 'compose.override.yaml', '.env', 'deployment.yaml', 'data', 'restore']) assert.deepEqual(await own({ [name]: { link: '../../x' } }), [`${name} ${['data', 'restore'].includes(name) ? FOLDER : FILE}`]);
     // Under another name, the compose file counts when it is the one tubd takes.
     await writeFile(path.join(root, 'other.yml'), '');
     const linked = { 'docker-compose.yml': { link: '../other.yml' } };
-    assert.deepEqual(await own(linked), [`docker-compose.yml ${LINKED}`]);
+    assert.deepEqual(await own(linked), [`docker-compose.yml ${FILE}`]);
     assert.deepEqual(await own({ 'compose.yaml': '', ...linked }), []);
     // What is for a build, a site or a preview is checked by what uses it.
     for (const name of ['Dockerfile', '.dockerignore', 'railpack-plan.json', 'wrangler.json', '.assetsignore', '.env.preview', 'images/logo.png']) assert.deepEqual(await own({ 'compose.yaml': '', [name]: { link: '../../x' } }), [], name);

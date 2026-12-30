@@ -126,7 +126,7 @@ describe('lintTub', () => {
   it('follows links in every path, and keeps those that stay in the tub', () => {
     const tubDir = mkdtempSync(path.join(os.tmpdir(), 'tubd-links-'));
     try {
-      const outside = 'is a link out of the tub folder, so it would not travel with the tub';
+      const outside = 'is a link out of the tub folder, so it would not travel with the tub. Replace the link with the file or folder itself, or mount the other disk at that folder';
       mkdirSync(path.join(tubDir, 'data', 'volumes'), { recursive: true });
       symlinkSync('data', path.join(tubDir, 'in'));
       symlinkSync('../other', path.join(tubDir, 'out'));

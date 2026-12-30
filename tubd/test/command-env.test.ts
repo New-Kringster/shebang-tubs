@@ -1,13 +1,14 @@
 // What the commands tubd runs get of tubd's own environment: what Docker and
 // the other tools need, and never the rest.
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { applyPack } from '../src/buildpacks.ts';
 import { TubCompose } from '../src/compose.ts';
 import { parseEnv } from '../src/env.ts';
+import { lintTub } from '../src/lint.ts';
 import { parseMeta } from '../src/meta.ts';
 import { run } from '../src/run.ts';
 import { missingKeys } from '../src/setup.ts';
@@ -20,12 +21,18 @@ const NEEDED = { DOCKER_HOST: 'unix:///run/x.sock', DOCKER_CONFIG: '/x/docker', 
 
 /** As Compose does: a ${KEY:?} in compose.yaml needs a value, from what Compose was started with or else from .env. */
 const INSISTS = `missing=$(awk '
-  BEGIN { while ((getline line < ".env") > 0) { i = index(line, "="); value = substr(line, i + 1); gsub(/""|[$][{]NOT_SET[}]/, "", value); own[substr(line, 1, i - 1)] = value } }
+  BEGIN { while ((getline line < ".env") > 0) { i = index(line, "="); value = substr(line, i + 1); gsub(/""|[$][{]NOT_SET[}]| #.*/, "", value); own[substr(line, 1, i - 1)] = value } }
   { while (match($0, /[$][{][A-Za-z0-9_]+:[?]/)) {
       key = substr($0, RSTART + 2, RLENGTH - 4); $0 = substr($0, RSTART + RLENGTH)
       if ((key in ENVIRON ? ENVIRON[key] : own[key]) == "") { print key; exit }
   } }' "$5")
 [ -z "$missing" ] || { echo "error while interpolating services: required variable $missing is missing a value: x" >&2; exit 1; }`;
+
+/** What Compose makes of a file on stdin that asks for the time zone and language, and of a tub's own files (`said`). A shell reads these .env files as Compose does. */
+const ANSWERS = `case "$*" in
+  *" -f - config --format json") set -a; . ./.env; printf '{"x-values":{"TZ":"%s","LANG":"%s"}}' "$TZ" "$LANG"; exit ;;
+  *" config --format json") cat "$(dirname "$0")/said"; exit ;;
+esac`;
 
 const was = { ...process.env };
 let root: string;
@@ -44,7 +51,7 @@ function check(env: Record<string, string>): void {
 before(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'tubd-command-env-'));
   // Stand-ins that say what they were started with.
-  for (const [name, first] of [['docker', INSISTS], ['railpack', 'echo "{}" > railpack-plan.json']] as const) {
+  for (const [name, first] of [['docker', `${ANSWERS}\n${INSISTS}`], ['railpack', 'echo "{}" > railpack-plan.json']] as const) {
     await writeFile(path.join(root, name), `#!/bin/sh\n${first}\nexec env\n`);
     await chmod(path.join(root, name), 0o755);
   }
@@ -70,7 +77,7 @@ describe('tubd\'s environment', () => {
   });
 
   it('stays with tubd when a tub\'s log is followed', async () => {
-    const child = compose.followLogs(undefined, 10);
+    const child = await compose.followLogs(undefined, 10);
     let out = '';
     child.stdout!.on('data', (d: Buffer) => (out += d));
     await new Promise((done) => child.on('close', done));
@@ -95,6 +102,20 @@ describe('tubd\'s environment', () => {
     assert.equal(env.LANG, NEEDED.LANG);
   });
 
+  it('gives way by what Compose makes of the tub\'s own, not by how it is written', async () => {
+    const [ours, theirs] = [[NEEDED.TZ, NEEDED.LANG], [undefined, undefined]];
+    for (const [text, expected] of [
+      ['TZ="" # as the machine has it\nLANG=${NOT_SET}\n', ours],
+      ['ZONE=\nTZ="$ZONE"\nLANG=${ZONE:-}\n', ours],
+      ['NOTE="\nTZ=UTC\nLANG=C\n"\n', ours],
+      ['ZONE=Europe/Paris\nTZ=${ZONE}\nLANG="fr_FR.UTF-8" # ours\n', theirs],
+    ] as const) {
+      await writeFile(path.join(dir, '.env'), text);
+      const env = parse(await compose.pull(['web']));
+      assert.deepEqual([env.TZ, env.LANG], expected, text);
+    }
+  });
+
   it('stays with tubd when a tub\'s init script or a build pack runs', async () => {
     // As deploys run it: tubd's own `run`, in the tub's folder.
     check(parse(await run('sh', ['-c', 'env'], { cwd: dir })));
@@ -106,6 +127,28 @@ describe('tubd\'s environment', () => {
     const env = parse(out);
     check(env);
     assert.equal(env.NO_COLOR, '1');
+  });
+});
+
+describe('a name with a dollar sign in it', () => {
+  it('is checked as the name Compose uses, wherever it is', async () => {
+    const tubDir = path.join(root, 'dollar');
+    await mkdir(tubDir);
+    for (const [name, to] of [['a$b', '../beside'], ['c$d', 'files']]) await symlink(to!, path.join(tubDir, name!));
+    // In its own output, Compose writes each of them twice.
+    const uses = (name: string) => ({
+      services: { web: { image: 'x', build: { context: tubDir, dockerfile: name }, volumes: [{ type: 'bind', source: `${tubDir}/${name}`, target: '/x' }] } },
+      secrets: { s: { file: `${tubDir}/${name}` } },
+    });
+    const said = async (name: string) => {
+      await writeFile(path.join(root, 'said'), JSON.stringify(uses(name)));
+      const [config, exporting] = [await compose.config(), await compose.exportConfig()];
+      return lintTub({ tubDir, config, exporting, meta: parseMeta('name: notes\n'), takenPorts: new Map() }).map((i) => i.message);
+    };
+    const leaves = 'a$b is a link out of the tub folder, so it would not travel with the tub. Replace the link with the file or folder itself, or mount the other disk at that folder';
+    assert.deepEqual(await said('a$$b'), [`secret s from ${leaves}`, `dockerfile ${leaves}`, `bind mount ${leaves}`]);
+    assert.deepEqual(await said('c$$d'), []);
+    assert.deepEqual((await compose.images()).built, ['x']);
   });
 });
 

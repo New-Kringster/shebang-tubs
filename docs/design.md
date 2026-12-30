@@ -112,6 +112,13 @@ absolute or climbs out of the tub folder is refused, whether or not anything is
 there; one that stays inside works. The files of a build, a site, a preview or
 `images/` count only in a deploy that uses them.
 
+These checks are for the tub as it will run. An update keeps the tub's own
+`data/` and `restore/`, so links are followed through those, and the checks run
+again with the new version in the tub's folder, just before it starts: refused
+then, the tub has its files and images back. A restore runs them on the
+snapshot's data before anything is swapped. One without code refuses only what
+that data brings with it.
+
 Everything else is at most a warning.
 
 **Connections survive a move.** Services find each other by name on the
@@ -1120,7 +1127,8 @@ before had it. The deploy names these, and the `.env` files it left out.
 **tubd's environment.** It stays with tubd. Every command gets a short, named
 list of its variables (`src/run.ts`: paths, Docker's own settings, proxies,
 certificates, time zone and language), and Compose the tub's `TUB_*` ones on
-top. A time zone or language in the tub's `.env` wins over tubd's.
+top. A time zone or language in the tub's `.env` wins over tubd's, unless
+it comes out empty.
 
 **Deploys from a folder.** `deploy()` unpacks the zip and hands the folder
 to `deployStaged()`; a revert and a GitHub commit hand it a folder too. So

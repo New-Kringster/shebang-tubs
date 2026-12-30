@@ -19,7 +19,12 @@ describe('snapshots on a tub\'s own disk', () => {
   // A stand-in for btrfs: a copy instead of a subvolume snapshot.
   const disk: SnapshotDisk = {
     snapshot: async (d, dest) => void (await run('cp', ['-a', d, dest])),
-    restore: async (src, d) => replaceContents(d, src, { copy: true }),
+    restore: async (src, d) => {
+      const copy = path.join(root, 'copy');
+      await run('cp', ['-a', src, copy]);
+      await replaceContents(d, copy);
+      await rm(copy, { recursive: true });
+    },
   };
 
   before(async () => {

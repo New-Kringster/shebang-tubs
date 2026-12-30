@@ -8,7 +8,7 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseAllDocuments, visit } from 'yaml';
 import { COMPOSE_NAMES } from './compose-import.ts';
-import { checkOwn, leavesTub, OUTSIDE, PROVIDER, type LintIssue } from './lint.ts';
+import { leavesTub, OUTSIDE, PROVIDER, refuse, strays, type LintIssue } from './lint.ts';
 import { MESH_SERVICE } from './override.ts';
 
 type Values = Record<string, unknown>;
@@ -25,15 +25,20 @@ const FETCHED = /^github\.com\/|^[^/]*@[^/]*:|:\/\//;
 /** What tubd or Compose reads or writes in every tub by itself. What is for a build, a site or a preview is checked by what uses it. */
 const OWN_FILES = ['tub.yaml', 'compose.yaml', 'compose.override.yaml', '.env', 'deployment.yaml', 'data', 'restore'];
 
-/** Checks that those are the tub's own: to do before any of them is opened. */
-export function checkOwnFiles(tubDir: string): void {
+/** Which of those are not the tub's own: to do before any of them is opened. */
+export function strayFiles(tubDir: string): LintIssue[] {
   // The compose file may have another name still (adoptCompose).
   const found = COMPOSE_NAMES.find((n) => existsSync(path.join(tubDir, n)));
-  checkOwn(tubDir, [...OWN_FILES, ...(found && !OWN_FILES.includes(found) ? [found] : [])]);
+  return strays(tubDir, [...OWN_FILES, ...(found && !OWN_FILES.includes(found) ? [found] : [])]);
 }
 
 const listOf = (v: unknown): unknown[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);
 const mapOf = (v: unknown): Values => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Values) : {});
+
+/** Refuses the tub when there are any. */
+export function checkOwnFiles(tubDir: string): void {
+  refuse(strayFiles(tubDir));
+}
 
 /** The documents in a compose file, read as YAML the way Compose does. undefined when it is none. */
 async function documentsIn(file: string): Promise<Values[] | undefined> {

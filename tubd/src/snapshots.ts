@@ -8,6 +8,7 @@ import { existsSync, globSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { TubError } from './errors.ts';
+import { leavesTub } from './lint.ts';
 import { run } from './run.ts';
 
 /** What a snapshot holds, relative to the tub. */
@@ -254,10 +255,41 @@ export class Snapshots {
     return path.join(this.tubDir(name), `${id}.zip`);
   }
 
-  /** The .env in a snapshot, as text; empty when there is none. */
-  async envOf(name: string, id: string): Promise<string> {
+  /**
+   * The .env in a snapshot, as text; empty when there is none. A link is
+   * followed to the file it led to, if the snapshot has that. `tubDir`: the
+   * folder of the tub now.
+   */
+  async envOf(name: string, id: string, tubDir: string): Promise<string> {
     const zip = this.zipOf(name, id);
-    return existsSync(zip) ? run('7z', ['x', '-so', '-bsp0', zip, '.env']) : '';
+    if (!existsSync(zip)) return '';
+    const saved = path.join(this.tubDir(name), `${id}.data`);
+    const out = (file: string) => run('7z', ['x', '-so', '-bsp0', '-spd', zip, file]);
+    /** What a file is by its attributes in the zip, as in `-rw-r--r--`; undefined when it isn't there. */
+    const kind = async (file: string) => {
+      const said = (await run('7z', ['l', '-slt', '-ba', '-spd', zip, file])).trim();
+      return said.startsWith(`Path = ${file}\n`) ? /^Attributes = .*?([-dl])[-rwxsStT]{9}$/m.exec(said)?.[1] ?? '-' : undefined;
+    };
+    let at = '.env';
+    for (let links = 0; links < 40; links++) {
+      if (existsSync(saved) && at.startsWith('data/')) {
+        const file = path.join(saved, at.slice('data/'.length));
+        if (!leavesTub(saved, file) && (await stat(file).catch(() => undefined))?.isFile()) return readFile(file, 'utf8');
+        break;
+      }
+      const is = await kind(at);
+      if (is === '-') return out(at);
+      if (!is && at === '.env') return '';
+      if (is !== 'l') break;
+      const to = await out(at);
+      at = path.isAbsolute(to) ? to : path.join(path.dirname(at), to);
+      if (path.isAbsolute(at)) break;
+    }
+    const to = await out('.env');
+    // The data comes with the link. That is all right when it leads to a file the tub has beside its data, and not through another folder.
+    const file = path.resolve(tubDir, at);
+    const has = !['', '..', ...SNAPSHOT_PATHS].includes(at.split('/')[0]!) && !leavesTub(tubDir, file) && (await stat(file).catch(() => undefined))?.isFile();
+    throw new TubError(409, `.env was a symlink to ${to} when this snapshot was taken. ${to} is missing from the snapshot or can't be read from it. Nothing changed. ${has ? 'Restore only the data instead' : 'Download the snapshot as a zip file to get the data'}`);
   }
 
   /** The snapshot as one zip, for a download: an instant one gets its data/ added from its subvolume (made once, then kept). */
@@ -278,10 +310,11 @@ export class Snapshots {
   /**
    * Puts a snapshot's data back: data/, restore/ and .env are replaced by
    * the snapshot's. The caller has stopped the tub. `swapping` is called when
-   * the snapshot has been read and the tub's data starts to go: a failure
-   * before that has touched nothing.
+   * the snapshot has been read and the tub's data is about to go, with the
+   * folder that holds what comes in its place: a failure up to the end of that
+   * has touched nothing.
    */
-  async restore(name: string, id: string, tubDir: string, opts: { disk?: SnapshotDisk; swapping?: () => void } = {}): Promise<void> {
+  async restore(name: string, id: string, tubDir: string, opts: { disk?: SnapshotDisk; swapping?: (incoming: string) => Promise<void> } = {}): Promise<void> {
     const snap = await this.get(name, id);
     const saved = path.join(this.tubDir(name), `${id}.data`);
     if (snap.instant && !existsSync(saved)) throw new TubError(409, `the data of snapshot ${id} is gone, so it can't be restored`);
@@ -289,7 +322,18 @@ export class Snapshots {
     await mkdir(staging, { recursive: true });
     try {
       if (existsSync(this.zipOf(name, id))) await run('7z', ['x', '-y', '-bso0', '-bsp0', '-snl', `-o${staging}`, this.zipOf(name, id)]);
-      opts.swapping?.();
+      const incoming = path.join(staging, 'data');
+      if (snap.instant && !opts.disk) await run('cp', ['-a', saved, incoming]);
+      if (opts.swapping) {
+        // On a disk that has instant snapshots, looking at one takes another of it.
+        const lent = snap.instant && opts.disk;
+        if (lent) await lent.snapshot(saved, incoming);
+        try {
+          await opts.swapping(staging);
+        } finally {
+          if (lent) await this.removeSubvolume(incoming);
+        }
+      }
       for (const p of SNAPSHOT_PATHS) {
         if (p === 'data') continue;
         await rm(path.join(tubDir, p), { recursive: true, force: true });
@@ -298,9 +342,7 @@ export class Snapshots {
       // data/ may be a disk's mount point or a subvolume: it stays, and what it holds is replaced.
       const data = path.join(tubDir, 'data');
       if (snap.instant && opts.disk) await opts.disk.restore(saved, data);
-      else if (snap.instant) await replaceContents(data, saved, { copy: true });
-      else if (existsSync(path.join(staging, 'data'))) await replaceContents(data, path.join(staging, 'data'));
-      else await replaceContents(data, undefined);
+      else await replaceContents(data, incoming);
       await mkdir(path.join(tubDir, 'restore'), { recursive: true });
     } finally {
       await rm(staging, { recursive: true, force: true });
@@ -354,29 +396,27 @@ function checkLimits(l: Partial<Limits>): Partial<Limits> {
 }
 
 /**
- * Makes `dir` hold what `src` holds (nothing, without one), keeping `dir`
+ * Makes `dir` hold what `src` holds (nothing, if that isn't there), keeping `dir`
  * itself: it may be a mount point or a subvolume, which can't be removed or
  * renamed over. Moves when it can, copies (owners and modes kept) across
- * filesystems or when told to.
+ * filesystems.
  */
-export async function replaceContents(dir: string, src: string | undefined, o: { copy?: boolean } = {}): Promise<void> {
+export async function replaceContents(dir: string, src: string): Promise<void> {
   await mkdir(dir, { recursive: true });
   for (const f of await readdir(dir)) {
     if (f === 'lost+found') continue;
     await rm(path.join(dir, f), { recursive: true, force: true });
   }
-  if (!src || !existsSync(src)) return;
+  if (!existsSync(src)) return;
   for (const f of await readdir(src)) {
     if (f === 'lost+found') continue;
     const from = path.join(src, f);
     const to = path.join(dir, f);
-    if (!o.copy) {
-      try {
-        await rename(from, to);
-        continue;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
-      }
+    try {
+      await rename(from, to);
+      continue;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
     }
     await run('cp', ['-a', from, to]);
   }
