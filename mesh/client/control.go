@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -50,6 +51,10 @@ func startControl(st *State, dir, path string) (*control, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
+	// The socket is for one person, but they have to get to it, whatever root's umask is.
+	if err := os.Chmod(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
 	// A run that was killed leaves its socket behind.
 	_ = os.Remove(path)
 	// Nobody may open it in the moment before it has its owner.
@@ -78,6 +83,7 @@ func (c *control) close() {
 }
 
 func (c *control) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	changed := false
 	switch r.Method {
 	case http.MethodGet:
 	case http.MethodPut:
@@ -88,7 +94,8 @@ func (c *control) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if err := c.set(*want.On); err != nil {
+		var err error
+		if changed, err = c.set(*want.On); err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -96,8 +103,18 @@ func (c *control) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	b, _ := json.Marshal(c.view())
 	w.Header().Set("content-type", "application/json")
-	_ = json.NewEncoder(w).Encode(c.view())
+	w.Header().Set("content-length", strconv.Itoa(len(b)))
+	_, _ = w.Write(b)
+	if changed {
+		// Switching off starts this program over, so the answer goes out first.
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case c.switched <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (c *control) view() controlView {
@@ -113,22 +130,19 @@ func (c *control) view() controlView {
 	return v
 }
 
-func (c *control) set(on bool) error {
+// set saves the switch and says whether that changed anything.
+func (c *control) set(on bool) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.st.Off == !on {
-		return nil
+		return false, nil
 	}
 	c.st.Off = !on
 	if err := saveRunning(c.dir, c.st.Token, c.st); err != nil {
 		c.st.Off = on
-		return err
+		return false, err
 	}
-	select {
-	case c.switched <- struct{}{}:
-	default:
-	}
-	return nil
+	return true, nil
 }
 
 func (c *control) off() bool {
@@ -155,10 +169,11 @@ func (c *control) keep(st *State, dir string, cfg *Config) {
 }
 
 // again starts this program over with nothing left of the tunnel it had. The
-// service manager sees the same process, so it isn't taken for a crash.
-func again() {
+// service manager sees the same process, so it isn't taken for a crash. It may
+// have been a "join", which mustn't be done twice.
+func again(dir string) {
 	if exe, err := os.Executable(); err == nil {
-		_ = syscall.Exec(exe, os.Args, os.Environ())
+		_ = syscall.Exec(exe, []string{os.Args[0], "up", "--state", dir}, os.Environ())
 	}
 	os.Exit(1)
 }

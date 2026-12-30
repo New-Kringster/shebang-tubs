@@ -37,6 +37,8 @@ func cmdJoin(server, code, dir string, foreground, replace bool, user int) {
 		return
 	}
 	if err := startService(dir); err != nil {
+		// After a move, the program that was there can carry the new tunnel.
+		_ = runService()
 		fail("Joined, but the service couldn't be installed: %v\nRun `shebang-mesh up` to bring the tunnel up by hand.", err)
 	}
 	fmt.Println("The tunnel runs as a service and starts with the machine.")
@@ -52,7 +54,7 @@ func cmdControl(dir string, user int) {
 		fail("This machine isn't on a mesh hub.")
 	}
 	// The running tunnel saves too, and would put back who could switch it before.
-	resume, err := stopService()
+	resume, err := stopTunnel(dir)
 	if err != nil {
 		fail("Couldn't stop the tunnel: %v", err)
 	}
@@ -69,6 +71,7 @@ func cmdControl(dir string, user int) {
 		fail("Couldn't save who may switch the tunnel: %v", err)
 	}
 	if err := startService(dir); err != nil {
+		resume()
 		fail("Couldn't restart the tunnel: %v", err)
 	}
 }
@@ -121,7 +124,7 @@ func enroll(server, code, dir string) (*State, error) {
 		// tunnel to the old one stops first: one from before 0.2.0 would take
 		// the new key and service down with it once it hears that it left.
 		if err = usable(cfg); err == nil {
-			resume, err = stopService()
+			resume, err = stopTunnel(dir)
 		}
 		if err != nil {
 			_ = apiLeave(server, st.Token)
@@ -141,6 +144,18 @@ func enroll(server, code, dir string) (*State, error) {
 	return st, nil
 }
 
+// stopTunnel stops the tunnel this machine has, before what it saved changes,
+// and says how to go back to it. The tests have one of their own.
+var stopTunnel = func(dir string) (func(), error) {
+	resume, err := stopService()
+	if err == nil {
+		if err = stopByHand(dir); err != nil {
+			resume()
+		}
+	}
+	return resume, err
+}
+
 // usable: whether a tunnel can be made from what a head sent.
 func usable(cfg *Config) error {
 	if net.ParseIP(cfg.Node.Address) == nil {
@@ -151,6 +166,11 @@ func usable(cfg *Config) error {
 	}
 	if hubEndpoint(cfg) == "" {
 		return errors.New("it didn't say where its hub is")
+	}
+	for _, route := range cfg.Hub.AllowedIPs {
+		if _, _, err := net.ParseCIDR(route); err != nil {
+			return err
+		}
 	}
 	_, err := hubPeer(cfg)
 	return err
@@ -218,6 +238,8 @@ func runTunnel(st *State, dir string) {
 	var controlStale atomic.Bool
 	if fresh, err := apiPoll(st.Server, st.Token, "", 0, caps...); err == nil {
 		cfg = fresh
+		// It may have been moved while it was off. The switch tells where it is now.
+		ctl.keep(st, dir, fresh)
 	} else if errors.Is(err, errRemoved) {
 		removed(dir, st.Token)
 	} else {
@@ -303,7 +325,7 @@ func runTunnel(st *State, dir string) {
 			}
 			fmt.Println("Switched off at this computer.")
 			down()
-			again()
+			again(dir)
 		}()
 	}
 	go func() {

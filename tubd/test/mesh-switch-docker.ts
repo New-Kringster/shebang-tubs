@@ -47,7 +47,7 @@ try {
   const other = await until('the nas', async () => home.hub.view(account).nodes.find(n => n.name === 'nas' && n.online));
 
   await sudo('shebang-mesh', 'join', await code(home, 'laptop'), '--server', home.mesh, '--control', '1000');
-  const joined = await connected(home.mesh);
+  let joined = await connected(home.mesh);
   assert.equal(joined.node.name, 'laptop');
   await until('reach the nas', () => pings(other.address));
   assert(await refused(as('1001', 'curl', '-sf', '--unix-socket', socket, 'http://mesh/')), 'another user reached the switch');
@@ -77,6 +77,25 @@ try {
   assert.notEqual(moved.node.address, joined.node.address);
   await until('its new address', async () => (await sudo('ip', '-4', 'addr', 'show', 'shm0')).includes(moved.node.address + '/'));
   console.log('Its owner moved it to another network of the same head');
+
+  // Moved while it was off: it says where it is as soon as it is back.
+  await turn(false);
+  await until('it is off', async () => !await sudo('ip', 'link', 'show', 'shm0').catch(() => ''));
+  await home.hub.patchNode(account, joined.node.id, { network: 'default' });
+  await turn(true);
+  await until('its network', async () => { const v = await view(); return v.lastHandshake > 0 && v.node.network === 'default'; });
+
+  // The new program can't be put in place: the tunnel goes on as it was.
+  await docker('cp', client, laptop + ':/opt/new-mesh');
+  await sudo('mkdir', '-p', '/usr/local/bin/shebang-mesh.new/full');
+  assert(await refused(sudo('/opt/new-mesh', 'control', '1000')));
+  await connected(home.mesh);
+  assert(await refused(sudo('/opt/new-mesh', 'join', await code(work, 'laptop'), '--server', work.mesh, '--replace')));
+  await connected(work.mesh);
+  await sudo('rm', '-r', '/usr/local/bin/shebang-mesh.new');
+  await sudo('shebang-mesh', 'join', await code(home, 'laptop'), '--server', home.mesh, '--replace');
+  joined = await connected(home.mesh);
+  console.log('Moved while it was off, and still up after a change that failed');
 
   assert(await refused(sudo('shebang-mesh', 'join', 'AAAA-BBBB-CCCC', '--server', work.mesh, '--replace')));
   assert.equal((await connected(home.mesh)).node.id, joined.node.id);
@@ -108,9 +127,23 @@ try {
     assert.equal(await exists(path), false, path + ' is left behind');
   console.log('The switch added later, and nothing left after leaving');
 
+  // Run by hand, without a service. It has the same switch, and makes room when it is moved.
+  await docker('cp', client, laptop + ':/usr/local/bin/shebang-mesh');
+  await docker('exec', '-d', laptop, 'shebang-mesh', 'join', await code(home, 'laptop'), '--server', home.mesh, '--foreground', '--control', '1000');
+  const hand = await connected(home.mesh);
+  await turn(false);
+  await until('it is off', async () => !await sudo('ip', 'link', 'show', 'shm0').catch(() => ''));
+  assert.equal((await until('the switch is back', view)).on, false);
+  await turn(true);
+  assert.equal((await connected(home.mesh)).node.id, hand.node.id);
+  await sudo('shebang-mesh', 'join', await code(work, 'laptop'), '--server', work.mesh, '--replace');
+  await connected(work.mesh);
+  assert.equal((await sudo('pgrep', '-c', 'shebang-mesh')).trim(), '1', 'the one run by hand is still there');
+  await sudo('shebang-mesh', 'leave');
+  console.log('The same for one that is run by hand');
+
   if (process.env.MESH_OLD_CLIENT) for (let round = 1; round <= 5; round++) {
     await docker('cp', resolve(process.env.MESH_OLD_CLIENT), laptop + ':/usr/local/bin/shebang-mesh');
-    await docker('cp', client, laptop + ':/opt/new-mesh');
     await sudo('shebang-mesh', 'join', await code(home, 'laptop'), '--server', home.mesh);
     await until('online with the old program', async () => home.hub.view(account).nodes.some(n => n.name === 'laptop' && n.online));
     await sudo('/opt/new-mesh', 'join', await code(work, 'laptop'), '--server', work.mesh, '--replace', '--control', '1000');

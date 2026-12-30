@@ -86,7 +86,7 @@ export class MeshLab {
         // Without udev, sysctl and the like: nothing here may reach the real computer.
         await writeFile(join(root, 'Dockerfile'), [
           'FROM debian:bookworm-slim',
-          'RUN apt-get update -qq && apt-get install -yqq --no-install-recommends systemd iproute2 iputils-ping nftables curl >/dev/null \\',
+          'RUN apt-get update -qq && apt-get install -yqq --no-install-recommends systemd iproute2 iputils-ping nftables curl procps >/dev/null \\',
           '  && systemctl mask systemd-sysctl systemd-modules-load systemd-udevd systemd-remount-fs systemd-logind getty.target dev-hugepages.mount sys-kernel-debug.mount sys-kernel-tracing.mount sys-fs-fuse-connections.mount \\',
           '  && useradd -u 1000 braven && useradd -u 1001 guest',
           'COPY shebang-mesh /usr/local/bin/shebang-mesh',
