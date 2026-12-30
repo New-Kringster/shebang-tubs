@@ -20,7 +20,7 @@ func configureInterface(string, string, []string) error { return errWindows }
 func serviceAvailable() bool                            { return false }
 func installService(string, string) error               { return errWindows }
 func stopService() (func(), error)                      { return func() {}, nil }
-func stopByHand(string) error                           { return nil }
+func stopByHand(string) (func(), error)                 { return func() {}, nil }
 func runService() error                                 { return nil }
 func removeService() error                              { return nil }
 func place(string, string) error                        { return errWindows }

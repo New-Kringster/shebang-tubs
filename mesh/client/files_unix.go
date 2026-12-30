@@ -4,7 +4,9 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -69,25 +71,41 @@ func place(from, to string) error {
 }
 
 // stopByHand stops a tunnel that runs without a service, "up" or
-// "join --foreground". Two would work on one interface.
-func stopByHand(dir string) error {
+// "join --foreground", and says how to go back to it. Two would work on one
+// interface.
+func stopByHand(dir string) (func(), error) {
+	none := func() {}
 	s, ok := loadStatus(dir)
 	// It writes every two seconds. An older one is over, and its number may be another program's.
 	if !ok || s.PID <= 1 || s.PID == os.Getpid() || time.Since(time.Unix(s.UpdatedAt, 0)) > 15*time.Second {
-		return nil
+		return none, nil
 	}
 	gone := func(err error) bool { return errors.Is(err, syscall.ESRCH) }
 	if err := syscall.Kill(s.PID, syscall.SIGTERM); err != nil {
 		if gone(err) {
-			return nil
+			return none, nil
 		}
-		return err
+		return nil, err
 	}
 	for i := 0; i < 50; i++ {
 		if gone(syscall.Kill(s.PID, 0)) {
-			return nil
+			return func() { startByHand(dir) }, nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return errors.New("the tunnel that runs here didn't stop")
+	return nil, errors.New("the tunnel that runs here didn't stop")
+}
+
+// startByHand starts the tunnel without a service or a terminal. It outlives
+// this program.
+func startByHand(dir string) {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	cmd := exec.Command(exe, "up", "--state", dir)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if cmd.Start() == nil {
+		fmt.Fprintln(os.Stderr, "The tunnel that ran here goes on in the background.")
+	}
 }
