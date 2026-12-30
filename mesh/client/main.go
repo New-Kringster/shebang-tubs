@@ -1,8 +1,10 @@
 // shebang-mesh: puts a machine on its owner's mesh hub network.
 //
-//	shebang-mesh join <code> [--server URL] [--foreground]   join for good (root): a tunnel kept up by a service
+//	shebang-mesh join <code> [--server URL] [--foreground] [--replace] [--control UID]
+//	                                                            join for good (root): a tunnel kept up by a service
 //	shebang-mesh up [--code CODE] [--server URL] [--state DIR]   run the tunnel in the foreground (services and containers)
 //	shebang-mesh status                                         what this machine is on the hub
+//	shebang-mesh control UID                                    let that user switch the tunnel off and on (root)
 //	shebang-mesh leave                                          leave the hub and remove the service and this program
 //	shebang-mesh assist <code> [--server URL] [--remove-dir DIR]   one assist session: no admin rights, nothing installed
 //
@@ -14,10 +16,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
-var version = "0.1.0"
+var version = "0.2.0"
 
 const defaultServer = "https://services.shebang.pro"
 
@@ -27,10 +30,13 @@ func usage() {
   shebang-mesh join <code>       join for good: runs as a service (needs root)
   shebang-mesh up [--code CODE]  run the tunnel in the foreground (for containers and agents)
   shebang-mesh status            what this machine is on the hub
+  shebang-mesh control UID       let that user switch the tunnel off and on
   shebang-mesh leave             leave the hub, remove the service and this program
   shebang-mesh assist <code>     one assist session: no admin rights, nothing installed
 
 Options: --server URL (default `+defaultServer+`), --state DIR
+         --replace    join: leave the head this machine is on once the new one accepts it
+         --control ID join: the user who may switch the tunnel off and on
 `)
 }
 
@@ -60,6 +66,8 @@ func main() {
 	stateDir := fs.String("state", envOr("SHEBANG_MESH_STATE", defaultStateDir()), "where this machine's key and token are kept")
 	codeFlag := fs.String("code", os.Getenv("SHEBANG_MESH_CODE"), "join code")
 	foreground := fs.Bool("foreground", false, "join without installing a service, and keep the tunnel up in the foreground")
+	replace := fs.Bool("replace", false, "join: move here from the head this machine is on")
+	controlFlag := fs.Int("control", 0, "join: the user id that may switch the tunnel off and on")
 	removeDir := fs.String("remove-dir", "", "a temporary folder to delete on exit (assist)")
 	_ = fs.Parse(rest)
 	if code == "" && fs.NArg() > 0 {
@@ -75,7 +83,13 @@ func main() {
 		if code == "" {
 			fail("Give the join code: shebang-mesh join XXXX-XXXX-XXXX")
 		}
-		cmdJoin(srv, code, *stateDir, *foreground)
+		cmdJoin(srv, code, *stateDir, *foreground, *replace, *controlFlag)
+	case "control":
+		user, err := strconv.Atoi(code)
+		if err != nil || user < 0 {
+			fail("Give the id of the user: shebang-mesh control 1000")
+		}
+		cmdControl(*stateDir, user)
 	case "up":
 		cmdUp(srv, code, *stateDir)
 	case "status":

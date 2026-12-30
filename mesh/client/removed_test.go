@@ -12,7 +12,7 @@ func TestRevocationErasesCredentialsButSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	saveStatus(dir, Status{LastHandshake: 123})
-	if err := markRemoved(dir); err != nil {
+	if err := markRemoved(dir, "was-enrolled"); err != nil {
 		t.Fatal(err)
 	}
 	st, err := loadState(dir)

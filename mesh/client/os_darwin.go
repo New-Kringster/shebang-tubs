@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
 )
@@ -83,7 +84,15 @@ func installService(exe, dir string) error {
 		return err
 	}
 	_ = run("launchctl", "bootout", "system/pro.shebang.mesh")
-	return run("launchctl", "bootstrap", "system", plistPath)
+	// One that was running takes a moment to go, and until then a new one is refused.
+	var err error
+	for i := 0; i < 20; i++ {
+		if err = run("launchctl", "bootstrap", "system", plistPath); err == nil {
+			return nil
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return err
 }
 
 func removeService() error {

@@ -80,7 +80,11 @@ WantedBy=multi-user.target
 	if err := run("systemctl", "daemon-reload"); err != nil {
 		return err
 	}
-	return run("systemctl", "enable", "--now", "shebang-mesh.service")
+	if err := run("systemctl", "enable", "shebang-mesh.service"); err != nil {
+		return err
+	}
+	// Also when it runs already: with another head, or a newer program.
+	return run("systemctl", "restart", "shebang-mesh.service")
 }
 
 func removeService() error {
