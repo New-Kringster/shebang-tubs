@@ -71,4 +71,12 @@ describe('tasks in tub.yaml', () => {
     assert.equal(again[0]!.task, 'b');
     assert.equal(again.find((r) => r.task === 'a')!.at, '24');
   });
+
+  it('keeps every one of the runs that end together', async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-tasks-'));
+    dirs.push(d);
+    const runs = new TaskRuns(d), names = Array.from({ length: 12 }, (_, i) => `t${i}`);
+    await Promise.all(names.map((task) => runs.add('notes', { task, at: 'x', by: 'schedule', ok: true, ms: 1, output: '' })));
+    assert.deepEqual((await new TaskRuns(d).list('notes')).map((r) => r.task).sort(), names.toSorted());
+  });
 });

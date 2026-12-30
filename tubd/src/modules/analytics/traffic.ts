@@ -18,7 +18,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { open, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { client, isBot, LIVE_MS, RANGES, type Range } from './analytics-core.ts';
+import { client, isBot, LIVE_MS, RANGES, type Range } from './core.ts';
 
 /** One request, from a line of Caddy's access log. */
 export interface Hit {

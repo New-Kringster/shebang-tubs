@@ -1,6 +1,7 @@
 // Public addresses: the Cloudflare client and the Edge, against an in-memory
 // stand-in for the Cloudflare API and a recorded docker.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +16,14 @@ import { buildOverride } from '../src/override.ts';
 import { Holds } from '../src/parts/hold.ts';
 import type { RelayApi, RelayRoute } from '../src/shebang-services.ts';
 import { fakeCloudflare, fakeDocker, fakeLoginStore, originCertPem } from './fakes.ts';
+
+const until = async (ok: () => boolean | Promise<boolean>, what: string) => {
+  for (let i = 0; i < 100; i++) {
+    if (await ok()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail(`waited in vain: ${what}`);
+};
 
 const rejectsWith = (p: Promise<unknown>, status: number, match?: RegExp) =>
   assert.rejects(p, (e: unknown) => e instanceof TubError && e.status === status && (!match || match.test(e.message)));
@@ -257,6 +266,27 @@ describe('Edge', () => {
     assert.ok(cf.s.records.some((r) => r.id === 'r-dash'), 'a foreign record survives');
     await edge.removeRecord('notes', 'notes.example.com');
     assert.ok(!cf.s.records.some((r) => r.name === 'notes.example.com'));
+  });
+
+  it('hands a record to another tub in place, and only one that is the first tub’s', async () => {
+    const edge = make();
+    await edge.init();
+    await edge.addRecord('notes', 'n2.example.com');
+    const before = cf.s.records.find((r) => r.name === 'n2.example.com')!;
+    const { id, content } = before;
+    await edge.handRecord('notes', 'photos', 'n2.example.com');
+    const now = cf.s.records.filter((r) => r.name === 'n2.example.com');
+    assert.deepEqual(now.map((r) => [r.id, r.content, r.comment]), [[id, content, 'shebang-tub:photos']], 'the same record: the address never stops resolving');
+    await edge.handRecord('notes', 'photos', 'n2.example.com'); // done already
+    await edge.checkFree('photos', 'n2.example.com');
+    await rejectsWith(edge.handRecord('notes', 'blog', 'n2.example.com'), 409);
+    await rejectsWith(edge.handRecord('x', 'photos', 'dash.example.com'), 409);
+    assert.ok(!cf.s.records.find((r) => r.id === 'r-dash')!.comment?.startsWith('shebang-tub:'));
+    // One that somebody deleted at Cloudflare comes back.
+    await edge.removeRecord('photos', 'n2.example.com');
+    await edge.handRecord('photos', 'notes', 'n2.example.com');
+    assert.equal(cf.s.records.find((r) => r.name === 'n2.example.com')?.comment, 'shebang-tub:notes');
+    await edge.removeRecord('notes', 'n2.example.com');
   });
 
   it('turning off deletes the tunnel and the connector; turning on again starts fresh', async () => {
@@ -964,6 +994,7 @@ describe('traffic analytics: tubd\'s Caddy in front of the tunnels', () => {
       dashboard: { label: 'tub', container: 'tubd-self', port: 7070 },
       shebangPaths: () => true,
       front: () => front,
+      leaveMs: 20,
     });
   before(async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-front-'));
@@ -1027,9 +1058,56 @@ describe('traffic analytics: tubd\'s Caddy in front of the tunnels', () => {
     front = false;
     await edge.setRoutes([{ tub: 'notes', hostname: 'notes.example.com', port: 3000 }]);
     assert.equal(cf.s.ingress.get(id)?.[1]?.service, 'http://tub-notes:3000');
-    assert.equal(dk.containers.has(caddy), false, 'Caddy goes: nothing is left for it');
     assert.equal((await edge.status()).front, undefined);
+    await until(() => !dk.containers.has(caddy), 'Caddy goes: nothing is left for it');
     front = true;
+  });
+
+  it('keeps serving an address until the connectors send it to its tub straight, so visitors notice nothing', async () => {
+    front = true;
+    const edge = make();
+    await edge.init();
+    const caddy = `tubd-${edge.instanceId}-caddy`;
+    const [id] = [...cf.s.tunnels.keys()];
+    const served = async () => {
+      const conf = JSON.parse(await readFile(path.join(dir, 'caddy', 'etc', 'caddy.json'), 'utf8')) as { apps: { http: { servers: { front: { routes: { match?: { host: string[] }[] }[] } } } } };
+      return conf.apps.http.servers.front.routes.flatMap((r) => r.match?.[0]?.host ?? []).sort();
+    };
+    const notes = { tub: 'notes', hostname: 'notes.example.com', port: 3000 };
+    const blog = { tub: 'blog', hostname: 'blog.example.com', port: 80 };
+    const gate = { user: 'guest', hash: '$2a$14$' + 'x'.repeat(53) };
+    await edge.setRoutes([notes, blog]);
+    // What Caddy still served when Cloudflare was told of the new routes.
+    const seen: { up: boolean; hosts: string[] }[] = [];
+    const real = cf.s.ingress.set.bind(cf.s.ingress);
+    cf.s.ingress.set = (k, v) => {
+      seen.push({ up: dk.containers.has(caddy), hosts: JSON.parse(readFileSync(path.join(dir, 'caddy', 'etc', 'caddy.json'), 'utf8')).apps.http.servers.front.routes.flatMap((r: { match?: { host: string[] }[] }) => r.match?.[0]?.host ?? []).sort() });
+      return real(k, v);
+    };
+    try {
+      // One has a password, so Caddy stays for it: the other is served until it has moved.
+      front = false;
+      await edge.setRoutes([{ ...notes, rules: { gate } }, blog]);
+      assert.deepEqual(seen.at(-1), { up: true, hosts: ['blog.example.com', 'notes.example.com'] });
+      assert.ok(cf.s.ingress.get(id)!.some((r) => r.service === 'http://tub-blog:80'));
+      await until(async () => (await served()).join() === 'notes.example.com', 'the one that moved is let go');
+      // None needs it any more: it goes, but after they moved.
+      await edge.setRoutes([notes, blog]);
+      assert.deepEqual(seen.at(-1), { up: true, hosts: ['notes.example.com'] });
+      await until(() => !dk.containers.has(caddy), 'Caddy goes');
+      // Back in front before it went: it stays.
+      front = true;
+      await edge.setRoutes([notes, blog]);
+      front = false;
+      await edge.setRoutes([notes, blog]);
+      front = true;
+      await edge.setRoutes([notes, blog]);
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(dk.containers.has(caddy), true);
+      assert.deepEqual(await served(), ['blog.example.com', 'notes.example.com']);
+    } finally {
+      cf.s.ingress.set = real;
+    }
   });
 
   it('with analytics off, puts Caddy in front of only the addresses with a password or a maintenance page, and never lets them past it', async () => {
@@ -1083,7 +1161,7 @@ describe('traffic analytics: tubd\'s Caddy in front of the tunnels', () => {
 
     // Rules gone: Caddy goes too.
     await edge.setRoutes([{ tub: 'notes', hostname: 'notes.example.com', port: 3000 }]);
-    assert.equal(dk.containers.has(caddy), false);
+    await until(() => !dk.containers.has(caddy), 'Caddy goes');
     front = true;
   });
 });
@@ -1468,10 +1546,30 @@ it('keeps a shared proxy slot while paused and releases it on removal', async ()
     await edge.addRecord('notes', hostname);
     assert.equal(edge.friendTargets()[0]?.host, 'tub-notes');
     await rejectsWith(edge.checkFree('notes', 'full.example.org'), 409);
+    // Another tub takes the address over: the same slot, and the friend's side is told whose it is.
+    await edge.setRoutes([{ tub: 'radio', hostname, port: 80 }]);
+    await edge.handRecord('notes', 'radio', hostname);
+    assert.deepEqual([edge.friendTargets()[0]?.host, labels], ['tub-radio', ['music']]);
+    await rejectsWith(edge.handRecord('notes', 'blog', hostname), 409);
+    await edge.setRoutes(routes);
+    await edge.handRecord('radio', 'notes', hostname);
     await edge.setRoutes([]);
     assert.equal(edge.friendTargets().length, 0);
     assert.deepEqual(labels, ['music']);
     await edge.setRoutes(routes);
+    // Without sharing (src/modules/sharing/) the friend's domain is offered to no one, also by a look that was under way.
+    const lent = edge.friendProvider;
+    let go!: () => void;
+    edge.friendProvider = { ...lent, read: async () => { await new Promise<void>((ok) => { go = ok; }); return lent.read(); } };
+    const late = edge.status();
+    edge.friendProvider = undefined;
+    await edge.refreshFriend();
+    go();
+    assert.equal((await late).sharedProxy, undefined);
+    assert.equal((await edge.status()).sharedProxy, undefined);
+    assert.equal(edge.friendTargets().length, 1, 'the tub keeps its address for when sharing is back');
+    edge.friendProvider = lent;
+    assert.equal((await edge.status()).sharedProxy?.domain, 'example.org');
     await edge.removeRecord('notes', hostname);
     assert.deepEqual(labels, []);
   } finally {

@@ -22,7 +22,7 @@
 //   DELETE /mobile/v1/devices/self     signs this phone out -> {device}
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Activity } from './activity.ts';
-import type { Alerts } from './alerts.ts';
+import type { AlertDesk } from './alert-desk.ts';
 import { GROUP_WORDS, DEFAULT_GRANT, type AccessMode, type Group } from './access.ts';
 import type { AgentKeys } from './agents.ts';
 import type { Auth } from './auth.ts';
@@ -44,7 +44,7 @@ export interface MobileDeps {
   access?: () => AccessMode;
   activity?: Pick<Activity, 'add'>;
   /** The alert feed the app shows. */
-  alerts?: Pick<Alerts, 'get'>;
+  alerts?: Pick<AlertDesk, 'recent'>;
   instance: { uuid: () => string; name: () => string; version: string };
 }
 
@@ -124,7 +124,7 @@ export async function mobileRoute(req: IncomingMessage, res: ServerResponse, url
   }
   if (p === '/mobile/v1/requests' && method === 'GET') return send(res, 200, { requests: requests(agents, deps.access) });
   if (p === '/mobile/v1/alerts' && method === 'GET') {
-    const recent = deps.alerts ? (await deps.alerts.get({ limit: 50 })).recent : [];
+    const recent = await deps.alerts?.recent(50) ?? [];
     return send(res, 200, { alerts: recent.map(({ sent: _s, ...a }) => a) });
   }
 

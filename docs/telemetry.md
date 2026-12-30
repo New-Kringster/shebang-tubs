@@ -100,7 +100,7 @@ The `Update` workflow (`.github/workflows/update.yml`) builds updates on GitHub,
 
 ### Nightly
 
-The workflow runs every night at 18:00 UTC, 02:00 in Singapore. It builds the parts that changed since the last nightly. It runs the tests and the lab, then signs and publishes the update. It stops early when nothing changed. A nightly list lasts 14 days. When fewer than 7 days remain, the workflow publishes a fresh list with the same parts.
+The workflow runs every night at 18:23 UTC, 02:23 in Singapore. It builds the parts that changed since the last nightly. It runs the tests and the lab, then signs and publishes the update. It stops early when nothing changed. A nightly list lasts 14 days. When fewer than 7 days remain, the workflow publishes a fresh list with the same parts.
 
 Run this command to start a nightly now. Add `-f parts=dashboard,core` if you want only some of the changed parts.
 

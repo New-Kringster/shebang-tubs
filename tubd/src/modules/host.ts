@@ -15,13 +15,17 @@ export type ModuleState = 'off' | 'starting' | 'on' | 'stopping' | 'failed';
 export interface ModuleView {
   id: string;
   title: string;
+  about: string;
+  /** Turned on and off elsewhere: only of interest here while it isn't running. */
+  ownSwitch?: true;
   /** What the owner chose. */
   on: boolean;
   state: ModuleState;
   /** Why it failed. */
   reason?: string;
-  /** What stops working when it is turned off. */
+  /** What turning it off touches, and what happens to that. */
   losing?: string;
+  without?: string;
 }
 
 /** How long work under way gets to finish before a module stops. */
@@ -158,9 +162,10 @@ export class ModuleHost {
   }
 
   /** Turns a module on or off, and answers once it is. Asking for what a failed one should be tries again. */
-  async set(id: string, on: boolean): Promise<ModuleView> {
+  async set(id: string, on: boolean, by: { owner: boolean } = { owner: true }): Promise<ModuleView> {
     const e = this.entry(id);
     return this.turn(e, async () => {
+      if (on && !e.on && e.module.ownerOnly && !by.owner) throw new TubError(403, this.off(id) ?? `Only the owner can turn on ${e.module.title}.`);
       if (e.on !== on || this.damaged) {
         const was = e.on;
         e.on = on;
@@ -203,13 +208,13 @@ export class ModuleHost {
   off(id: string): string | undefined {
     const e = this.entries.get(id);
     if (!e) return 'This feature is not part of this Tubs.';
-    const { title } = e.module;
+    const { title, ownerOnly } = e.module;
     switch (e.state) {
       case 'on': return undefined;
       case 'starting': return `${title} is starting. Try again in a moment.`;
       case 'stopping': return `${title} is turning off.`;
       case 'failed': return `${title} isn’t running. ${sentence(e.reason)}`;
-      case 'off': return `${title} is off. Turn it on in Settings or with module.set.`;
+      case 'off': return `${title} is off. ${ownerOnly ? 'Only the owner can turn it on, in Settings.' : 'Turn it on in Settings or with module.set.'}`;
     }
   }
 
@@ -235,11 +240,12 @@ export class ModuleHost {
   }
 
   private view(e: Entry): ModuleView {
+    const { id, title, about, ownSwitch, without = 'will stop working.' } = e.module;
     let losing: string | undefined;
     if (e.state === 'on') {
       try { losing = e.module.losing?.(e.self as object); } catch { /* only a hint */ }
     }
-    return { id: e.module.id, title: e.module.title, on: e.on, state: e.state, ...(e.state === 'failed' ? { reason: e.reason } : {}), ...(losing ? { losing } : {}) };
+    return { id, title, about, ...(ownSwitch ? { ownSwitch } : {}), on: e.on, state: e.state, ...(e.state === 'failed' ? { reason: e.reason } : {}), ...(losing ? { losing, without } : {}) };
   }
 
   private turn<T>(e: Entry, change: () => Promise<T>): Promise<T> {

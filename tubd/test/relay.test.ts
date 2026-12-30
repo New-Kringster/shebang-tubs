@@ -167,8 +167,11 @@ test('a guest can publish via the owner domain, TCP and UDP only while leased, w
   const tcpLocal=await listen(tcp),webLocal=await listen(web);
   const b=net.createServer();
   const {webPort}=await import('../src/relay/share-policy.ts');
-  const hostname='notes.example.com', first=webPort(hostname), second=await listen(b);b.close();
-  const rules={web:{domain:'example.com',labels:['notes'],limit:1},ports:{port:second,limit:1,protocol:'tcp' as const}};
+  // The port follows from the name: one of this run's own, below those the system hands out.
+  let n=process.pid;
+  while(webPort('n'+n+'.example.com')>=32768) n++;
+  const hostname='n'+n+'.example.com', first=webPort(hostname), second=await listen(b);b.close();
+  const rules={web:{domain:'example.com',labels:['n'+n],limit:1},ports:{port:second,limit:1,protocol:'tcp' as const}};
   let policy:Guest[]=[{id,access:'custom',rules}];
   const relay=await startRelay({host,signingKey,secret:key(),bindings:['domain:example.com',second+'/tcp',second+'/udp'],nodes:[{name:'home',host,key:key()}]},new DatabaseSync(':memory:'),{cert,key:readFileSync(path.join(dir,'key'))},0,0,ip,()=>policy);
   t.after(()=>relay.close());
@@ -198,7 +201,14 @@ test('a guest can publish via the owner domain, TCP and UDP only while leased, w
   await wait(350);
   client.send('ping',second,ip);
   assert.equal(String((await once(client,'message'))[0]),'ping');
-  policy=[];
-  await wait(1150);
   await assert.rejects(once(net.connect(first,ip),'connect'));
+  policy=[];
+  // The relay looks once a second.
+  let answers=true;
+  for(const until=Date.now()+4000;answers&&Date.now()<until;){
+    client.send('ping',second,ip);
+    answers=await Promise.race([once(client,'message').then(()=>true),wait(300).then(()=>false)]);
+    if(answers) await wait(100);
+  }
+  assert.equal(answers,false,'UDP stops with the lease');
 });

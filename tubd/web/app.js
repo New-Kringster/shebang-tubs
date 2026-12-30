@@ -19,7 +19,7 @@ import { desktopTools } from './desktop-tools.js';
 import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
 import { machineList } from './machines.js';
 import { fleetMap } from './fleet-map.js';
-import { stops, tunnelMap, wayOut } from './tunnel-map.js';
+import { openers, stops, tunnelMap, wayOut, whatChanges } from './tunnel-map.js';
 import { machineMenu } from './nearby.js';
 import { FULL, LIGHT } from './logos.js';
 import { paleColor, tubColor } from './tub-look.js';
@@ -84,6 +84,14 @@ class ApiError extends Error {
     this.issues = issues;
   }
 }
+
+/** The machine runs a Tubs from before there was such a thing. */
+class OlderTubs extends ApiError {
+  /** @param {number} status */
+  constructor(status) { super(status, 'Update Tubs on this machine to use this feature.'); }
+}
+/** Something else to go on with where the machine's Tubs is too old to answer. @template T @param {T} instead */
+const ifOlder = (instead) => (/** @type {unknown} */ err) => { if (err instanceof OlderTubs) return instead; throw err; };
 
 /** A request nothing answered: the network, or tubd itself, was gone. */
 class Unreached extends Error {
@@ -206,6 +214,9 @@ async function api(method, path, body) {
         slip?.remove();
         return void showSignIn();
       }
+      // The dashboard can be newer than the machine it shows: Tubs Desktop and dash.tubs.dev bring their own.
+      // tubd answers these two, and nothing else, for a path or method it doesn't have.
+      if (!data?.message && (data?.error === 'not_found' || data?.error === 'method_not_allowed')) throw new OlderTubs(res.status);
       throw new ApiError(res.status, (data && (data.message || data.error)) || `request failed (${res.status})`, data?.issues);
     }
     slip?.done(true);
@@ -230,6 +241,8 @@ function describe(method, path) {
   if (path === '/v1/instance/icon') return method === 'DELETE' ? 'Restore the sailor hat' : 'Change the instance icon';
   const pz = /^\/v1\/tubs\/([^/]+)\/addresses\/([^/]+)\/(pause|resume)$/.exec(path);
   if (pz) return `${pz[3] === 'pause' ? 'Pause' : 'Resume'} ${decodeURIComponent(pz[2])}`;
+  const mv = /^\/v1\/tubs\/[^/]+\/addresses\/([^/]+)\/move$/.exec(path);
+  if (mv) return `Change what opens at ${decodeURIComponent(mv[1])}`;
   const ic = /^\/v1\/tubs\/([^/]+)\/icon$/.exec(path);
   if (ic) return `Change ${decodeURIComponent(ic[1])}'s icon`;
   const fl = /^\/v1\/tubs\/([^/]+)\/file$/.exec(path.split('?')[0] ?? '');
@@ -1100,7 +1113,7 @@ const SETTINGS_WORDS = {
   keys: 'Give a key once and every app that needs it gets it.',
   connect: 'Reach this machine from your other computers.',
   sharing: 'Share relays and mesh tunnels with other Tubs owners.',
-  offsite: 'A second copy of every snapshot, in a bucket of yours.',
+  offsite: 'Save a copy of every snapshot in your own S3 bucket.',
 };
 
 /** The page of sections showing now, so moving between its sections doesn't build the page again. @type {{ key: string, show: (id: string | undefined, focus?: boolean) => void, title: () => string } | undefined} */
@@ -4253,7 +4266,7 @@ function openGoTo() {
     { label: 'Deploy a tub zip or compose file', ic: 'upload', words: 'deploy upload new zip compose add', go: () => deployDialog(), rank: 1 },
     { label: 'Deploy from GitHub', ic: 'github', words: 'deploy github repository repo git new', go: () => sourceDialog(undefined, undefined), rank: 1 },
     { label: 'Activity', sub: 'Every change, by you or an agent', ic: 'clock', words: 'activity changes receipts history log', go: () => openReceipts(), rank: 1 },
-    ...SETTINGS_NAMES.map(([id, w]) => ({ label: w, sub: 'Settings', ic: 'gear', words: `settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/settings/${id}`), rank: 2 })),
+    ...SETTINGS_NAMES.filter(([id]) => id !== 'features' || signedOwner.modules).map(([id, w]) => ({ label: w, sub: 'Settings', ic: 'gear', words: `settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/settings/${id}`), rank: 2 })),
     ...FLEET_NAMES.map(([id, w]) => ({ label: w, sub: 'Fleet', ic: 'ship', words: `fleet settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/fleet/${id}`), rank: 2 })),
     { label: 'Show aquarium', sub: 'Settings', ic: 'gear', words: 'settings show aquarium background fish animation moving seaweed', go: to('#/settings/profile'), rank: 2 },
   ]);
@@ -8042,7 +8055,7 @@ function generalPanel(name) {
 }
 
 // ---- Analytics ----------------------------------------------------------------
-// Who visits a tub's web addresses (src/analytics.ts): live, over a range,
+// Who visits a tub's web addresses (src/modules/analytics/): live, over a range,
 // its most popular pages, where people come from, and the events the app
 // counts itself. Each tub says in its own Settings whether it is counted, and by whom.
 
@@ -8117,7 +8130,7 @@ function visitorsCard(name, href) {
     el,
     async load() {
       /** @type {AnalyticsReport | null} */
-      const r = await api('GET', `/v1/tubs/${encodeURIComponent(name)}/analytics?range=7d&tz=${-new Date().getTimezoneOffset()}`).catch(() => null);
+      const r = featureRuns('analytics') ? await api('GET', `/v1/tubs/${encodeURIComponent(name)}/analytics?range=7d&tz=${-new Date().getTimezoneOffset()}`).catch(() => null) : null;
       const v = visitorsOf(r);
       el.hidden = !v;
       const key = JSON.stringify(v);
@@ -8330,6 +8343,14 @@ function analyticsPanel(name) {
     await load();
   };
 
+  /** Nobody is counted for any tub. @param {NonNullable<Awaited<ReturnType<typeof stoppedFeature>>>} feature */
+  const drawStoppedVisits = (feature) => {
+    const why = offWords(feature);
+    f.status(feature.failed ? 'Failed' : 'Off', feature.failed ? 'bad' : 'off');
+    counting.body.replaceChildren(identityCard(null, 'Count visits', why, startFeature(feature, load)));
+    swap(body, besidePicture('periscope', false, h('strong', {}, why), h('p', { class: 'muted' }, feature.about ?? ''), h('div', {}, startFeature(feature, load))));
+  };
+
   /** @param {AnalyticsReport} r */
   const draw = (r) => {
     const off = r.off || (r.mode === 'off' && !r.trafficOn);
@@ -8470,6 +8491,8 @@ function analyticsPanel(name) {
     loadedAt = Date.now();
     body.setAttribute('aria-busy', 'true');
     try {
+      const stopped = await stoppedFeature('analytics');
+      if (stopped) return drawStoppedVisits(stopped);
       // The request-only response can omit the range.
       const requested = range;
       /** @type {AnalyticsReport} */
@@ -8486,9 +8509,12 @@ function analyticsPanel(name) {
     }
   };
   counting.body.append(skelRows(1));
-  for (const card of [f.el, counting.el]) card.addEventListener('toggle', () => {
-    if (card.open && Date.now() - loadedAt > 5_000) void load();
-  });
+  for (const card of [f.el, counting.el]) {
+    card.addEventListener('toggle', () => {
+      if (card.open && Date.now() - loadedAt > 5_000) void load();
+    });
+    followFeature('analytics', card, () => { if (card.open) void load(); });
+  }
   return {
     el: f.el,
     counting: counting.el,
@@ -9162,12 +9188,14 @@ function every(h) {
 function sourceRow(name, after) {
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
   const source = h('div', { class: 'source' });
+  followFeature('github', source, () => drawSource());
   let drawnSource = '';
   /** @type {Tub | undefined} */
   let tub;
   const drawSource = () => {
     const src = tub?.source;
-    const key = JSON.stringify([src, tub?.activity]);
+    const off = !featureRuns('github');
+    const key = JSON.stringify([src, tub?.activity, off]);
     if (key === drawnSource) return;
     drawnSource = key;
     if (!src) {
@@ -9184,8 +9212,8 @@ function sourceRow(name, after) {
     }
     const deploying = tub?.activity === 'deploying' || tub?.activity === 'checking';
     const failed = src.failed && src.failed.sha !== src.sha ? src.failed : undefined;
-    const tone = src.error || src.pending ? 'warn' : failed ? 'bad' : 'ok';
-    const state = deploying
+    const tone = off || src.error || src.pending ? 'warn' : failed ? 'bad' : 'ok';
+    const state = off ? [h('span', { class: 'dot' }), 'GitHub is off'] : deploying
       ? [icon('loader', 14), 'Checking GitHub']
       : src.error
         ? [h('span', { class: 'dot' }), src.error]
@@ -9203,6 +9231,8 @@ function sourceRow(name, after) {
       }
       await after();
     };
+    const turnOn = h('div');
+    if (off) void stoppedFeature('github').then((f) => f && turnOn.replaceChildren(startFeature(f, async () => { drawSource(); await after(); })), () => undefined);
     source.replaceChildren(
       h(
         'div',
@@ -9222,7 +9252,7 @@ function sourceRow(name, after) {
             'span',
             { class: 'source-state', dataset: { tone } },
             ...state,
-            hint(
+            off ? '' : hint(
               h('span', { class: 'muted' }, src.webhook ? ' · instant' : ' · every minute'),
               noteBody(
                 src.webhook ? 'GitHub tells tubd' : 'tubd asks GitHub',
@@ -9234,10 +9264,10 @@ function sourceRow(name, after) {
             ),
           ),
         ),
-        btn('refresh', 'Deploy now', { class: 'btn btn-small', disabled: !!tub?.activity, title: 'Ask GitHub now and deploy the newest commit', onclick: () => check(!!failed || !!src.pending) }),
+        off ? turnOn : btn('refresh', 'Deploy now', { class: 'btn btn-small', disabled: !!tub?.activity, title: 'Ask GitHub now and deploy the newest commit', onclick: () => check(!!failed || !!src.pending) }),
         menu('Repository', [
           { icon: 'external', label: 'Open on GitHub', href: src.htmlUrl },
-          { icon: 'refresh', label: 'Deploy the newest commit again', disabled: !!tub?.activity, onclick: () => check(true) },
+          { icon: 'refresh', label: 'Deploy the newest commit again', disabled: off || !!tub?.activity, onclick: () => check(true) },
           { icon: 'gear', label: 'Deploy settings', href: `#/tub/${encodeURIComponent(name)}/previews` },
         ]),
       ),
@@ -9990,12 +10020,12 @@ function deploySettings(name, after, previews, open, toggle) {
   /** @param {Tub} tub */
   const draw = (tub) => {
     latest = tub;
-    const src = tub.source, p = previews(), running = open().length, busy = !!tub.activity;
-    const key = JSON.stringify([src && [src.repo, src.branch, src.htmlUrl, src.autoDeploy, src.onFailure, src.build, src.failed?.sha, src.error], p, running, busy]);
+    const src = tub.source, p = previews(), running = open().length, busy = !!tub.activity, off = !featureRuns('github');
+    const key = JSON.stringify([off, src && [src.repo, src.branch, src.htmlUrl, src.autoDeploy, src.onFailure, src.build, src.failed?.sha, src.error], p, running, busy]);
     if (key === drawn || (drawn && act.querySelector('.menu.open'))) return;
     drawn = key;
     const auto = !!src && src.autoDeploy !== false;
-    pic.set(auto);
+    pic.set(auto && !off);
     switches.hidden = !src;
     if (!src) {
       words.replaceChildren(h('strong', {}, 'No repository'), h('span', {}, 'Deploy automatically on push'),
@@ -10007,7 +10037,8 @@ function deploySettings(name, after, previews, open, toggle) {
     words.replaceChildren(
       out(src.htmlUrl, { class: 'repo-name' }, src.repo.split('/').flatMap((x, i) => (i ? ['/', h('wbr'), x] : [x]))),
       h('span', { class: 'repo-branch' }, icon('branch', 15), src.branch),
-      src.failed || src.error ? h('a', { class: 'repo-bad', href: `#/tub/${encodeURIComponent(name)}/deploys` }, icon('alert', 15), src.failed ? 'The last deploy failed' : 'Can’t check the branch') : '');
+      off ? h('a', { class: 'repo-bad', href: '#/settings/github' }, icon('alert', 15), 'GitHub is off')
+        : src.failed || src.error ? h('a', { class: 'repo-bad', href: `#/tub/${encodeURIComponent(name)}/deploys` }, icon('alert', 15), src.failed ? 'The last deploy failed' : 'Can’t check the branch') : '');
     act.replaceChildren(menu('More for the repository', [
       { icon: 'pencil', label: 'Change repository or branch', disabled: busy, onclick: () => sourceDialog(name, src, after) },
       { icon: 'gear', label: 'Build settings', onclick: () => buildSettingsDialog(name, src, after) },
@@ -10665,7 +10696,7 @@ function meshDirectory(address,field){
  * @typedef {{name:string,host:string,control?:number,routes:{type:string,remotePort:number,localPort:number}[]}} RelayMember
  * @typedef {{web?:{domain:string,labels?:string[],max?:number},ports?:{port:number,limit:number,protocol:string},mqtt?:number,turn?:number}} ShareRules
  * @typedef {{id:string,name?:string,avatar?:string,access:string,rules?:ShareRules,expires:number,online?:boolean,connected?:number}} ShareGrant
- * @typedef {{managed?:Record<string,{tub:string}>,usage?:Record<string,{web:number,ports:number,clients:number,published:number,issued:number,turn?:number}>,shareDomains?:string[],shareTargets?:{tub:string,port:number}[],forwards?:Record<string,{tub:string,port:number}>,kind?:string,privateKind?:string,hostedPorts?:boolean,configured?:string[],switches?:Record<string,boolean>,directory?:{unavailable?:boolean,connect?:boolean,shares?:ShareGrant[],shared?:{name:string,avatar?:string,access:string,rules?:ShareRules},heads?:AvailableHead[],meshHeads?:AvailableHead[],pending?:{id:string,host:string,ready:boolean,service?:string}},beta:boolean,tls:boolean,ip?:string,member?:RelayMember,members:RelayMember[],invitation?:RelayMember & {approval:string},relayName?:string,targets:string[]}} RelayView
+ * @typedef {{sharing?:boolean,managed?:Record<string,{tub:string}>,usage?:Record<string,{web:number,ports:number,clients:number,published:number,issued:number,turn?:number}>,shareDomains?:string[],shareTargets?:{tub:string,port:number}[],forwards?:Record<string,{tub:string,port:number}>,kind?:string,privateKind?:string,hostedPorts?:boolean,configured?:string[],switches?:Record<string,boolean>,directory?:{unavailable?:boolean,connect?:boolean,shares?:ShareGrant[],shared?:{name:string,avatar?:string,access:string,rules?:ShareRules},heads?:AvailableHead[],meshHeads?:AvailableHead[],pending?:{id:string,host:string,ready:boolean,service?:string}},beta:boolean,tls:boolean,ip?:string,member?:RelayMember,members:RelayMember[],invitation?:RelayMember & {approval:string},relayName?:string,targets:string[]}} RelayView
  * What apps can use besides the web: each is one row, and pressing it opens its apps and where it runs.
  * @param {Instance} inst
  */
@@ -11086,12 +11117,12 @@ function friendAddresses(s,save){
   return root;
 }
 
-/** @param {string} domain @param {string} name @param {string|undefined} avatar @param {number} used @param {number} max */
-function sharedProxyRow(domain,name,avatar,used,max){
+/** @param {string} domain @param {string} name @param {string|undefined} avatar @param {number} used @param {number} max @param {boolean} [off] */
+function sharedProxyRow(domain,name,avatar,used,max,off){
   return h('div',{class:'tunnel-row shared-proxy'},h('div',{class:'tunnel'},
     accountPortrait(avatar),h('div',{class:'tunnel-main'},
       h('div',{class:'tunnel-domain'},domain),
-      h('div',{class:'tunnel-state'},h('span',{class:'muted'},name+' · '+used+' of '+max+' addresses used')))));
+      h('div',{class:'tunnel-state'},h('span',{class:'muted'},name+' · '+(off?'Sharing is off':used+' of '+max+' addresses used'))))));
 }
 
 function incomingProxyRows(){
@@ -11102,7 +11133,7 @@ function incomingProxyRows(){
     root.replaceChildren(...(state.directory?.shares??[]).flatMap(g=>{
       const web=g.rules?.web;
       if(!g.connected||!web?.labels?.length)return [];
-      return [sharedProxyRow(web.domain,g.name||'Shared domain',g.avatar,web.labels.length,web.max??web.labels.length)];
+      return [sharedProxyRow(web.domain,g.name||'Shared domain',g.avatar,web.labels.length,web.max??web.labels.length,state.sharing===false)];
     }));
   }).catch(()=>{}));
   return root;
@@ -11214,13 +11245,18 @@ function sharingCard(open) {
     } catch(e){error.replaceChildren(errorBox(e));}
     finally{busy=false;root.inert=false;}
   }
+  /** In place of what the card says while sharing is off. */
+  const back=()=>{if(!root.isConnected){f.status('','off');f.body.replaceChildren(root);}};
   async function load(){
     if(!f.el.open || busy) return;
     const seq=++version;
     try {
+      if(await drawStopped('sharing',f,pic,load)){f.el.classList.remove('set-half');return;}
       const state=await api('GET','/v1/relay/settings');
-      if(seq===version && f.el.open) draw(state);
-    } catch(e){if(seq===version)root.replaceChildren(errorBox(e),btn('refresh','Retry',{onclick:load}));}
+      if(seq!==version || !f.el.open) return;
+      back();
+      draw(state);
+    } catch(e){if(seq===version){back();root.replaceChildren(errorBox(e),btn('refresh','Retry',{onclick:load}));}}
   }
   /** @param {RelayView} s */
   function draw(s){
@@ -11922,7 +11958,15 @@ function limitsDialog(name, l, after) {
 function sourceDialog(name, src, after) {
   dialog((close) => {
     const body = h('div', {}, h('p', { class: 'loading' }, 'Asking GitHub'));
-    (async () => {
+    const lead = h('p', { class: 'lead' }, 'Each push to this branch deploys automatically.');
+    followFeature('github', body, () => load().catch((err) => body.replaceChildren(errorBox(err))));
+    const load = async () => {
+      const off = await stoppedFeature('github');
+      lead.hidden = !!off;
+      if (off) {
+        body.replaceChildren(h('p', { class: 'lead' }, offWords(off)), h('div', { class: 'actions' }, startFeature(off, load)));
+        return;
+      }
       /** @type {GitHubStatus} */
       const gh = await api('GET', '/v1/github');
       if (!gh?.connected) {
@@ -12018,10 +12062,11 @@ function sourceDialog(name, src, after) {
       );
       if(name&&src)saveOnEdit(form,submit);
       body.replaceChildren(form);
-    })().catch((err) => body.replaceChildren(errorBox(err)));
+    };
+    load().catch((err) => body.replaceChildren(errorBox(err)));
     return [
       headline(name ? [src ? 'GitHub settings for' : 'Connect to GitHub', name] : 'Deploy from GitHub'),
-      h('p', { class: 'lead' }, 'Each push to this branch deploys automatically.'),
+      lead,
       body,
     ];
   });
@@ -12242,10 +12287,16 @@ function githubStep() {
     h('div', { class: 'gh-end' }, h('span', { class: 'gh-tile gh-tub' }, h('img', { src: '/favicon.svg', alt: '', width: 34, height: 34 })), h('span', { class: 'gh-label mono' }, 'live')),
   );
   const action = h('div', { class: 'gh-action' }, h('p', { class: 'loading' }, 'Checking GitHub'));
+  followFeature('github', action, () => draw().catch((err) => action.replaceChildren(errorBox(err))));
   /** @type {number | undefined} */
   let timer;
   const draw = async () => {
     clearTimeout(timer);
+    const off = await stoppedFeature('github');
+    if (off) {
+      action.replaceChildren(h('p', { class: 'muted' }, offWords(off)), h('div', { class: 'gh-start' }, startFeature(off, draw)));
+      return;
+    }
     /** @type {GitHubStatus} */
     const gh = await api('GET', '/v1/github');
     if (!gh) return;
@@ -12296,6 +12347,7 @@ function ghAvatar(src, size) {
  * the same popup. Connected, the agent's request moves on by itself.
  */
 async function githubAsk() {
+  if (await stoppedFeature('github')) return { el: await settingsCard('github'), wide: true };
   /** @type {GitHubStatus} */
   const gh = await api('GET', '/v1/github');
   // Connected already, or a code waiting on GitHub: Settings' own row shows it, and what can be done about it.
@@ -12334,8 +12386,19 @@ function githubCard(open) {
   /** @type {number | undefined} */
   let timer;
   let shown = '';
+  const again = () => draw().catch((err) => s.body.replaceChildren(errorBox(err)));
+  followFeature('github', s.el, again);
   const draw = async () => {
     clearTimeout(timer);
+    const off = await stoppedFeature('github');
+    if (off) {
+      shown = '';
+      s.status(off.failed ? 'Failed' : off.moving ? '' : 'Off', off.failed ? 'bad' : 'off');
+      const row = identityCard(null, off.failed ? 'GitHub isn’t running' : 'GitHub is off', (off.failed ? off.reason : off.about) ?? '', startFeature(off, again));
+      row.classList.add('github-row');
+      s.body.replaceChildren(row);
+      return;
+    }
     /** @type {[GitHubStatus, Tunnel | undefined]} */
     const [gh, t] = await Promise.all([api('GET', '/v1/github'), api('GET', '/v1/tunnel').catch(() => undefined)]);
     if (!gh) return;
@@ -12431,6 +12494,7 @@ function offsiteCard(open) {
   const pic = banner(s, 'bottle');
   /** @typedef {{ on: boolean, endpoint: string, region: string, bucket: string, prefix: string, accessKeyId: string, secretAccessKey: boolean, encrypted: boolean, keep: number, last?: { at: string, ok: boolean, tub?: string, error?: string } }} OffsiteView */
   const draw = async () => {
+    if (await drawStopped('offsite', s, pic, draw)) return;
     /** @type {OffsiteView} */
     const o = await api('GET', '/v1/offsite');
     if (!o) return;
@@ -12567,8 +12631,9 @@ const dateTime = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: '
  * and a button named for it. Resolves true when the owner goes ahead. With
  * `cancel` it also draws a Cancel. With `run` it stays open until that is
  * done, and says why if it fails. With `bin` the thing hangs over a dustbin,
- * and pulling it in is the same as the button.
- * @param {{ title: Headline, words?: string | (Node | string)[], act: string, danger?: boolean, icon?: string, preview?: HTMLElement, cancel?: boolean, run?: () => Promise<void>, bin?: Binned }} o
+ * and pulling it in is the same as the button. `body` is something to fill in
+ * first: `ready` gets what turns the button on.
+ * @param {{ title: Headline, words?: string | (Node | string)[], act: string, danger?: boolean, icon?: string, preview?: HTMLElement, body?: HTMLElement, ready?: (set: (yes: boolean) => void) => void, cancel?: boolean, run?: () => Promise<void>, bin?: Binned }} o
  * @returns {Promise<boolean>}
  */
 function confirmDialog(o) {
@@ -12602,10 +12667,12 @@ function confirmDialog(o) {
         close();
       } }, o.act);
       if (o.bin) bin = dustbin({ ...o.bin, onDrop: () => go.click() });
+      o.ready?.((yes) => { if (!go.hasAttribute('aria-busy')) go.disabled = !yes; });
       return [
         bin?.el ?? null,
         headline(o.title),
         o.preview ?? null,
+        o.body ?? null,
         o.words ? h('p', { class: 'lead' }, o.words) : null,
         o.run ? error : null,
         h('div', { class: 'actions' }, o.cancel ? h('button', { type: 'button', class: 'btn btn-quiet', onclick: close }, 'Cancel') : null, go),
@@ -12615,6 +12682,25 @@ function confirmDialog(o) {
     d.addEventListener('close', () => resolve(yes));
     bin?.open(d);
   });
+}
+
+/**
+ * confirmDialog for a change that the page shows. Closed before that is done,
+ * it still waits for it, and says it when it fails.
+ * @param {Parameters<typeof confirmDialog>[0] & { run: () => Promise<void> }} o
+ * @returns {Promise<boolean | undefined>} whether it worked; undefined when it was never tried. One that
+ *   failed can have gone through before the answer was lost, so the page is drawn again after that too.
+ */
+async function confirmChange(o) {
+  /** @type {Promise<void> | undefined} */
+  let going;
+  let tried = false;
+  const yes = await confirmDialog({ ...o, run: () => {
+    tried = true;
+    return going = o.run().finally(() => { going = undefined; });
+  } });
+  if (yes || !going) return tried ? yes : undefined;
+  return going.then(() => true, (err) => { toast(err instanceof Error ? err.message : String(err), 'bad'); return false; });
 }
 
 /**
@@ -13426,10 +13512,10 @@ function updateOwner(me) {
 
 // ---- Features that turn on and off --------------------------------------------
 
-/** @typedef {{ id: string, title: string, on: boolean, state: 'off' | 'starting' | 'on' | 'stopping' | 'failed', reason?: string, losing?: string }} Feature */
+/** @typedef {{ id: string, title: string, on: boolean, state: 'off' | 'starting' | 'on' | 'stopping' | 'failed', reason?: string, about?: string, ownSwitch?: true, losing?: string, without?: string }} Feature */
 
-/** What each feature is for. @type {Record<string, string>} */
-const FEATURE_WORDS = { cdn: 'Public links for files, pages and small functions' };
+/** One with a switch of its own elsewhere is listed only while it isn't running. @param {Feature} f */
+const listed = (f) => !f.ownSwitch || f.state !== 'on';
 
 /** The page of a feature that is off leaves the sidebar, and Desktop's with it (desktop/src/seed.cjs). */
 function drawFeatures() {
@@ -13437,10 +13523,77 @@ function drawFeatures() {
   if (page) page.hidden = signedOwner.modules?.cdn === 'off';
 }
 
+/** What draws each element that shows how a feature stands. @type {WeakMap<Element, () => unknown>} */
+const followers = new WeakMap();
+/** The one whose own button starts the feature: it is drawn once that is done. @type {Element | null} */
+let starting = null;
+
+/** Draws an element again whenever the feature starts or stops, here or anywhere else, for as long as it is on the page.
+ * @param {string} id @param {HTMLElement} el @param {() => unknown} draw */
+function followFeature(id, el, draw) {
+  el.dataset.follows = id;
+  followers.set(el, draw);
+}
+
 /** Notes how a feature stands now. @param {Feature} f */
 function noteFeature(f) {
-  signedOwner.modules = { ...signedOwner.modules, [f.id]: f.on ? f.state : 'off' };
+  const { [f.id]: was, ...others } = signedOwner.modules ?? {};
+  signedOwner.modules = listed(f) ? { ...others, [f.id]: f.on ? f.state : 'off' } : others;
   drawFeatures();
+  if (was === signedOwner.modules[f.id]) return;
+  for (const el of document.querySelectorAll(`[data-follows="${f.id}"]`)) if (el !== starting) void followers.get(el)?.();
+}
+
+/** Whether a feature runs, as last heard. A machine from before it could be turned off says nothing of it. @param {string} id */
+const featureRuns = (id) => (signedOwner.modules?.[id] ?? 'on') === 'on';
+
+/** A feature that isn't running, or nothing while it does. @param {string} id @returns {Promise<Feature & { failed: boolean, moving: boolean } | undefined>} */
+async function stoppedFeature(id) {
+  if (featureRuns(id)) return undefined;
+  /** @type {Feature | undefined} */
+  const f = (await api('GET', '/v1/modules')).find((/** @type {Feature} */ m) => m.id === id);
+  if (!f) return undefined;
+  noteFeature(f);
+  return f.state === 'on' ? undefined : { ...f, failed: f.on && f.state === 'failed', moving: f.state === 'starting' || f.state === 'stopping' };
+}
+
+/** Why a feature isn't running, in a line. @param {Feature & { failed: boolean }} f */
+const offWords = (f) => (f.failed ? f.reason ?? '' : f.state === 'starting' ? 'Turning on…' : f.state === 'stopping' ? 'Turning off…' : `${f.title} is off`);
+
+/** The button that starts a feature that isn't running. `after` draws what it is on again. @param {Feature & { failed: boolean, moving: boolean }} f @param {() => Promise<void>} after */
+function startFeature(f, after) {
+  const start = btn(f.failed ? 'refresh' : 'power', f.failed ? 'Try again' : 'Turn on', { class: 'btn btn-small', disabled: f.moving, onclick: async () => {
+    start.disabled = true;
+    start.setAttribute('aria-busy', 'true');
+    starting = start.closest('[data-follows]');
+    let why = '';
+    try { await setFeature(f, true); } catch (err) { why = err instanceof Error ? err.message : String(err); }
+    finally { starting = null; }
+    void redrawFeatures?.();
+    await after();
+    // Still here when nothing changed: it can be pressed again.
+    start.disabled = false;
+    start.removeAttribute('aria-busy');
+    // One that didn't start says why where this button is.
+    if (why && signedOwner.modules?.[f.id] !== 'failed') toast(why, 'bad');
+  } });
+  return start;
+}
+
+/**
+ * Draws a feature's own card while the feature isn't running: why, and the button that starts it.
+ * Resolves false while it runs, when the card has its own things to show.
+ * @param {string} id @param {ReturnType<typeof fold>} s @param {{ set: (on: boolean) => void }} pic @param {() => Promise<void>} draw
+ */
+async function drawStopped(id, s, pic, draw) {
+  const again = () => draw().catch((err) => s.body.replaceChildren(errorBox(err)));
+  followFeature(id, s.el, again);
+  const f = await stoppedFeature(id);
+  if (!f) return false;
+  pic.set(false);
+  s.status(f.failed ? 'Failed' : f.moving ? '' : 'Off', f.failed ? 'bad' : 'off');
+  s.body.replaceChildren(sectionAct(startFeature(f, again)), h('p', { class: 'muted small set-none' }, f.failed ? f.reason ?? '' : f.about ?? ''));
+  return true;
 }
 
 /** A feature was turned on or off, perhaps by an agent or in another window: the sidebar and the page here follow. */
@@ -13467,7 +13620,7 @@ let redrawFeatures;
 async function setFeature(f, on) {
   const change = async () => noteFeature(await api('PUT', '/v1/modules/' + f.id, { on }));
   if (!on && f.losing) return confirmDialog({ title: ['Turn off', f.title], act: 'Turn off', danger: true, run: change,
-    words: [notable(f.losing), ' will stop working, even in apps, but you’ll keep your files.'] });
+    words: [notable(f.losing), ` ${f.without ?? 'will stop working.'}`] });
   await change();
   return true;
 }
@@ -13475,12 +13628,16 @@ async function setFeature(f, on) {
 /** Settings › General: each part of Tubs that can be left out, with its switch. */
 function featuresCard() {
   const f = fold('layers', 'Features');
-  const body = h('div', { class: 'features' }, skelRows(1));
+  // As many rows as there will be, so nothing under them moves.
+  const kept = Array.from(Object.keys(signedOwner.modules ?? { cdn: '' }), () => identityCard(null, skel('skel-line w-40'), skel('skel-line w-70')));
+  const body = h('div', { class: 'features' }, h('div', { 'aria-busy': 'true', 'aria-label': 'Loading' }, kept));
   f.body.append(body);
+  // An older Tubs has none that can be turned off: the card shows once there are some.
+  f.el.hidden = !signedOwner.modules;
   /** @param {Feature} m */
   const row = (m) => {
     const failed = m.state === 'failed', moving = m.state === 'starting' || m.state === 'stopping';
-    const line = h('span', { dataset: failed ? { tone: 'bad' } : {} }, failed ? m.reason ?? '' : moving ? pending(m.state === 'starting' ? 'Turning on…' : 'Turning off…') : FEATURE_WORDS[m.id] ?? '');
+    const line = h('span', { dataset: failed ? { tone: 'bad' } : {} }, failed ? m.reason ?? '' : moving ? pending(m.state === 'starting' ? 'Turning on…' : 'Turning off…') : m.about ?? '');
     const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: m.on, disabled: moving, 'aria-label': m.title }));
     const change = async (/** @type {boolean} */ on) => {
       const asks = !on && !!m.losing;
@@ -13502,16 +13659,20 @@ function featuresCard() {
     /** @type {Feature[]} */
     const list = await api('GET', '/v1/modules');
     list.forEach(noteFeature);
+    f.el.hidden = false;
     const failed = list.find((m) => m.state === 'failed');
     f.status(failed ? `${failed.title} isn’t running` : '', failed ? 'bad' : 'off');
-    swap(body, ...list.map(row));
+    swap(body, ...list.filter(listed).map(row));
     // Turned on or off somewhere else just now.
     if (list.some((m) => m.state === 'starting' || m.state === 'stopping')) setTimeout(() => { if (body.isConnected) draw().catch(() => undefined); }, 1000);
     return list;
   };
   // A row whose own change is under way, or asks first, is drawn when that is through.
   redrawFeatures = async () => { if (body.isConnected && !body.querySelector('.switch:disabled') && !document.querySelector('dialog[open]')) await draw().catch(() => undefined); };
-  draw().catch((err) => swap(body, errorBox(err)));
+  draw().catch((err) => {
+    f.el.hidden = err instanceof OlderTubs;
+    swap(body, errorBox(err));
+  });
   return f.el;
 }
 
@@ -14173,7 +14334,7 @@ async function settingsSections(redraw, o = {}) {
   source.body.append(star);
   let checking = false;
   async function checkStar() {
-    if (checking || !star.offsetParent) return;
+    if (checking || !star.offsetParent || !featureRuns('github')) return;
     checking = true;
     try {
       const result = await api('GET', '/v1/github/star');
@@ -14415,7 +14576,7 @@ function instanceScene(inst) {
       old ? api('GET', '/v1/metrics?range=7d').catch(() => null) : null,
       old ? api('GET', '/v1/tubs').catch(() => null) : null,
       recount ? api('GET', '/v1/activity/days?zone=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)).catch(() => null) : null,
-      old ? api('GET', '/v1/analytics/totals').catch(() => null) : null,
+      old && featureRuns('analytics') ? api('GET', '/v1/analytics/totals').catch(() => null) : null,
     ]);
     if (changes) days = changes.days;
     if (sums) totals = sums;
@@ -14831,7 +14992,7 @@ function tunnelCard(open) {
   };
   let wasBusy = false;
   let shown = 0;
-  const map = open ? undefined : tunnelDrawing();
+  const map = open ? undefined : tunnelDrawing(() => draw());
   /** @type {number | undefined} */
   let again;
   const draw = async () => {
@@ -14839,9 +15000,10 @@ function tunnelCard(open) {
     const [t, tubs] = await Promise.all([api('GET', '/v1/tunnel'), map && api('GET', '/v1/tubs').catch(() => undefined)]);
     if (!t) return;
     // Drawn again, a switch or a row that had the focus keeps it.
-    const held = document.activeElement, key = held && s.body.contains(held) ? held.getAttribute('aria-label') : null;
+    const named = (/** @type {Element} */ x) => x.getAttribute('aria-label') ?? (x instanceof HTMLElement && x.matches('.address-row > summary') ? x.parentElement?.dataset.domain : null);
+    const held = document.activeElement, key = held && s.body.contains(held) ? named(held) : null;
     s.body.replaceChildren(...(map ? settingsAddresses(t, draw, map, tubs) : webAddresses(t, draw)).filter((x) => x !== null));
-    if (key) [...s.body.querySelectorAll('button, input, summary')].find((x) => x instanceof HTMLElement && x.getAttribute('aria-label') === key && (x.focus({ preventScroll: true }), true));
+    if (key) [...s.body.querySelectorAll(held?.localName ?? '')].find((x) => x instanceof HTMLElement && named(x) === key && (x.focus({ preventScroll: true }), true));
     refreshShares();
     stepDone(hasOwnDomain(t) || !!t.relay?.connected);
     // Connect Cloudflare finishes on its own once the owner authorizes: keep looking.
@@ -15390,26 +15552,79 @@ const comingUp = (t) => !t.paused && !carries(t) && Date.now() - (switchedOn.get
 /** How many addresses friends have on a domain of the owner's, as last heard. @type {Map<string, number>} */
 const lentAddresses = new Map();
 
-/** The drawing on Settings › Network, and what its switches need to know about what goes through each domain. */
-function tunnelDrawing() {
+/** The drawing on Settings › Network, and what its switches need to know about what goes through each domain. @param {() => Promise<void>} redraw */
+function tunnelDrawing(redraw) {
+  /** @type {Tub[]} */
+  let all = [];
   const map = tunnelMap({ h, icon, svg: svgEl, line: netLine, open: (host) => out(`https://${host}`, { class: 'net-name' }),
-    mark: (x, small) => { const tub = /** @type {Tub} */ (x); return small ? tubMark(tub, undefined, 'mini') : tubMark(tub, tubStatus(tub)); } });
-  let ports = 0;
-  let asked = false;
+    mark: (x, small) => { const tub = /** @type {Tub} */ (x); return small ? tubMark(tub, undefined, 'mini') : tubMark(tub, tubStatus(tub)); },
+    more: (label, items, face) => menu(label, items, '', /** @type {HTMLButtonElement} */ (face)),
+    change: (host, onto) => changeApp(host, all, onto, redraw) });
   /** @param {Tunnel} t @param {Tub[] | undefined} tubs @param {Map<string, { head: HTMLElement, toggle?: HTMLElement, name?: string }>} heads */
   const show = (t, tubs, heads) => {
+    all = tubs ?? [];
     map.show({ tunnel: t, tubs, rising: new Set((t.tunnels ?? []).filter(comingUp).map((x) => x.domain)) }, heads);
-    if (asked || !t.tunnels?.some((x) => x.via === 'relay')) return;
-    asked = true;
-    void api('GET', '/v1/relay/ports').then((/** @type {unknown[]} */ all) => { ports = all?.length ?? 0; }).catch(() => undefined);
   };
-  return { el: map.el, show, ports: () => ports };
+  /** How many public ports go through tubs.dev now. When they can't be counted there may be some. @returns {Promise<number>} */
+  const ports = () => api('GET', '/v1/relay/ports').then((/** @type {unknown[]} */ list) => list?.length ?? 0, () => 1);
+  return { el: map.el, show, ports };
+}
+
+/**
+ * Settings: what an address opens. Dropped `onto` a tub it only asks; without
+ * one, or when that tub has more than one service, it first asks which.
+ * @param {string} host @param {Tub[]} tubs @param {string | undefined} onto @param {() => Promise<void>} redraw
+ * @returns {Promise<boolean>} whether it changed
+ */
+async function changeApp(host, tubs, onto, redraw) {
+  const every = openers(host, tubs), from = every.find((x) => x.now);
+  const offered = onto ? every.filter((x) => x.tub === onto) : every, others = offered.filter((x) => !x.now);
+  if (!from || !others.length) return false;
+  /** @type {import('./tunnel-map.js').Opener | undefined} */
+  let to = offered.length === 1 ? others[0] : undefined;
+  const words = h('span', { role: 'status' });
+  /** @type {(yes: boolean) => void} */
+  let ready = () => undefined;
+  const say = () => {
+    ready(!!to);
+    if (!to) return;
+    const also = whatChanges(host, to, tubs);
+    words.replaceChildren(...[
+      ['This address will open ', notable(to.name), ' instead of ', notable(from.name), '.'],
+      also.open ? [' Anyone with this address will reach ', notable(`${to.name}’s`), ' own page without entering a password.'] : [],
+      also.first ? [' ', notable(to.name), ' will be reachable from the internet for the first time.'] : [],
+      also.last ? [' ', notable(from.name), ' will no longer have a web address.'] : [],
+      also.paused ? [' This address will stay paused.'] : [],
+    ].flat());
+  };
+  const list = () => {
+    const rows = offered.map((x) => {
+      const tub = /** @type {Tub} */ (tubs.find((t) => t.name === x.tub));
+      return h('label', { class: 'app-pick', dataset: { name: x.name.toLowerCase() } }, h('input', { type: 'radio', name: 'opens', value: x.name, disabled: x.now, autofocus: offered.length <= 7 && x === others[0], oninput: (/** @type {Event} */ e) => e.stopPropagation(), onchange: () => { to = x; say(); } }),
+        tubMark(tub), h('span', { class: 'app-pick-name' }, x.name), x.now ? h('small', {}, 'Current') : icon('check', 16));
+    });
+    const none = h('p', { class: 'app-pick-none', hidden: true }, 'No apps match your search.');
+    const search = rows.length > 7 ? h('input', { type: 'search', placeholder: 'Search apps', 'aria-label': 'Search apps', autocomplete: 'off', spellcheck: 'false', autofocus: matchMedia('(pointer: fine)').matches, oninput: () => {
+      const q = search?.value.trim().toLowerCase() ?? '';
+      for (const row of rows) row.hidden = !row.dataset.name?.includes(q);
+      none.hidden = rows.some((row) => !row.hidden);
+    } }) : null;
+    return h('div', { class: 'app-picks' }, search, h('fieldset', {}, h('legend', { class: 'sr-only' }, 'Apps'), ...rows, none));
+  };
+  const picking = !to;
+  const changed = await confirmChange({
+    title: ['Change what opens at', host], act: 'Change app', words: [words], ...picking ? { body: list() } : {},
+    ready: (set) => { ready = set; say(); },
+    run: async () => { if (to) await api('POST', `/v1/tubs/${encodeURIComponent(from.tub)}/addresses/${encodeURIComponent(host)}/move`, { to: to.tub, service: to.service }); },
+  });
+  if (changed !== undefined) await redraw().catch((err) => void toast(err instanceof Error ? err.message : String(err), 'bad'));
+  return !!changed;
 }
 
 /**
  * Settings: a tunnel's switch. On works at once; off says first what stops
  * with it, and won't cut off the page that it is pressed on.
- * @param {TunnelOne} x @param {Tunnel} t @param {() => import('./tunnel-map.js').Known} known @param {() => Promise<void>} redraw
+ * @param {TunnelOne} x @param {Tunnel} t @param {(x: TunnelOne) => Promise<import('./tunnel-map.js').Known>} known @param {() => Promise<void>} redraw
  */
 function tunnelSwitch(x, t, known, redraw) {
   const name = domainName(x);
@@ -15441,7 +15656,9 @@ function tunnelSwitch(x, t, known, redraw) {
       ], `Can’t turn off ${name}`);
       return;
     }
-    const lost = stops(x.domain, known());
+    busy = true;
+    const lost = stops(x.domain, await known(x));
+    busy = false;
     const off = async () => {
       try {
         await set(true);
@@ -15463,9 +15680,9 @@ function tunnelSwitch(x, t, known, redraw) {
       busy = false;
       return;
     }
-    if (!await confirmDialog({ title: ['Turn off', name], words, act: here ? 'Turn off and continue' : 'Turn off', run: off })) return;
-    if (here && to) return showOff(name, to);
-    await drawn();
+    const gone = await confirmChange({ title: ['Turn off', name], words, act: here ? 'Turn off and continue' : 'Turn off', run: off });
+    if (gone && here && to) return showOff(name, to);
+    if (gone !== undefined) await drawn();
   } });
   return sw;
 }
@@ -15489,7 +15706,7 @@ function settingsAddresses(t, redraw, map, tubs) {
     addDomainDialog(t, redraw);
   }
   const d = t.dashboardAddress;
-  const known = () => ({ tunnel: t, tubs, lent: lentAddresses, ports: map.ports() });
+  const known = async (/** @type {TunnelOne} */ x) => ({ tunnel: t, tubs, lent: lentAddresses, ports: x.via === 'relay' ? await map.ports() : 0 });
   /** @type {Map<string, { head: HTMLElement, toggle?: HTMLElement, name?: string }>} */
   const heads = new Map();
   for (const x of tunnels) heads.set(x.domain, { head: tunnelRow(x, several && x.domain === primary, redraw, t, true), toggle: tunnelSwitch(x, t, known, redraw), name: domainName(x) });
@@ -17577,6 +17794,7 @@ const agentUrl = (inst) => (inst?.dashboard?.host && inst.dashboard.state === 'r
 
 /** Signing in changes who can open the machine, so the agent and whoever reads its instructions are told. */
 const SSH_NOTE = 'Signing in also adds a line to ~/.ssh/authorized_keys, so agents I allow can work on this machine over SSH. Add --no-ssh to skip that.';
+const sshNote = () => (featureRuns('ssh') ? [SSH_NOTE] : []);
 
 /**
  * The instructions an owner pastes into an agent, once: where this instance
@@ -17598,7 +17816,7 @@ function agentCard(o = {}) {
           `You can build and deploy apps on my shebang tubs instance at ${url}.`,
           'Sign in once with its command line tool. It keeps a key of its own on this machine; never print the key or this code:',
           `  ${cli()} login ${url} --connect ${code}`,
-          SSH_NOTE,
+          ...sshNote(),
           'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
           `  ${cli()} guide`,
         ].join('\n')
@@ -17609,7 +17827,7 @@ function agentCard(o = {}) {
           'It prints a link and a code. Send me the link, then run the same command without --no-wait:',
           'it finishes once I approve, and the tool keeps the key for this instance on your machine.',
           'Never ask me for a key or print one.',
-          SSH_NOTE,
+          ...sshNote(),
           'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
           `  ${cli()} guide`,
         ].join('\n');
@@ -17868,7 +18086,7 @@ function fleetOverview() {
       const late = Date.now() - slow > 30_000;
       if (late) slow = Date.now();
       await Promise.all([
-        read('inst', api('GET', '/v1/instance')), read('ssh', api('GET', '/v1/ssh')), read('tubs', api('GET', '/v1/tubs')),
+        read('inst', api('GET', '/v1/instance')), read('ssh', featureRuns('ssh') ? api('GET', '/v1/ssh').catch(ifOlder({ machines: [], agents: [] })) : Promise.resolve({ machines: [], agents: [] })), read('tubs', api('GET', '/v1/tubs')),
         ...(late ? [read('tunnel', api('GET', '/v1/tunnel')), read('net', network()), read('fleet', fleetWithLooks(5000)),
           read('leader', api('GET', '/v1/leader')), read('relay', api('GET', '/v1/relay/settings'))] : []),
       ]);
@@ -17893,6 +18111,8 @@ function agentList(link) {
   let leader;
   let reread = () => {};
   let looked = 0;
+  /** The machine runs a Tubs from before it could list the machines. */
+  let older = false;
   api('GET', '/v1/instance').then((i) => { inst = i; return draw(); }).catch(() => undefined);
   // An offline worker takes a while to give up on, so this is asked far less often than the rest.
   const look = () => {
@@ -17918,6 +18138,13 @@ function agentList(link) {
     tip: (el, title, words) => { hint(el, noteBody(title, words)); return el; },
     look: machineLook,
     places, every: !!link, tubs: tubsLine,
+    // The agents are still listed while SSH is off: each has a key that can be taken back.
+    stopped: async () => {
+      const f = older ? undefined : await stoppedFeature('ssh');
+      const known = agents.map(({ id, name }) => ({ id, name, state: /** @type {const} */ ('unknown'), access: {} }));
+      if (older) return { words: 'Update Tubs here to see each agent’s machine and SSH access.', tone: '', start: () => null, agents: known };
+      return f && { words: f.failed ? f.reason ?? '' : f.moving ? '' : `${f.title} is off`, tone: f.failed ? 'bad' : '', start: () => startFeature(f, draw), agents: known };
+    },
     marks: (id, name) => assistantMarks(agents.find((x) => x.id === id)?.tools, name),
     detail: (id) => {
       const k = agents.find((x) => x.id === id);
@@ -17958,7 +18185,12 @@ function agentList(link) {
           h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => answerRequest(k, true, draw) }, 'Give it'))));
     }
     // The minute matters, not the second: the popup says when each was last used.
-    await list.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools]), leader?.direct]));
+    const now = JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools]), leader?.direct]);
+    try { await list.refresh(now); } catch (err) {
+      if (!(err instanceof OlderTubs)) throw err;
+      older = true;
+      await list.refresh(now);
+    }
   };
   draw().catch((err) => box.replaceChildren(errorBox(err)));
   const timer = setInterval(() => {

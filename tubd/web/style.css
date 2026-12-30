@@ -1085,6 +1085,8 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 .tile-skel { pointer-events: none; }
 .tile-skel .tile-main { gap: 0; }
 .skel-rows { display: grid; gap: 2px; padding: 4px 0; }
+/* As high as the line of text it stands in for. */
+.features .skel-line { display: block; height: 1lh; margin: 0; padding: .2lh 0; background-clip: content-box; }
 .hero[aria-busy="true"] .hero-text { display: grid; gap: 4px; }
 
 /* Something under way: a spinner and words that breathe. */

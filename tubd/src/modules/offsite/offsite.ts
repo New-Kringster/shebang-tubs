@@ -11,7 +11,7 @@ import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { TubError } from './errors.ts';
+import { TubError } from 'tubd/module';
 
 export interface OffsiteSettings {
   on: boolean;
@@ -48,14 +48,41 @@ export class Offsite {
   private readonly file: string;
   private readonly tmpDir: string;
   private settings?: OffsiteSettings;
+  /** Cuts off what is under way when it stops. */
+  private readonly cut = new AbortController();
 
   constructor(stateDir: string) {
     this.file = path.join(stateDir, 'offsite.json');
     this.tmpDir = path.join(stateDir, 'staging');
   }
 
+  /** Reads the settings. */
+  async start(): Promise<void> {
+    await this.load();
+  }
+  /** Ends every request under way. */
+  stop(): void {
+    this.cut.abort(new Error('off-site copies are being turned off'));
+  }
+  get stopped(): boolean {
+    return this.cut.signal.aborted;
+  }
+  /** Whether snapshots are copied, once the settings were read. */
+  get active(): boolean {
+    const s = this.settings;
+    return !!s?.on && !!s.endpoint && !!s.bucket;
+  }
+
   private async load(): Promise<OffsiteSettings> {
-    this.settings ??= { ...DEFAULTS(), ...(JSON.parse(await readFile(this.file, 'utf8').catch(() => '{}')) as Partial<OffsiteSettings>) };
+    if (this.settings) return this.settings;
+    try {
+      const text = await readFile(this.file, 'utf8');
+      this.settings ??= { ...DEFAULTS(), ...(JSON.parse(text) as Partial<OffsiteSettings>) };
+    } catch (err) {
+      // Never taken for none: the next change would be written over the bucket and its keys.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new TubError(500, 'The off-site settings can’t be read (.tubd/offsite.json).');
+      this.settings ??= DEFAULTS();
+    }
     return this.settings;
   }
 
@@ -63,11 +90,6 @@ export class Offsite {
     await mkdir(path.dirname(this.file), { recursive: true });
     await writeFile(`${this.file}.tmp`, JSON.stringify(this.settings, null, 2) + '\n', { mode: 0o600 });
     await rename(`${this.file}.tmp`, this.file);
-  }
-
-  async on(): Promise<boolean> {
-    const s = await this.load();
-    return s.on && !!s.endpoint && !!s.bucket;
   }
 
   /** The settings without their secrets, and whether each secret is set. */
@@ -123,7 +145,7 @@ export class Offsite {
       if (s.passphrase) {
         await mkdir(this.tmpDir, { recursive: true });
         tmp = path.join(this.tmpDir, `offsite-${id}-${randomBytes(3).toString('hex')}.enc`);
-        await encryptFile(zip, tmp, s.passphrase);
+        await encryptFile(zip, tmp, s.passphrase, this.cut.signal);
         file = tmp;
       }
       const bytes = (await stat(file)).size;
@@ -133,6 +155,8 @@ export class Offsite {
       await this.prune(tub).catch(() => undefined);
       return { tub, id, key, bytes, at: s.last.at, encrypted: !!s.passphrase };
     } catch (err) {
+      // Cut off by a stop: it goes out at the next start, so it has not failed.
+      if (this.stopped) throw err;
       s.last = { at: new Date().toISOString(), ok: false, tub, id, error: (err as Error).message };
       await this.save();
       throw err;
@@ -220,7 +244,7 @@ export class Offsite {
     for (const part of [s.region || 'auto', 's3', 'aws4_request']) k = hmac(k, part);
     headers.authorization = `AWS4-HMAC-SHA256 Credential=${s.accessKeyId}/${scope}, SignedHeaders=${names.join(';')}, Signature=${createHmac('sha256', k).update(toSign).digest('hex')}`;
 
-    const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, { method, headers, timeout: 60_000 });
+    const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, { method, headers, timeout: 60_000, signal: this.cut.signal });
     const res = await new Promise<IncomingMessage>((resolve, reject) => {
       req.on('response', resolve);
       req.on('error', reject);
@@ -255,13 +279,13 @@ const rfc3986 = (v: string) => encodeURIComponent(v).replace(/[!'()*]/g, (c) => 
 const encodePath = (p: string) => p.split('/').map(rfc3986).join('/');
 
 /** MAGIC, a 16-byte salt, a 12-byte IV, the ciphertext, then GCM's 16-byte tag. */
-export async function encryptFile(src: string, dest: string, passphrase: string): Promise<void> {
+export async function encryptFile(src: string, dest: string, passphrase: string, signal?: AbortSignal): Promise<void> {
   const salt = randomBytes(16);
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', scryptSync(passphrase, salt, 32), iv);
   const out = createWriteStream(dest, { mode: 0o600 });
   out.write(Buffer.concat([MAGIC, salt, iv]));
-  await pipeline(createReadStream(src), cipher, out, { end: false });
+  await pipeline(createReadStream(src), cipher, out, { end: false, signal });
   await new Promise<void>((resolve, reject) => out.end(cipher.getAuthTag(), (err?: Error | null) => (err ? reject(err) : resolve())));
 }
 

@@ -374,6 +374,20 @@ export const SCREENS: Screen[] = [
     await p.getByRole('switch', { name:'ocrelo.com', exact:true }).click();
     await p.waitForSelector('dialog.confirm-dialog');
   } },
+  { name:'settings-network-move', hash:'#/settings/network', ready:'.tn-row', screenOnly:true, then:async p => {
+    const plug = p.getByRole('button', { name:'Change app, flashdeck.ocrelo.com' });
+    // On a phone it is in the menu of the tub beside the address.
+    if (await plug.isVisible()) await plug.click();
+    else { await p.getByRole('button', { name:'flashdeck, flashdeck.ocrelo.com' }).click(); await p.getByRole('menuitem', { name:'Change app' }).click(); }
+    await p.locator('dialog .app-pick', { hasText:'jellyfin' }).click();
+  } },
+  { name:'settings-network-pull', hash:'#/settings/network', ready:'.tn-row', screenOnly:true, then:async p => {
+    if (!await p.locator('.tn-tub').first().isVisible()) return; // a phone has no lines to the tubs
+    const at = async (x:import('playwright-core').Locator) => { const r = (await x.boundingBox())!; return [r.x + r.width / 2, r.y + r.height / 2] as const; };
+    await p.mouse.move(...await at(p.getByRole('button', { name:'Change app, flashdeck.ocrelo.com' })));
+    await p.mouse.down();
+    await p.mouse.move(...await at(p.locator('.tn-tub', { hasText:'jellyfin' })), { steps:4 });
+  } },
   { name:'settings-network-here', mode:'tunnel-here', hash:'#/settings/network', ready:'.tn-row', screenOnly:true, then:async p => {
     await p.getByRole('switch', { name:'ocrelo.com', exact:true }).click();
     await p.waitForSelector('dialog.confirm-dialog');
@@ -463,6 +477,8 @@ export const SCREENS: Screen[] = [
   { name: 'fleet-overview-many', mode: 'agents-many', hash: '#/fleet', ready: '.fm-outside .fm-card' },
   { name: 'fleet-overview-empty', mode: 'fleet-none', hash: '#/fleet', ready: '.fm-outside .fm-none' },
   { name: 'fleet-machines', mode: 'connect-manage', hash: '#/fleet/machines', ready: '.mc-open' },
+  { name: 'fleet-machines-ssh-off', mode: 'ssh-off', hash: '#/fleet/machines', ready: '.mc-open' },
+  { name: 'fleet-machines-ssh-failed', mode: 'ssh-failed', hash: '#/fleet/machines', ready: '.mc-open' },
   { name: 'fleet-network', mode: 'mesh-own', hash: '#/fleet/network', ready: '.mesh-live .svc-reading', screenOnly: true, then: async p => {
     await p.frameLocator('iframe.mesh-editor').locator('.router').first().waitFor();
   } },
@@ -798,6 +814,10 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-empty[data-picture=periscope]');
   } },
+  { name: 'tub-analytics-feature-off', mode: 'visits-off', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
+    await openSection(p, 'analytics');
+    await p.waitForSelector('.an-body .btn');
+  } },
   { name: 'tub-analytics-instance-off', mode: 'analytics-off', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-empty[data-picture=periscope]');
@@ -913,8 +933,13 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'settings-features', hash: '#/settings/features', ready: '.features .switch' },
   { name: 'settings-features-off', mode: 'cdn-off', hash: '#/settings/features', ready: '.features .switch' },
-  { name: 'settings-features-ask', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch'); await p.waitForSelector('.confirm-dialog'); } },
-  { name: 'settings-features-changing', mode: 'cdn-off-slow', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch'); await p.waitForSelector('.features .pending'); } },
+  { name: 'settings-features-ask', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch[aria-label^=CDN]'); await p.waitForSelector('.confirm-dialog'); } },
+  { name: 'settings-features-alerts', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch[aria-label=Alerts]'); await p.waitForSelector('.confirm-dialog'); } },
+  { name: 'settings-features-logins', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch[aria-label^=Private]'); await p.waitForSelector('.confirm-dialog'); } },
+  { name: 'settings-features-changing', mode: 'cdn-off-slow', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch[aria-label^=CDN]'); await p.waitForSelector('.features .pending'); } },
+  { name: 'settings-features-offsite', mode: 'offsite-failed', hash: '#/settings/features', ready: '.features .switch' },
+  { name: 'settings-offsite-off', mode: 'offsite-off', hash: '#/settings/offsite', ready: '.fold[data-title="Off-site copies"] .set-none' },
+  { name: 'settings-offsite-failed', mode: 'offsite-failed', hash: '#/settings/offsite', ready: '.fold[data-title="Off-site copies"] .set-none' },
   { name: 'settings-features-failed', mode: 'cdn-failed', hash: '#/settings/features', ready: '.features .switch' },
   { name: 'settings-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
   { name: 'settings-keys', hash: '#/settings/keys', ready: '.key-row' },
@@ -1900,6 +1925,20 @@ export const SCREENS: Screen[] = [
   }},
   {name:'sharing-owner',mode:'sharing-owner',hash:'#/fleet/sharing',ready:'.share-row'},
   {name:'sharing-guest',mode:'sharing-guest',hash:'#/fleet/sharing',ready:'.share-panel'},
+  // The Sharing feature off (Settings > Features): its page, the domain lent to a friend, and the map.
+  {name:'sharing-off',mode:'sharing-off',hash:'#/fleet/sharing',ready:'.set-none'},
+  {name:'sharing-off-domain',mode:'sharing-off',hash:'#/settings/public',ready:'.shared-proxy',screenOnly:true,then:async p=>{
+    await p.locator('.shared-proxy').first().scrollIntoViewIfNeeded();
+  }},
+  // A machine on Tubs 0.67.0, opened from Tubs Desktop or dash.tubs.dev.
+  {name:'older-fleet',mode:'older',hash:'#/fleet',ready:'.fm-card'},
+  {name:'older-machines',mode:'older',hash:'#/fleet/machines',ready:'.agents-box .mc-row'},
+  {name:'older-settings',mode:'older',hash:'#/settings/updates',ready:'.fold[data-title="Updates"]'},
+  {name:'sharing-off-fleet',mode:'sharing-off-guest',hash:'#/fleet',ready:'.fm-friends .fm-card'},
+  {name:'sharing-turn-off',mode:'sharing-owner',hash:'#/settings/features',ready:'.features .switch[aria-label="Sharing"]',screenOnly:true,then:async p=>{
+    await p.locator('.features .switch[aria-label="Sharing"]').click();
+    await p.waitForSelector('.confirm-dialog .btn-danger');
+  }},
   {name:'sharing-new',mode:'sharing-owner',hash:'#/fleet/sharing',ready:'.share-row',screenOnly:true,then:async p=>{
     await p.getByRole('button',{name:'New share'}).click();
     await p.locator('dialog [role=switch][aria-label="Web address"]').click();
@@ -1990,6 +2029,13 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'tubs-projects', mode: 'project-profiles', hash: '#/tubs', ready: '.projects .project-tile .project-actions', screenOnly: true },
   { name: 'settings-github', hash: '#/settings/github', ready: 'details[open] .linked' },
+  { name: 'settings-github-feature-off', mode: 'github-off', hash: '#/settings/github', ready: '.github-row .btn' },
+  { name: 'tub-deploys-github-off', mode: 'github-off', hash: '#/tub/notes/deploys', ready: '.source-card .btn:has-text("Turn on")' },
+  { name: 'tub-settings-github-off', mode: 'github-off', hash: '#/tub/notes/previews', ready: '.repo-bad' },
+  { name: 'tubs-from-github-off', mode: 'github-off', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
+    await p.locator('.page-head .btn', { hasText: 'From GitHub' }).click();
+    await p.waitForSelector('dialog[open] .actions .btn');
+  } },
   { name: 'settings-github-off', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github' },
   // Pressing Connect: the code first, then GitHub opens and it waits, or a button when the browser blocks the window.
   { name: 'settings-github-code', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github', screenOnly: true, then: async (p) => {

@@ -105,25 +105,9 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `services.usage`: The owner's allowance and what is used.
 
-### `GET /v1/github`
-
-`github.get`: The GitHub connection: {connected, login?, refused?, device, pending?, error?}. `refused` means GitHub no longer accepts the account: the owner connects it again.
-
 ### `GET /v1/snapshots/defaults`
 
 `snapshots.defaults`: The limits every tub keeps unless it sets its own.
-
-### `GET /v1/analytics`
-
-`analytics.get`: Web analytics: {mode: local|off (whether this machine counts the tag's pageviews and events), traffic (whether tubd's Caddy counts every request), tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.
-
-### `GET /v1/analytics/traffic`
-
-`analytics.traffic`: The last 24 hours through tubd's Caddy: {traffic (on), series: requests and 5xx errors per hour, tubs: [{tub, requests, visitors, bytesOut, s5xx, bots}] busiest first}.
-
-### `GET /v1/analytics/totals`
-
-`analytics.totals`: Every tub together, deleted ones too, since this instance began counting: {since (first day, or null), bytesOut, visitors (null when nothing counts them), days: [{day, bytesOut, visitors}] for the last 30 days, UTC}. A visitor counts once a day for each tub.
 
 ### `GET /v1/stats`
 
@@ -233,16 +217,6 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `slug` (string, path): the template
 
-### `GET /v1/offsite`
-
-`offsite.get`: Where snapshots are copied off-site (an S3-compatible bucket): {on, endpoint, region, bucket, prefix, accessKeyId, secretAccessKey (whether set), encrypted, keep, last}. Each snapshot, once taken, is copied there; the newest keep per tub stay.
-
-### `GET /v1/offsite/copies`
-
-`offsite.list`: The snapshot copies in the bucket, newest first: [{tub, id, key, bytes, at, encrypted}], for one tub or every one (also tubs no longer here).
-
-- `tub` (string, query, optional): only this tub's
-
 ### `GET /v1/keys`
 
 `keys.list`: Keys kept once for every tub (an OpenAI or Stripe key, an SMTP password), never with their values: {keys: [{key, about?, length, setAt, setBy?, tubs}], wanted: [{key, tubs, about?}]}. tubs: the tubs whose .env holds that value. wanted: keys tubs' tub.yaml needs that neither their .env nor the shared keys have: ask the owner for those once and keys.set them.
@@ -250,16 +224,6 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 ### `GET /v1/terminal/limits`
 
 `terminal.limits.get`: Instance-wide concurrent sessions and idle minutes for new terminals. Zero disables each limit.
-
-### `GET /v1/alerts`
-
-`alerts.get`: Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.
-
-- `limit` (integer, query, optional): recent alerts to show, default 50
-
-### `GET /v1/registries`
-
-`registries.list`: The private registries tubd signs in to before pulling images: each host and user, never the password.
 
 ### `GET /v1/mesh/hosted/hub`
 
@@ -401,14 +365,6 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `name` (string, path): the tub
 
-### `GET /v1/tubs/:name/analytics`
-
-`tub.analytics`: The tub's figures: the tag's (source local: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd's Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub's pages carry it, else traffic.
-
-- `name` (string, path): the tub
-- `range` (24h | 7d | 30d | 90d, query, optional): 24h, 7d, 30d or 90d
-- `tz` (string, query, optional): minutes east of UTC
-
 ### `GET /v1/tubs/:name/widgets`
 
 `tub.widgets`: The widgets and pages the tub offers (tub.yaml).
@@ -463,6 +419,40 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `id` (string, path): the request
 
+### `GET /v1/github`
+
+`github.get`: The GitHub connection: {connected, login?, refused?, device, pending?, error?}. `refused` means GitHub no longer accepts the account: the owner connects it again.
+
+### `GET /v1/analytics`
+
+`analytics.get`: Web analytics: {mode: local|off (whether this machine counts the tag's pageviews and events), traffic (whether tubd's Caddy counts every request), tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.
+
+### `GET /v1/analytics/traffic`
+
+`analytics.traffic`: The last 24 hours through tubd's Caddy: {traffic (on), series: requests and 5xx errors per hour, tubs: [{tub, requests, visitors, bytesOut, s5xx, bots}] busiest first}.
+
+### `GET /v1/analytics/totals`
+
+`analytics.totals`: Every tub together, deleted ones too, since this instance began counting: {since (first day, or null), bytesOut, visitors (null when nothing counts them), days: [{day, bytesOut, visitors}] for the last 30 days, UTC}. A visitor counts once a day for each tub.
+
+### `GET /v1/tubs/:name/analytics`
+
+`tub.analytics`: The tub's figures: the tag's (source local: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd's Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub's pages carry it, else traffic.
+
+- `name` (string, path): the tub
+- `range` (24h | 7d | 30d | 90d, query, optional): 24h, 7d, 30d or 90d
+- `tz` (string, query, optional): minutes east of UTC
+
+### `GET /v1/alerts`
+
+`alerts.get`: Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.
+
+- `limit` (integer, query, optional): recent alerts to show, default 50
+
+### `GET /v1/registries`
+
+`registries.list`: The private registries tubd signs in to before pulling images: each host and user, never the password.
+
 ### `GET /v1/ssh/self`
 
 `ssh.self`: For the calling agent: {state: on|waiting|off|unknown, machines: [{name, user, os, ssh, sudo}]}. `shebang-tubs ssh` shows it.
@@ -481,6 +471,16 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 `ssh.certificate`: Used by `shebang-tubs ssh <machine>`: a certificate for one machine that lasts five minutes, with its addresses and host keys.
 
 - `machine` (string, body): its name
+
+### `GET /v1/offsite`
+
+`offsite.get`: Where snapshots are copied off-site (an S3-compatible bucket): {on, endpoint, region, bucket, prefix, accessKeyId, secretAccessKey (whether set), encrypted, keep, last}. Each snapshot, once taken, is copied there; the newest keep per tub stay.
+
+### `GET /v1/offsite/copies`
+
+`offsite.list`: The snapshot copies in the bucket, newest first: [{tub, id, key, bytes, at, encrypted}], for one tub or every one (also tubs no longer here).
+
+- `tub` (string, query, optional): only this tub's
 
 ## Apps (`apps`)
 
@@ -693,6 +693,15 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `label` (string, path): the address's label
 
+### `POST /v1/tubs/:name/addresses/:label/move`
+
+`tub.address.move`: The address opens another tub (or another public service of the same one) from then on. It keeps its DNS record and its pause, and visitors never find it gone. Nothing changes if any step fails.
+
+- `name` (string, path): the tub
+- `label` (string, path): the address's label
+- `to` (string, body): the tub it opens from now on
+- `service` (string, body, optional): which of its public services; default the first
+
 ### `POST /v1/tubs/:name/addresses/:label/pause`
 
 `tub.address.pause`: Takes the address offline but keeps it.
@@ -872,13 +881,6 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `id` (string, path): the snapshot
 - `code` (boolean, body, optional): the code it ran too
 
-### `POST /v1/tubs/:name/offsite/:id/pull`
-
-`tub.offsite.pull`: Copies an off-site copy (offsite.list) back as one of the tub's snapshots; restore it with tub.snapshot.restore. Decrypts it with the passphrase set now.
-
-- `name` (string, path): the tub
-- `id` (string, path): the copy's id
-
 ### `GET /v1/tubs/:name/snapshots/:id/download`
 
 `tub.snapshot.download` (sensitive): The snapshot's zip (data and .env).
@@ -939,13 +941,6 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `disk` (boolean, body, optional): a disk of its own
 - `maxBytes` (any, body, optional): the new maximum, "200G" or bytes
 
-### `PUT /v1/tubs/:name/analytics`
-
-`tub.analytics.set`: off: true stops counting the tub's visits; what was counted stays.
-
-- `name` (string, path): the tub
-- `off` (boolean, body): off or on
-
 ### `POST /v1/tubs/:name/test-login`
 
 `tub.test-login` (sensitive): A link that signs a browser in to the tub as a test user (shebang account sign-in only), to check sign-in and the signed-in pages yourself: {url, linkExpiresAt, user, start}. Open it within five minutes in a headless browser, or with curl -sSL -c jar -b jar. It starts at start (tub.yaml auth.login, default /) and follows the app's own sign-in. The test user signs in to this app alone, has no email and expires in a day; the same one is used again unless fresh.
@@ -966,31 +961,23 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `start` (string, body, optional): with signedIn: the path that starts sign-in (default tub.yaml auth.login or /)
 - `shots` (boolean, body, optional): add a screenshot of each page at both widths
 
+### `PUT /v1/tubs/:name/analytics`
+
+`tub.analytics.set`: off: true stops counting the tub's visits; what was counted stays.
+
+- `name` (string, path): the tub
+- `off` (boolean, body): off or on
+
+### `POST /v1/tubs/:name/offsite/:id/pull`
+
+`tub.offsite.pull`: Copies an off-site copy (offsite.list) back as one of the tub's snapshots; restore it with tub.snapshot.restore. Decrypts it with the passphrase set now.
+
+- `name` (string, path): the tub
+- `id` (string, path): the copy's id
+
 ## Builds and previews (`builds`)
 
 GitHub, build packs, pull-request previews.
-
-### `GET /v1/github/repos`
-
-`github.repos`: The owner's repositories, filtered by q.
-
-- `q` (string, query, optional): filter
-
-### `POST /v1/github/repos`
-
-`github.repo.create`: Creates one (private unless private: false).
-
-- `name` (string, body): the new repository's name
-- `private` (boolean, body, optional): private, default true
-- `description` (string, body, optional): a description
-- `org` (string, body, optional): an organisation
-
-### `GET /v1/github/repos/:owner/:repo/branches`
-
-`github.branches`: A repository's branches.
-
-- `owner` (string, path): the owner
-- `repo` (string, path): the repository
 
 ### `PUT /v1/tubs/:name/source`
 
@@ -1077,6 +1064,28 @@ GitHub, build packs, pull-request previews.
 
 - `name` (string, path): the tub
 - `pr` (integer, path): the pull request number
+
+### `GET /v1/github/repos`
+
+`github.repos`: The owner's repositories, filtered by q.
+
+- `q` (string, query, optional): filter
+
+### `POST /v1/github/repos`
+
+`github.repo.create`: Creates one (private unless private: false).
+
+- `name` (string, body): the new repository's name
+- `private` (boolean, body, optional): private, default true
+- `description` (string, body, optional): a description
+- `org` (string, body, optional): an organisation
+
+### `GET /v1/github/repos/:owner/:repo/branches`
+
+`github.branches`: A repository's branches.
+
+- `owner` (string, path): the owner
+- `repo` (string, path): the repository
 
 ## Instance settings and integrations (`settings`)
 
@@ -1238,24 +1247,6 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 - `default` (string, body, optional): the default provider
 - `clerk` (object, body, optional): {publishableKey, secretKey, shared?}
 
-### `POST /v1/github/connect`
-
-`github.connect`: One-click GitHub: -> {pending: {userCode, verificationUri}} for a person; connects by itself once approved.
-
-### `DELETE /v1/github/connect`
-
-`github.connect.cancel`: Stops waiting for the one-click approval.
-
-### `PUT /v1/github/token`
-
-`github.token`: Connects GitHub with a personal access token instead.
-
-- `token` (string, body): a GitHub token
-
-### `DELETE /v1/github`
-
-`github.disconnect` (destructive): Disconnects GitHub (tubs keep their code and stop following).
-
 ### `PUT /v1/snapshots/defaults`
 
 `snapshots.defaults.set`: The limits every tub keeps unless it sets its own.
@@ -1264,13 +1255,6 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 - `maxCount` (integer, body, optional): keep at most this many
 - `maxBytes` (number, body, optional): keep at most this many bytes
 - `everyHours` (number, body, optional): take one every so many hours; 0 never
-
-### `PUT /v1/analytics`
-
-`analytics.set`: For every tub at once. mode: whether this machine counts the tag's pageviews and events (local or off). traffic: true puts tubd's Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.
-
-- `mode` (any, body, optional): local or off
-- `traffic` (boolean, body, optional): count every request through tubd's Caddy
 
 ### `POST /v1/core/:id/restart`
 
@@ -1398,28 +1382,6 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 - `rules` (any, body): the rules, a list
 
-### `PUT /v1/offsite`
-
-`offsite.set`: Sets where snapshots are copied: endpoint (https://s3.<region>.amazonaws.com, https://<account>.r2.cloudflarestorage.com, a MinIO URL), region (auto for R2), bucket, prefix (default tubs), accessKeyId, secretAccessKey, passphrase (encrypts each copy; keep it somewhere else too, as a copy can't be read without it), keep (copies per tub, default 30) and on. Fields left out keep their value. Run offsite.test after, then offsite.sync to copy the snapshots there now.
-
-- `on` (boolean, body, optional): copy each new snapshot
-- `endpoint` (string, body, optional): the storage's URL
-- `region` (string, body, optional): the bucket's region; auto for R2
-- `bucket` (string, body, optional): the bucket
-- `prefix` (string, body, optional): the folder in the bucket
-- `accessKeyId` (string, body, optional): the access key id
-- `secretAccessKey` (string, body, optional): the secret key; never shown again
-- `passphrase` (string, body, optional): encrypts the copies; empty: plain zips
-- `keep` (integer, body, optional): copies kept per tub
-
-### `POST /v1/offsite/test`
-
-`offsite.test`: Writes, reads back and deletes a small object in the bucket: {ok, ms}, or why it failed.
-
-### `POST /v1/offsite/sync`
-
-`offsite.sync`: Copies every snapshot not off-site yet, and waits: {copied: ["tub/id"]}.
-
 ### `PUT /v1/keys/:key`
 
 `keys.set`: Keeps a key for every tub that needs it: a tub gets it in .env when its tub.yaml needs lists the name and its .env has no value of its own (at once for tubs already deployed, and at every deploy). Replacing a key replaces it in every tub that had the old value, recreating their running services. The value is never shown again. Answers {key, about?, length, setAt, replaced, tubs: [{name, applied?, error?}]}.
@@ -1441,56 +1403,6 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 - `concurrent` (integer, body): sessions, 0 unlimited
 - `idleMinutes` (integer, body): minutes, 0 unlimited
-
-### `PUT /v1/alerts`
-
-`alerts.set`: events: {<event>: true|false} turns events on or off (deploy.done and images.pruned are off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90). memoryPercent and memoryMinutes: tub.memory when a tub stays at that share of its memory limit that long (default 90 % for 5 minutes). pruneAbovePercent: above this share of the disk used, old images are removed by themselves (default 85; 0 never). expiryDays: expiry.soon this many days before (default 7).
-
-- `events` (object, body, optional): {<event>: true|false}
-- `quietMinutes` (integer, body, optional): minutes
-- `diskPercent` (integer, body, optional): percent
-- `memoryPercent` (integer, body, optional): percent of the tub's memory limit
-- `memoryMinutes` (integer, body, optional): minutes
-- `pruneAbovePercent` (integer, body, optional): percent of the disk; 0 never
-- `expiryDays` (integer, body, optional): days
-
-### `POST /v1/alerts/channels`
-
-`alerts.channel.add`: Discord uses a native webhook URL. Telegram and Pushover take token and target. Email uses Resend and also needs from. Webhook format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord's /slack URL, Mattermost). events limits it to some events.
-
-- `url` (string, body, optional): webhook, ntfy, Slack or Discord URL
-- `token` (string, body, optional): Telegram bot token, Pushover application token or Resend API key
-- `target` (string, body, optional): chat id, Pushover user key or recipient email
-- `from` (string, body, optional): verified email sender
-- `format` (json | ntfy | slack | discord | telegram | pushover | email, body, optional): delivery format
-- `events` (string list, body, optional): only these events
-- `name` (string, body, optional): a name for it
-
-### `DELETE /v1/alerts/channels/:id`
-
-`alerts.channel.remove`: Removes a webhook channel.
-
-- `id` (string, path): the channel
-
-### `POST /v1/alerts/channels/:id/test`
-
-`alerts.channel.test`: Sends a test alert to one channel now: {at, ok, status?, error?}.
-
-- `id` (string, path): the channel
-
-### `PUT /v1/registries`
-
-`registries.set` (sensitive): A login for a private registry (ghcr.io, registry.gitlab.com, docker.io for private Docker Hub images), so tubs can use its images. tubd checks it with the registry first and keeps it in its state folder (mode 600); reads never show the password. Again to change it.
-
-- `host` (string, body): the registry: ghcr.io, registry.gitlab.com, docker.io, or host:port
-- `username` (string, body): the user name
-- `password` (string, body): the password or an access token with read access to packages
-
-### `DELETE /v1/registries/:host`
-
-`registries.remove`: tubd stops signing in to the registry; images already pulled stay.
-
-- `host` (string, path): the registry, as registries.list shows it
 
 ### `POST /v1/mesh/hosted/codes`
 
@@ -1597,6 +1509,103 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 `tub.clerk.claim`: Takes the tub's Clerk app into the owner's Clerk account: {claimed, claimUrl?}.
 
 - `name` (string, path): the tub
+
+### `POST /v1/github/connect`
+
+`github.connect`: One-click GitHub: -> {pending: {userCode, verificationUri}} for a person; connects by itself once approved.
+
+### `DELETE /v1/github/connect`
+
+`github.connect.cancel`: Stops waiting for the one-click approval.
+
+### `PUT /v1/github/token`
+
+`github.token`: Connects GitHub with a personal access token instead.
+
+- `token` (string, body): a GitHub token
+
+### `DELETE /v1/github`
+
+`github.disconnect` (destructive): Disconnects GitHub (tubs keep their code and stop following).
+
+### `PUT /v1/analytics`
+
+`analytics.set`: For every tub at once. mode: whether this machine counts the tag's pageviews and events (local or off). traffic: true puts tubd's Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.
+
+- `mode` (any, body, optional): local or off
+- `traffic` (boolean, body, optional): count every request through tubd's Caddy
+
+### `PUT /v1/alerts`
+
+`alerts.set`: events: {<event>: true|false} turns events on or off (deploy.done and images.pruned are off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90). memoryPercent and memoryMinutes: tub.memory when a tub stays at that share of its memory limit that long (default 90 % for 5 minutes). pruneAbovePercent: above this share of the disk used, old images are removed by themselves (default 85; 0 never). expiryDays: expiry.soon this many days before (default 7).
+
+- `events` (object, body, optional): {<event>: true|false}
+- `quietMinutes` (integer, body, optional): minutes
+- `diskPercent` (integer, body, optional): percent
+- `memoryPercent` (integer, body, optional): percent of the tub's memory limit
+- `memoryMinutes` (integer, body, optional): minutes
+- `pruneAbovePercent` (integer, body, optional): percent of the disk; 0 never
+- `expiryDays` (integer, body, optional): days
+
+### `POST /v1/alerts/channels`
+
+`alerts.channel.add`: Discord uses a native webhook URL. Telegram and Pushover take token and target. Email uses Resend and also needs from. Webhook format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord's /slack URL, Mattermost). events limits it to some events.
+
+- `url` (string, body, optional): webhook, ntfy, Slack or Discord URL
+- `token` (string, body, optional): Telegram bot token, Pushover application token or Resend API key
+- `target` (string, body, optional): chat id, Pushover user key or recipient email
+- `from` (string, body, optional): verified email sender
+- `format` (json | ntfy | slack | discord | telegram | pushover | email, body, optional): delivery format
+- `events` (string list, body, optional): only these events
+- `name` (string, body, optional): a name for it
+
+### `DELETE /v1/alerts/channels/:id`
+
+`alerts.channel.remove`: Removes a webhook channel.
+
+- `id` (string, path): the channel
+
+### `POST /v1/alerts/channels/:id/test`
+
+`alerts.channel.test`: Sends a test alert to one channel now: {at, ok, status?, error?}.
+
+- `id` (string, path): the channel
+
+### `PUT /v1/registries`
+
+`registries.set` (sensitive): A login for a private registry (ghcr.io, registry.gitlab.com, docker.io for private Docker Hub images), so tubs can use its images. tubd checks it with the registry first and keeps it in its state folder (mode 600); reads never show the password. Again to change it.
+
+- `host` (string, body): the registry: ghcr.io, registry.gitlab.com, docker.io, or host:port
+- `username` (string, body): the user name
+- `password` (string, body): the password or an access token with read access to packages
+
+### `DELETE /v1/registries/:host`
+
+`registries.remove`: tubd stops signing in to the registry; images already pulled stay.
+
+- `host` (string, path): the registry, as registries.list shows it
+
+### `PUT /v1/offsite`
+
+`offsite.set`: Sets where snapshots are copied: endpoint (https://s3.<region>.amazonaws.com, https://<account>.r2.cloudflarestorage.com, a MinIO URL), region (auto for R2), bucket, prefix (default tubs), accessKeyId, secretAccessKey, passphrase (encrypts each copy; keep it somewhere else too, as a copy can't be read without it), keep (copies per tub, default 30) and on. Fields left out keep their value. Run offsite.test after, then offsite.sync to copy the snapshots there now.
+
+- `on` (boolean, body, optional): copy each new snapshot
+- `endpoint` (string, body, optional): the storage's URL
+- `region` (string, body, optional): the bucket's region; auto for R2
+- `bucket` (string, body, optional): the bucket
+- `prefix` (string, body, optional): the folder in the bucket
+- `accessKeyId` (string, body, optional): the access key id
+- `secretAccessKey` (string, body, optional): the secret key; never shown again
+- `passphrase` (string, body, optional): encrypts the copies; empty: plain zips
+- `keep` (integer, body, optional): copies kept per tub
+
+### `POST /v1/offsite/test`
+
+`offsite.test`: Writes, reads back and deletes a small object in the bucket: {ok, ms}, or why it failed.
+
+### `POST /v1/offsite/sync`
+
+`offsite.sync`: Copies every snapshot not off-site yet, and waits: {copied: ["tub/id"]}.
 
 ## Terminal (`terminal`)
 
@@ -1870,10 +1879,6 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `code` (string, body): the access code
 
-### `GET /v1/github/star`
-
-`github.star`: Whether the connected GitHub account stars New-Kringster/shebang-tubs. Read only.
-
 ### `GET /v1/telemetry`
 
 `telemetry.get`: Whether telemetry is enabled, blocked by the server and reporting, the last report and the public news feed.
@@ -1903,20 +1908,6 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 ### `GET /v1/relay/ports`
 
 `relay.ports`: List TCP and UDP mappings on this instance’s connected tubs.dev relay. Requires Shebang beta access.
-
-### `POST /v1/relay/sharing`
-
-`relay.sharing` (destructive, sensitive): Shebang Connect only. Invite creates a single-use code for 15 minutes. Claim takes just the code. Use access, revoke or leave with the guest ID from relay settings.
-
-- `kind` (invite | claim | access | revoke | leave | forward | addAddress | deleteAddress, body): operation
-- `rules` (object, body, optional): Per friend: mqtt clients, turn credentials/hour, web {domain,max} for up to 50 guest-selected subdomains, ports {port,limit,protocol}. Omit unshared services.
-- `hostname` (string, body, optional): full address for addAddress, deleteAddress or forward
-- `channel` (web | ports, body, optional): forwarding service
-- `tub` (string, body, optional): public tub to forward, empty to stop
-- `port` (integer, body, optional): target container port for TCP or UDP
-- `access` (mqtt | turn | both, body, optional): allowed relay services
-- `code` (string, body, optional): single-use Connect code
-- `peer` (string, body, optional): guest ID
 
 ### `PUT /v1/relay/settings`
 
@@ -2129,11 +2120,11 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/modules`
 
-`module.list`: Lists features you can turn on or off while the rest of Tubs keeps running. Returns [{id, title, on, state, reason?, losing?}]. on is the requested setting. state is off, starting, on, stopping or failed. reason explains a failure. losing describes what stops working if you turn the feature off.
+`module.list`: Lists features you can turn on or off while the rest of Tubs keeps running. Returns [{id, title, about, ownSwitch?, on, state, reason?, losing?, without?}]. on is the requested setting. state is off, starting, on, stopping or failed. reason explains a failure. ownSwitch means the feature also has its own switch on its own settings page. losing and without together say what happens if you turn the feature off.
 
 ### `PUT /v1/modules/:id`
 
-`module.set`: Turns a feature on or off and waits for the change to finish. Turning it off keeps its files. If the change failed, request the same setting to retry.
+`module.set`: Turns a feature on or off and waits for the change to finish. Turning it off keeps its files. If the change failed, request the same setting to retry. Only the signed-in owner can turn on SSH for agents.
 
 - `id` (string, path): the feature, as module.list names it
 - `on` (boolean, body): whether it runs
@@ -2196,3 +2187,21 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 `cdn.delete` (destructive): Remove the file, page or function and stop serving it.
 
 - `id` (string, path): Resource ID
+
+### `GET /v1/github/star`
+
+`github.star`: Whether the connected GitHub account stars New-Kringster/shebang-tubs. Read only.
+
+### `POST /v1/relay/sharing`
+
+`relay.sharing` (destructive, sensitive): Shebang Connect only. Invite creates a single-use code for 15 minutes. Claim takes just the code. Use access, revoke or leave with the guest ID from relay settings.
+
+- `kind` (invite | claim | access | revoke | leave | forward | addAddress | deleteAddress, body): operation
+- `rules` (object, body, optional): Per friend: mqtt clients, turn credentials/hour, web {domain,max} for up to 50 guest-selected subdomains, ports {port,limit,protocol}. Omit unshared services.
+- `hostname` (string, body, optional): full address for addAddress, deleteAddress or forward
+- `channel` (web | ports, body, optional): forwarding service
+- `tub` (string, body, optional): public tub to forward, empty to stop
+- `port` (integer, body, optional): target container port for TCP or UDP
+- `access` (mqtt | turn | both, body, optional): allowed relay services
+- `code` (string, body, optional): single-use Connect code
+- `peer` (string, body, optional): guest ID

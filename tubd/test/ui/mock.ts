@@ -25,6 +25,8 @@
 //   restarts-*  as (none), after a newer tubd started: waiting (six tubs, and other machines), one
 //               (only notes), long (a long name), elsewhere (only other machines), unknown, running, failed,
 //               asked (as waiting, in an agent's popup)
+//   older       as (none), on Tubs 0.67.0, which has only the actions in actions-0.67.0.txt (Desktop and dash.tubs.dev
+//               bring a dashboard that can be newer than the machine)
 //   slow        as (none), but the lists take a long time to answer (the loading placeholders)
 //   term-fail   as (none), but a terminal is refused (an image without a shell)
 //   no-limits   as (none), on a host where limits can't be set (Docker's cgroupfs driver)
@@ -32,6 +34,9 @@
 //   btrfs       as (none), with the tubs folder on btrfs: subvolumes
 //   signin-embed-down  as signin, but shebang's embedded sign-in can't start (the old button comes back)
 //   analytics-off      as (none), with analytics off for the instance
+//   github-off         as (none), with the GitHub feature off (Settings > Features)
+//   sharing-off        as sharing-owner, with the Sharing feature off. sharing-off-guest is the friend's side of it
+//   visits-off         as (none), with the whole feature off (Settings > Features)
 //   analytics-empty    as (none), counting, but no visit counted yet
 //   traffic-off        as (none), with traffic analytics (tubd's Caddy in front) off; analytics-off has it off too
 //
@@ -48,6 +53,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { action, Registry } from '../../src/actions/registry.ts';
 import { TubError } from '../../src/errors.ts';
 import { listDir, readText, writeText } from '../../src/files.ts';
 import { suggestName } from '../../src/names.ts';
@@ -288,7 +294,16 @@ const anTrafficOf = (mode: string) => trafficSet.get(mode) ?? !(mode === 'traffi
 const UNTAGGED = new Set(['jellyfin']);
 const TR_BUSY: Record<string, number> = { 'chiambucket-archive': 2.6, flashdeck: 0.7, jellyfin: 1.4 };
 
-/** A tub's traffic as src/traffic.ts reports it. */
+/** The routes a version of tubd answers, from a list of its actions. The wording tub's pack writes today's. */
+async function actionsOf(version: string): Promise<Registry> {
+  const lines = (await readFile(path.join(HERE, `actions-${version}.txt`), 'utf8')).trim().split('\n');
+  return new Registry(lines.map((line) => {
+    const [method, at] = line.split(' ') as ['GET' | 'POST' | 'PUT' | 'DELETE', string];
+    return action({ id: line, method, path: at, group: 'owner', title: line, doc: '', input: {}, run: () => undefined });
+  }));
+}
+
+/** A tub's traffic as src/modules/analytics/traffic.ts reports it. */
 function trafficReport(name: string, hostnames: string[], range: string, mode: string) {
   const busy = mode === 'analytics-empty' || !hostnames.length ? 0 : (TR_BUSY[name] ?? 0.3);
   const hourly = range === '24h';
@@ -336,7 +351,7 @@ function trafficReport(name: string, hostnames: string[], range: string, mode: s
   };
 }
 
-/** A tub's figures as src/analytics-core.ts reports them: busy tubs have more. */
+/** A tub's figures as src/modules/analytics/core.ts reports them: busy tubs have more. */
 function analyticsReport(tub: { name: unknown; publics?: { addresses: string[] }[] }, range: string, mode: string) {
   const name = String(tub.name);
   const hostnames = (tub.publics ?? []).flatMap((x) => x.addresses);
@@ -693,12 +708,28 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   /** The dashboard at <name>.tubs.dev as a second address, switched on, until the page is opened again. */
   const relayDash = new Map<string, boolean>();
   const tunnelsNow = new Map<string, Map<string, number>>();
-  /** Whether the CDN is on, once a test has changed it. Off in the cdn-off… states, unable to start in cdn-failed. */
-  const cdnOn = new Map<string, boolean>();
-  const features = (mode: string) => {
-    const on = cdnOn.get(mode) ?? !mode.startsWith('cdn-off'), failed = on && mode === 'cdn-failed';
-    return [{ id: 'cdn', title: 'CDN & Functions', on, state: failed ? 'failed' : on ? 'on' : 'off', ...(failed ? { reason: 'Port 7072 is already in use.' } : {}), ...(on && !failed && mode !== 'empty' ? { losing: '6 links' } : {}) }];
-  };
+  /** The addresses that were moved to another tub, until the page is opened again. */
+  const moved = new Map<string, { host: string; to: string; service: string }[]>();
+  const withMoves = (list: Record<string, unknown>[], mode: string) => (moved.get(mode) ?? []).reduce((now, { host, to, service }) => now.map((t) => ({
+    ...t, publics: (t.publics as { service: string; addresses: string[] }[] | undefined)?.map((p) => ({ ...p, addresses: [...p.addresses.filter((a) => a !== host), ...(t.name === to && p.service === service ? [host] : [])] })),
+  })), list);
+  /** Which features are on, once a test has changed them. The CDN is off in the cdn-off… states and can't start in cdn-failed. */
+  const featureOn = new Map<string, boolean>();
+  const features = (mode: string) => [
+    { id: 'cdn', title: 'CDN & Functions', about: 'Public links for files, pages and small functions', losing: '6 links', without: 'will stop working, even in apps, but you’ll keep your files.' },
+    { id: 'github', title: 'GitHub', about: 'Deploy apps when you push code to GitHub', losing: '2 apps', without: 'will keep running, but pushes won’t deploy them. GitHub will stay connected.' },
+    { id: 'analytics', title: 'Visitor analytics', about: 'Track visitors, popular pages and events on your own machine', losing: '5 apps', without: 'will stop collecting new data, but you’ll keep past results.' },
+    { id: 'alerts', title: 'Alerts', about: 'Get notified when something goes wrong with your apps or server', losing: '2 channels', without: 'and your settings will stay saved, but you’ll stop getting alerts, even in the phone app.' },
+    { id: 'registries', title: 'Private registry access', about: 'Use saved logins to download private images for your apps', losing: '2 logins', without: 'will stay saved, but apps that need to download private images won’t deploy or update.' },
+    { id: 'sharing', title: 'Sharing', about: 'Share addresses and services with other Tubs owners', losing: mode.startsWith('sharing-') ? '1 share' : undefined, without: 'will stop working but stay saved.' },
+    { id: 'ssh', title: 'SSH for agents', about: 'Let agents use SSH on machines you approve', losing: '4 agents', without: 'won’t be able to open new SSH connections after about 5 minutes, but you’ll keep their permissions.' },
+    { id: 'offsite', title: 'Off-site copies', about: 'Save a copy of every snapshot in your own S3 bucket', ownSwitch: true, losing: undefined, without: undefined },
+  ].map(({ losing, without, ...f }) => {
+    const on = featureOn.get(`${mode} ${f.id}`) ?? !mode.startsWith(f.id === 'analytics' ? 'visits-off' : f.id + '-off');
+    const reason = !on ? undefined : f.id === 'cdn' && mode === 'cdn-failed' ? 'Port 7072 is already in use.' : f.id === 'offsite' && mode === 'offsite-failed' ? 'The off-site settings can’t be read (.tubd/offsite.json).'
+      : f.id === 'ssh' && mode === 'ssh-failed' ? 'The SSH permissions can’t be read (.tubd/ssh/access.json).' : undefined;
+    return { ...f, on, state: reason ? 'failed' : on ? 'on' : 'off', ...(reason ? { reason } : {}), ...(on && !reason && losing && mode !== 'empty' ? { losing, without } : {}) };
+  });
   /** What an agent asked the owner for, per ask-… state, until the page is opened again. */
   const asks = new Map<string, Record<string, unknown> & { results: unknown[] }>();
   const askOf = (mode: string) => {
@@ -722,6 +753,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     { id: 'tubd-edge-relay-tub', kind: 'frpc', label: 'tubs.dev relay connector', image: 'fatedier/frpc:v0.72.0', state: 'running', status: 'Up 5 hours' },
   ];
   const sshNow = new Map<string, ReturnType<typeof sshFleet>>();
+  let older: Registry | undefined, today: Registry | undefined;
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://mock');
     const mode = opts.mode ?? /(?:^|;\s*)mock=([a-z-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
@@ -739,6 +771,14 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     };
     const p = u.pathname.replace('/v1/mesh/hosted/', '/v1/mesh/head/');
     if (opts.extra && (await opts.extra(req, res, u))) return;
+    if (mode === 'older') {
+      older ??= await actionsOf('0.67.0');
+      today ??= registry ?? await actionsOf('today');
+      const there = older.match(req.method ?? 'GET', p);
+      // What tubd answers for a path it doesn't know (src/api.ts), when today's tubd does.
+      if ((!there || there === 'method') && typeof today.match(req.method ?? 'GET', p) === 'object') return json(there ? 405 : 404, { error: there ? 'method_not_allowed' : 'not_found' });
+      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false } });
+    }
     // A change is checked as tubd checks it, so the dashboard can't send here what tubd would refuse.
     if (registry && req.method !== 'GET' && (!req.headers['content-type'] || req.headers['content-type'].includes('json'))) {
       const hit = registry.match(req.method ?? '', u.pathname);
@@ -808,7 +848,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         for (const [name, source] of sourceWas) all[name]!.source = source;
         sourceWas.clear();
       }
-      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), tunnelsNow.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode), asks.delete(mode), sshNow.delete(mode));
+      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), tunnelsNow.delete(mode), moved.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode), asks.delete(mode), sshNow.delete(mode));
       if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
       res.writeHead(404);
       return res.end();
@@ -880,7 +920,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         kind: 'owner', username: 'sam@example.com', shebangEmail: 'sam@example.com', methods: { password: false, sherlock: true },
       });
       if (p === '/v1/session' && ownerState(mode)) return json(200, ownerState(mode)!.session);
-      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, modules: { cdn: features(mode)[0]!.state } });
+      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, modules: Object.fromEntries(features(mode).filter((f) => !f.ownSwitch || f.state !== 'on').map((f) => [f.id, f.state])) });
       if (p === '/v1/instance' && req.method === 'PUT') {
         const b = await body();
         if (b.name === 'www') return json(409, { error: 'www is reserved; choose another name' });
@@ -895,18 +935,19 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         return json(200, { ...dashAddr(mode), ...(typeof b.name === 'string' ? { name: b.name } : {}), ...(typeof b.dashboardPublic === 'boolean' ? { public: b.dashboardPublic } : {}) });
       }
       if (p === '/v1/modules') {
-        if (mode === 'cdn-off-late') await new Promise((r) => setTimeout(r, 1200));
+        if (mode === 'cdn-off-late' || mode === 'features-late') await new Promise((r) => setTimeout(r, 1200));
         return json(200, features(mode));
       }
-      if (p === '/v1/modules/cdn') {
+      if (p.startsWith('/v1/modules/')) {
+        const id = p.slice('/v1/modules/'.length);
         // Long enough to see it happen.
         if (mode === 'cdn-off-slow') await new Promise((r) => setTimeout(r, 20_000));
         const { on } = await body();
         if (mode.endsWith('-unsaved')) return json(500, { error: 'No space left on the disk.' });
-        if (on && mode === 'cdn-failed') return json(500, { error: 'CDN & Functions didn’t start. Port 7072 is already in use.' });
-        cdnOn.set(mode, !!on);
-        if (mode === 'cdn-shared') activity.unshift({ id: activity[0]!.id + 1, at: new Date().toISOString(), actor: 'owner', summary: `Turned ${on ? 'on' : 'off'} cdn`, feature: 'cdn', ok: true, ms: 12 });
-        return json(200, features(mode)[0]);
+        if (on && mode === 'cdn-failed' && id === 'cdn') return json(500, { error: 'CDN & Functions didn’t start. Port 7072 is already in use.' });
+        featureOn.set(`${mode} ${id}`, !!on);
+        if (mode.endsWith('-shared')) activity.unshift({ id: activity[0]!.id + 1, at: new Date().toISOString(), actor: 'owner', summary: `Turned ${on ? 'on' : 'off'} ${id}`, feature: id, ok: true, ms: 12 });
+        return json(200, features(mode).find((f) => f.id === id));
       }
       if (p === '/v1/cdn' && features(mode)[0]!.state !== 'on') return json(409, { error: 'CDN & Functions is off. Turn it on in Settings or with module.set.' });
       if (p === '/v1/cdn') return json(200, mode === 'empty' ? { origin: 'https://cdn-demo.example.com', folders: [], colors: {}, items: [] } : { origin: 'https://cdn-demo.example.com', folders: ['guide', 'guide/images', 'press', 'press/2026', 'press/2026/logos', 'press/drafts'], colors: { press: '#4d9de0', 'press/2026': '#ff6fae', 'press/drafts': '#3ddc97' }, items: [
@@ -919,6 +960,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         { id:'7', kind:'page', path:'index.html', folder:'', bytes:5310, refs:['guide/index.html'] },
         { id:'8', kind:'file', path:'robots.txt', folder:'', bytes:64, refs:[] },
       ].map(item => ({ ...item, url:'https://cdn-demo.example.com/' + item.path })) });
+      if (/^\/v1\/github(\/|$)/.test(p) && features(mode).find((f) => f.id === 'github')!.state !== 'on') return json(409, { error: 'GitHub is off. Turn it on in Settings or with module.set.' });
       if (p === '/v1/github/star') return json(200, { connected: true, login: 'braven', starred: mode === 'starred' });
       if (p === '/v1/telemetry') {
         if (req.method === 'PUT') usageChoice.set(mode, (await body()).enabled === true);
@@ -1066,6 +1108,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       // SSH between the machines agents run on, kept until the page loads again.
       if (p === '/v1/ssh' || p.startsWith('/v1/ssh/')) {
+        if (features(mode).find((f) => f.id === 'ssh')!.state !== 'on') return json(409, { error: 'SSH for agents is off. Only the owner can turn it on, in Settings.' });
         const fleet = sshNow.get(mode) ?? sshFleet(mode);
         sshNow.set(mode, fleet);
         if (p === '/v1/ssh') return json(200, fleet);
@@ -1157,10 +1200,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/relay/sharing' || (p==='/v1/relay/settings' && (mode.startsWith('sharing-') || mode === 'fleet-all'))) {
         const b=req.method==='POST'?await body():{};
         const host='relay.example.com';
-        const guest=mode==='sharing-guest'||b.kind==='claim';
+        const sharing=features(mode).find((f)=>f.id==='sharing')!.state==='on';
+        if(p==='/v1/relay/sharing'&&!sharing)return json(409,{error:'Sharing is off. Turn it on in Settings or with module.set.'});
+        const guest=mode==='sharing-guest'||mode==='sharing-off-guest'||b.kind==='claim';
         const shares=[{id:'guest-abcdefghijklmnopqrst',rules:b.kind==='access'?b.rules:{web:{domain:'example.com',max:3,labels:['notes','photos']},mqtt:10,turn:60,ports:{protocol:'tcp',port:25565,limit:10}},access:'custom',avatar:'/mock-avatar.svg',name:'Riley’s studio',connected:Date.now()-300000,online:true,expires:0},
           {id:'guest-zyxwvutsrqponmlkjihg',access:'mqtt',expires:Date.now()+900000}].filter(g=>b.kind!=='revoke'||b.peer!==g.id);
-        return json(200,{configured:['mqtt','turn'],switches:{mqtt:true,turn:true,ports:false},members:[],targets:[],shareDomains:['example.com','example.org'],shareTargets:[{tub:'notes',port:80}],beta:false,
+        return json(200,{sharing,configured:['mqtt','turn'],switches:{mqtt:true,turn:true,ports:false},members:[],targets:[],shareDomains:['example.com','example.org'],shareTargets:[{tub:'notes',port:80}],beta:false,
           usage:{'guest-abcdefghijklmnopqrst':{web:6,clients:4,published:1248,turn:2,issued:9,ports:3}},
           ...(b.kind==='invite'?{code:'abcdefghijklmnopqrstuvwxyz'}:{}),
           ...(b.kind==='leave'?{}:{privateKind:guest?'join':'own',member:{name:guest?'guest-abcdefghijklmnopqrst':'head',host,routes:[]}}),
@@ -1312,6 +1357,15 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const t = tunnel(mode, consent(mode) === true);
         return json(200, { ...t, dashboardAddress: { ...t.dashboardAddress, host: `${t.dashboardAddress.name}.${String(domain)}` } });
       }
+      // An address that opens another tub from now on. In move-fails the other tub refuses it.
+      const mv = /^\/v1\/tubs\/([^/]+)\/addresses\/([^/]+)\/move$/.exec(p);
+      if (mv && req.method === 'POST') {
+        const { to, service } = await body();
+        if (mode === 'move-fails') return json(409, { error: `${String(to)} is paused. Resume it first.` });
+        await new Promise((r) => setTimeout(r, 300));
+        moved.set(mode, [...(moved.get(mode) ?? []), { host: decodeURIComponent(mv[2]!), to: String(to), service: String(service) }]);
+        return json(200, { from: all[mv[1]!], to: all[String(to)] });
+      }
       // A tunnel switched off or on. The mock remembers it until the page is opened again; one that comes back takes a moment.
       if (p === '/v1/tunnel/pause' && req.method === 'PUT') {
         const { domain, paused } = await body();
@@ -1401,6 +1455,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const t = b.templates.find((x) => x.slug === tplOne[1]);
         return t ? json(200, t) : json(404, { error: `no template ${tplOne[1]}` });
       }
+      if (p.startsWith('/v1/offsite') && features(mode).at(-1)!.state !== 'on') return json(409, { error: mode === 'offsite-failed' ? 'Off-site copies isn’t running. The off-site settings can’t be read (.tubd/offsite.json).' : 'Off-site copies is off. Turn it on in Settings or with module.set.' });
       if (p === '/v1/offsite/copies' && req.method === 'GET') {
         const mine = snapshots(u.searchParams.get('tub') ?? 'notes').snapshots.slice(1).map((x) => ({ tub: 'notes', id: x.id, key: `tubs/notes/${x.id}.zip.enc`, bytes: x.bytes, at: x.at, encrypted: true }));
         return json(200, [...mine, { tub: 'notes', id: '20261101T020000000Z-77aa', key: 'tubs/notes/20261101T020000000Z-77aa.zip.enc', bytes: 14_800_000, at: ago(26 * 86_400_000), encrypted: true }]);
@@ -1459,7 +1514,8 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/projects') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [notesProject]);
       if (p === '/v1/projects/notes') return json(200, notesProject);
       if (p.startsWith('/v1/projects/')) return json(404, { error: `no tub here is part of a project named ${decodeURIComponent(p.slice(13))}` });
-      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' || mode === 'core-only' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : Object.values(all).map((t) => ({ ...t, group: foldersOf(mode).of.get(String(t.name)) ?? undefined })));
+      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' || mode === 'core-only' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : withMoves(Object.values(all).map((t) => ({ ...t, group: foldersOf(mode).of.get(String(t.name)) ?? undefined })), mode));
+      if (/^\/v1\/(tubs\/[^/]+\/)?analytics(\/|$)/.test(p) && features(mode).find((f) => f.id === 'analytics')!.state !== 'on') return json(409, { error: 'Visitor analytics is off. Turn it on in Settings or with module.set.' });
       if (p === '/v1/analytics') {
         if (req.method === 'PUT') {
           const b = (await body()) as { mode?: string; traffic?: boolean };

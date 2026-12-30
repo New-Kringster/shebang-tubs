@@ -11,7 +11,7 @@ import { webPort } from './relay/share-policy.ts';
 // route (https://<label>.<domain> -> http://tub-<name>:<port>) and one proxied
 // CNAME to the tunnel. No port forward, reverse proxy or fixed IP is needed.
 //
-// With traffic analytics on (src/traffic.ts), the routes go to tubd's own
+// With traffic analytics on (src/modules/analytics/), the routes go to tubd's own
 // Caddy (tubd-<id>-caddy, on the same network) instead, which passes them to
 // the tubs and logs every request. If Caddy can't start, they go to the tubs
 // straight, as before.
@@ -64,7 +64,7 @@ export interface Route {
   rules?: FrontRules;
 }
 
-/** What every tub address sends to tubd itself: web analytics' script and beacons (src/analytics.ts). */
+/** What every tub address sends to tubd itself: web analytics' script and beacons (src/visits.ts). */
 export const SHEBANG_PATH = '/_shebang/';
 
 const serviceOf = (r: Route): string => r.service ?? `http://${tubAlias(r.tub)}:${r.port}`;
@@ -211,6 +211,8 @@ export interface EdgeOptions {
   shebangPaths?: () => boolean;
   /** Whether tubd's Caddy goes in front of the tunnels' addresses and logs their requests (traffic analytics). */
   front?: () => boolean;
+  /** How long tubd's Caddy still serves an address that went back to its tub: the connectors learn of it a moment later. */
+  leaveMs?: number;
   /** The machine's address as reverse proxies reach it through its ports (TUBD_HOST_ADDRESS). */
   hostAddress?: string;
   /** The host port tubd's own API is published on, for /_shebang/ through a proxy that reaches the host. */
@@ -247,6 +249,7 @@ export class Edge {
   private readonly keepDashboard: () => boolean;
   private readonly shebangPaths: () => boolean;
   private readonly front: () => boolean;
+  private readonly leaveMs: number;
   /** The routes last set, for changes to tubd's Caddy between them. */
   private lastRoutes: Route[] = [];
   /** The routes have been set since tubd started. */
@@ -259,6 +262,9 @@ export class Edge {
   private through?: boolean;
   /** The tunnels (their connectors) that send addresses through it, or may. */
   private readonly fronted = new Set<string>();
+  /** The addresses they send through it, or did until a moment ago: it serves them until those have moved. */
+  private readonly atCaddy = new Set<string>();
+  private leaving?: NodeJS.Timeout;
   /** Some tunnels were left on earlier routes, because Caddy couldn't be told of the new ones. */
   private routesDue = false;
   /** Containers Docker gave no clear answer about when last looked at. They count as in use (heldTraffic). */
@@ -306,6 +312,7 @@ export class Edge {
     this.keepDashboard = opts.keepDashboard ?? (() => false);
     this.shebangPaths = opts.shebangPaths ?? (() => false);
     this.front = opts.front ?? (() => false);
+    this.leaveMs = opts.leaveMs ?? 10_000;
     this.hostAddress = opts.hostAddress ?? 'localhost';
     this.dashboardHostPort = opts.dashboardHostPort;
     this.subnet = opts.subnet;
@@ -369,8 +376,11 @@ export class Edge {
   };
   private friend?:FriendProxy;
   async refreshFriend(){
-    if(!this.friendProvider)return;
-    const proxy=await this.friendProvider.read();
+    const provider=this.friendProvider;
+    if(!provider){this.friend=undefined;return;}
+    const proxy=await provider.read();
+    // Sharing may have been turned off while the friend's side was asked.
+    if(provider!==this.friendProvider)return;
     this.friend=proxy&&!this.domains.some(d=>d===proxy.domain||d.endsWith('.'+proxy.domain)||proxy.domain.endsWith('.'+d))?proxy:undefined;
   }
   private onFriend(host:string){return !!this.friend && host.slice(host.indexOf('.')+1)===this.friend.domain;}
@@ -957,6 +967,7 @@ export class Edge {
     }
     this.lastRoutes = all;
     this.routed = true;
+    clearTimeout(this.leaving);
     // tubd's Caddy first, so it knows every address before the connectors send them there.
     const { fronted, error, behind } = await this.syncCaddy(all);
     if (!fronted) this.through = false;
@@ -990,7 +1001,13 @@ export class Edge {
       } else await (await this.client(cfg)).setIngress(cfg.zone.accountId, cfg.tunnelId, ingressRules(mine));
       if (fronts) this.fronted.add(name);
       else this.fronted.delete(name);
+      if (fronts) for (const r of mine) if (r.service === this.frontService) this.atCaddy.add(r.hostname);
     }
+    const left = behind ? [] : [...this.atCaddy].filter((h) => !fronted || !all.some((r) => r.hostname === h && this.frontedRoute(r)));
+    if (left.length) this.leaving = setTimeout(() => {
+      for (const h of left) this.atCaddy.delete(h);
+      this.syncCaddy(this.lastRoutes).catch((e: Error) => console.error(`tubd's Caddy: ${e.message}`));
+    }, this.leaveMs).unref();
     this.routesDue = due;
     if (!behind) this.through = fronted;
     await this.applyProxies(all);
@@ -1171,7 +1188,7 @@ export class Edge {
   async connectorAddresses(): Promise<string[]> {
     const out: string[] = [];
     // tubd's Caddy sets CF-Connecting-IP itself, to the visitor it saw.
-    const caddy = this.proxies.some((p) => p.kind === 'direct') || this.fronts() ? [this.caddyName] : [];
+    const caddy = this.proxies.some((p) => p.kind === 'direct') || this.fronts() || this.stillServes(this.lastRoutes) ? [this.caddyName] : [];
     for (const name of [...this.cfgs.filter((c) => !c.paused).map((c) => this.container(c)), ...caddy]) {
       let ip = this.connectorIps.get(name);
       if (!ip) {
@@ -1247,7 +1264,7 @@ export class Edge {
       const label=hostname.split('.')[0]!;
       await this.refreshFriend();
       if(this.friend?.peer===record.peer&&this.onFriend(hostname)&&this.friend.labels.includes(label)){
-        await this.friendProvider!.change(record.peer,this.friend.domain,label,true);
+        await this.friendProvider?.change(record.peer,this.friend.domain,label,true);
         this.friend.labels=this.friend.labels.filter(l=>l!==label);
       }
       const next={...this.friendRecords};delete next[hostname];
@@ -1261,6 +1278,28 @@ export class Edge {
     for (const r of await cf.records(cfg.zone.id, hostname)) {
       if (this.ours(cfg, tub, r)) await cf.deleteRecord(cfg.zone.id, r.id);
     }
+  }
+
+  /**
+   * Makes the record at this hostname another tub's, in place: it points at
+   * the same tunnel, so visitors notice nothing. One that is gone is made
+   * again; one that isn't the first tub's is refused.
+   */
+  async handRecord(from: string, to: string, hostname: string): Promise<void> {
+    const record = this.friendRecords[hostname];
+    if (record) {
+      if (record.tub === to) return;
+      if (record.tub !== from) throw new TubError(409, 'Address belongs to another tub.');
+      await this.saveFriendRecords({ ...this.friendRecords, [hostname]: { ...record, tub: to } });
+      await this.friendProvider?.update();
+      return;
+    }
+    const cfg = this.owner(hostname);
+    if (!cfg || cfg.relay || this.proxyFor(hostname)) return; // on tubs.dev the route says whose it is
+    const cf = await this.client(cfg);
+    const mine = (await cf.records(cfg.zone.id, hostname)).find((r) => this.ours(cfg, from, r));
+    if (mine) await cf.commentRecord(cfg.zone.id, mine.id, recordComment(to));
+    else await this.addRecord(to, hostname);
   }
 
   /**
@@ -1372,7 +1411,7 @@ export class Edge {
     await this.save(this.cfgs, this.proxies.filter((x) => x !== p));
     if (p.kind === 'direct' && !this.proxies.some((x) => x.kind === 'direct')) {
       // Still in front of the tunnels: without ports 80 and 443 now. Else gone.
-      if (this.fronts()) await this.startCaddy(this.lastRoutes).catch((e: Error) => console.error(`tubd's Caddy: ${e.message}`));
+      if (this.fronts() || this.stillServes(this.lastRoutes)) await this.startCaddy(this.lastRoutes).catch((e: Error) => console.error(`tubd's Caddy: ${e.message}`));
       else {
         await this.removeCaddy();
         this.caddyApplied = undefined;
@@ -1473,6 +1512,11 @@ export class Edge {
     return r.tub !== DASHBOARD_TUB && (this.front() || !!r.rules);
   }
 
+  /** Whether some of the tunnels' addresses went through tubd's Caddy until a moment ago, so visitors still do. */
+  private stillServes(all: readonly Route[]): boolean {
+    return this.cfgs.length > 0 && all.some((r) => this.atCaddy.has(r.hostname) && this.owner(r.hostname));
+  }
+
   /**
    * Why a password or a maintenance page can't be put on this address, if it
    * can't: the owner's own reverse proxy serves it, and only tubd's Caddy
@@ -1533,7 +1577,7 @@ export class Edge {
   private async updateCaddy(all: readonly Route[]): Promise<{ fronted: boolean; error?: string; behind?: boolean }> {
     const direct = this.proxies.filter((p) => p.kind === 'direct');
     const front = this.fronts(all);
-    if (!front && !direct.length) {
+    if (!front && !direct.length && !this.stillServes(all)) {
       // Traffic analytics turned off, or the last tunnel gone: Caddy has nothing left to do.
       if (this.caddyUp) await this.removeCaddy();
       this.caddyUp = false;
@@ -1627,12 +1671,12 @@ export class Edge {
    */
   private async startCaddy(all: readonly Route[]): Promise<boolean> {
     const direct = this.proxies.filter((p) => p.kind === 'direct');
-    const front = this.fronts(all);
+    const front = this.fronts(all) || this.stillServes(all);
     if (!front && !direct.length) return false;
     this.caddyUp = true;
     const tubRoutes = all.filter(r => r.tub !== DASHBOARD_TUB && this.owner(r.hostname));
     const config = edgeCaddyConfig({
-      front: front ? tubRoutes.filter(r => this.frontedRoute(r)).map(r => ({ tub: r.tub, hostname: r.hostname, upstream: serviceOf(r),
+      front: front ? tubRoutes.filter(r => this.frontedRoute(r) || this.atCaddy.has(r.hostname)).map(r => ({ tub: r.tub, hostname: r.hostname, upstream: serviceOf(r),
         paths: (r.paths ?? []).map(x => ({ path: x.path, upstream: x.service })), rules: r.rules })) : undefined,
       direct: direct.length ? [
         ...direct.flatMap((p) => this.proxyRoutes(p, all.filter((r) => this.proxyFor(r.hostname) === p))),

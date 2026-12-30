@@ -265,6 +265,13 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => d.store.removeAddress(i.name, i.label),
   }),
   action({
+    id: 'tub.address.move', method: 'POST', path: '/v1/tubs/:name/addresses/:label/move', group: 'apps',
+    title: 'Make {label} open {to}', done: 'Made {label} open {to} instead of {name}',
+    doc: 'The address opens another tub (or another public service of the same one) from then on. It keeps its DNS record and its pause, and visitors never find it gone. Nothing changes if any step fails.',
+    input: { name, label: s.str('the address\'s label'), to: s.str('the tub it opens from now on'), service: s.opt(s.str('which of its public services; default the first')) },
+    run: (i, _c, d) => d.store.moveAddress(i.name, i.label, i.to, i.service || undefined),
+  }),
+  action({
     id: 'tub.address.pause', method: 'POST', path: '/v1/tubs/:name/addresses/:label/pause', group: 'apps',
     title: 'Pause {label}', done: 'Paused {label} on {name}', doc: 'Takes the address offline but keeps it.',
     input: { name, label: s.str('the address\'s label') },
@@ -643,13 +650,6 @@ export const tubActions: Action[] = [
     run: (i, c, d) => d.store.restoreSnapshot(i.name, i.id, { code: i.code === true, by: c.by }),
   }),
   action({
-    id: 'tub.offsite.pull', method: 'POST', path: '/v1/tubs/:name/offsite/:id/pull', group: 'apps',
-    title: 'Fetch snapshot {id} of {name} from off-site', done: 'Fetched snapshot {id} of {name} from off-site',
-    doc: 'Copies an off-site copy (offsite.list) back as one of the tub\'s snapshots; restore it with tub.snapshot.restore. Decrypts it with the passphrase set now.',
-    input: { name, id: s.str('the copy\'s id') },
-    run: (i, c, d) => d.store.offsitePull(i.name, i.id, c.by),
-  }),
-  action({
     id: 'tub.snapshot.download', method: 'GET', path: '/v1/tubs/:name/snapshots/:id/download', group: 'apps', sensitive: true,
     title: 'Download a snapshot of {name}', doc: 'The snapshot\'s zip (data and .env).',
     input: { name, id: s.str('the snapshot') },
@@ -728,25 +728,6 @@ export const tubActions: Action[] = [
     doc: 'disk: true|false gives it a disk of its own or a plain folder (data copied, the tub stopped meanwhile); maxBytes sets a btrfs referenced-byte quota or raises a sparse disk\'s maximum ("200G" or bytes).',
     input: { name, disk: s.opt(s.bool('a disk of its own')), maxBytes: s.opt(s.any('the new maximum, "200G" or bytes')) },
     run: (i, _c, d) => d.store.setDisk(i.name, { disk: i.disk, maxBytes: i.maxBytes } as never),
-  }),
-  action({
-    id: 'tub.analytics', method: 'GET', path: '/v1/tubs/:name/analytics', group: 'read',
-    title: 'Show {name}\'s analytics',
-    doc: 'The tub\'s figures: the tag\'s (source local: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd\'s Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub\'s pages carry it, else traffic.',
-    input: { name, range: s.opt(s.str('24h, 7d, 30d or 90d', { enum: ['24h', '7d', '30d', '90d'] as const })), tz: s.opt(s.str('minutes east of UTC')) },
-    run: (i, _c, d) => {
-      const q = new URLSearchParams();
-      if (i.range) q.set('range', i.range);
-      if (i.tz) q.set('tz', i.tz);
-      return need(d.analytics, 'analytics are not set up on this instance').report(i.name, q);
-    },
-  }),
-  action({
-    id: 'tub.analytics.set', method: 'PUT', path: '/v1/tubs/:name/analytics', group: 'apps',
-    title: '{off?Turn off:Turn on} {name}\'s analytics', done: '{off?Turned off:Turned on} {name}\'s analytics',
-    doc: 'off: true stops counting the tub\'s visits; what was counted stays.',
-    input: { name, off: s.bool('off or on') },
-    run: (i, _c, d) => need(d.analytics, 'analytics are not set up on this instance').setTubOff(i.name, i.off),
   }),
   action({
     id: 'tub.widgets', method: 'GET', path: '/v1/tubs/:name/widgets', group: 'read',

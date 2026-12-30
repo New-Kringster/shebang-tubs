@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { level, stops, tunnelGraph, wayOut, type Known, type Tub } from '../web/tunnel-map.js';
+import { level, openers, stops, tunnelGraph, wayOut, whatChanges, type Known, type Tub } from '../web/tunnel-map.js';
 
 const tub = (name: string, addresses: string[], more: Partial<Tub> = {}): Tub =>
   ({ name, publics: [{ service: 'web', addresses }], services: [{ service: 'web', state: 'running' }], ...more });
@@ -91,4 +91,38 @@ it('stands each tub level with its addresses, in order and never over another', 
   const many = level([box(10), box(12, 80), box(14), box(400)], 10, 0);
   many.forEach((y, i) => assert(i === 0 || y >= many[i - 1]! + [50, 80, 50, 50][i - 1]! + 10));
   assert.deepEqual(level([], 10, 0), []);
+});
+
+const shop = { ...tub('shop', []), publics: [{ service: 'web', addresses: ['shop.ocrelo.com'] }, { service: 'api', addresses: [] }] };
+
+it('an address can open any app with a public service, each service on its own, and no preview', () => {
+  const tubs = [tub('photos', []), shop, tub('notes', ['notes.ocrelo.com']), { ...tub('worker', []), publics: undefined }, tub('notes-pr3', ['pr3.ocrelo.com'], { previewOf: 'notes' })];
+  assert.deepEqual(openers('notes.ocrelo.com', tubs), [
+    { tub: 'notes', service: 'web', name: 'notes', now: true },
+    { tub: 'photos', service: 'web', name: 'photos', now: false },
+    { tub: 'shop', service: 'web', name: 'shop web', now: false },
+    { tub: 'shop', service: 'api', name: 'shop api', now: false },
+  ]);
+  // The address of a preview goes when its pull request closes.
+  assert.deepEqual(openers('pr3.ocrelo.com', tubs), []);
+  assert.deepEqual(openers('gone.ocrelo.com', tubs), []);
+});
+
+it('says what else changes with it', () => {
+  const change = (host: string, to: string, ...tubs: Tub[]) => {
+    const all = openers(host, tubs);
+    return whatChanges(host, all.find((x) => x.name === to)!, tubs);
+  };
+  const same = { first: false, last: false, open: false, paused: false };
+  const notes = tub('notes', ['notes.ocrelo.com', 'n2.ocrelo.com']), photos = tub('photos', ['photos.ocrelo.com']);
+  assert.deepEqual(change('n2.ocrelo.com', 'photos', notes, photos), same);
+  assert.deepEqual(change('n2.ocrelo.com', 'photos', notes, tub('photos', [])), { ...same, first: true });
+  assert.deepEqual(change('notes.ocrelo.com', 'photos', tub('notes', ['notes.ocrelo.com']), photos), { ...same, last: true });
+  // A password belongs to the app, not to the address.
+  const gate = { user: 'guest', since: '' };
+  assert.deepEqual(change('n2.ocrelo.com', 'photos', { ...notes, gate }, photos), { ...same, open: true });
+  assert.deepEqual(change('n2.ocrelo.com', 'photos', { ...notes, gate }, { ...photos, gate }), same);
+  // While it is paused nobody gets in, so there is only that to say.
+  assert.deepEqual(change('n2.ocrelo.com', 'photos', { ...notes, gate, paused: ['n2.ocrelo.com'] }, tub('photos', [])), { ...same, paused: true });
+  assert.deepEqual(change('shop.ocrelo.com', 'shop api', shop), same, 'the same app');
 });

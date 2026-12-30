@@ -11,6 +11,8 @@ From `tubd/`:
 - `npm test` and `npm run typecheck` after any change.
 - `node test/edge-docker.ts` and `node test/auth-docker.ts` after changing
   tunnels, addresses or sign-in (real Docker, fake Cloudflare and providers).
+- `node test/visits-docker.ts` after changing how addresses go through tubd's
+  Caddy (real Docker, about a minute): no visit may fail while they move.
 - `node test/ssh-docker.ts` after changing agents' SSH (real Docker: sshd, sudo
   and certificates between throwaway machines).
 - `node test/ui/agent-access.ts` after changing what agents may open.
@@ -22,6 +24,8 @@ From `tubd/`:
   leads from a machine's own page (`web/nearby.js`).
 - `node test/ui/tunnels.ts` after changing the drawing on Settings › Network
   (`web/tunnel-map.js`) or a tunnel's switch.
+- `node test/ui/older.ts` after adding a route the dashboard uses: Tubs Desktop
+  and dash.tubs.dev open machines that still run Tubs 0.67.0.
 - `node test/github-docker.ts` after changing deploys, history, snapshots or
   GitHub (real Docker, fake GitHub).
 - `node test/console-docker.ts` after changing the console, the host tools

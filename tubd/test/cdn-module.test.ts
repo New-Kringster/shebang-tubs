@@ -20,7 +20,7 @@ import { cdnAddress } from '../src/cdn-host.ts';
 import { TubError } from '../src/errors.ts';
 import { InstanceSettings } from '../src/instance.ts';
 import { ModuleHost } from '../src/modules/host.ts';
-import { builtIn } from '../src/modules/index.ts';
+import cdnModule from '../src/modules/cdn/module.ts';
 import { Cdn } from '../src/modules/cdn/cdn.ts';
 import { Functions } from '../src/modules/cdn/functions.ts';
 import { useDocker } from './docker-bin.ts';
@@ -28,7 +28,12 @@ import { loadModule } from './load-module.ts';
 
 let dir: string, made = 0;
 before(async () => { dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-cdn-module-')); });
-after(() => rm(dir, { recursive: true, force: true }));
+const opened: ModuleHost[] = [];
+// A test that failed halfway leaves its port open, and the run would wait for it.
+after(async () => {
+  await Promise.all(opened.map((m) => m.close().catch(() => undefined)));
+  await rm(dir, { recursive: true, force: true });
+});
 
 const freePort = async () => {
   const srv = http.createServer().listen(0, '127.0.0.1');
@@ -57,7 +62,8 @@ async function tubs(opts: { drainMs?: number; publish?: () => Promise<void>; sta
   const modules = new ModuleHost({ stateDir: state, registry, drainMs: opts.drainMs, services: {
     'cdn-address': address, 'cdn-place': { port, host: '127.0.0.1', runtimeDir: opts.runtimeDir }, 'functions-image': async () => 'unused',
   } });
-  await modules.init(builtIn);
+  opened.push(modules);
+  await modules.init([cdnModule]);
   const deps = { modules } as HandlerDeps;
   const act = (id: string, input: object = {}, body?: Readable) => Promise.resolve(registry.get(id)!.run(input as never, { raw: () => body } as unknown as CallCtx, deps)) as Promise<any>;
   const put = (at: string, data: string | Buffer) => act('cdn.upload', { path: at }, Readable.from([Buffer.from(data)]));
@@ -71,7 +77,8 @@ describe('turning it off and on', () => {
     const { url } = await t.put('logo.txt', 'tubs');
     assert.equal(url, 'https://cdn.example.org/logo.txt');
     assert.equal(await (await t.get('logo.txt')).text(), 'tubs');
-    assert.equal(t.modules.list()[0]!.losing, '1 link');
+    const { about, losing, without } = t.modules.list()[0]!;
+    assert.deepEqual([about, losing, without], ['Public links for files, pages and small functions', '1 link', 'will stop working, even in apps, but you’ll keep your files.']);
 
     assert.equal((await t.modules.set('cdn', false)).state, 'off');
     await assert.rejects(t.get('logo.txt'), 'nothing listens');
@@ -246,7 +253,7 @@ it('a newer copy from another folder takes over while other actions answer', asy
   assert.equal((await t.get('a.txt')).headers.get('x-copy'), 'newer');
   assert.equal((await t.act('cdn.list')).items.length, 1);
   assert.ok(answered > 1);
-  await t.modules.replace('cdn', builtIn[0]!);
+  await t.modules.replace('cdn', cdnModule);
   await t.modules.close();
 });
 
@@ -283,8 +290,8 @@ it('the API and MCP say when it is off', async () => {
     await req('PUT', '/v1/access', { mode: 'full' });
 
     const off = await req('PUT', '/v1/modules/cdn', { on: false });
-    assert.deepEqual([off.status, await off.json()], [200, { id: 'cdn', title: 'CDN & Functions', on: false, state: 'off' }]);
-    assert.deepEqual(await (await req('GET', '/v1/modules')).json(), [{ id: 'cdn', title: 'CDN & Functions', on: false, state: 'off' }]);
+    assert.deepEqual([off.status, await off.json()], [200, { id: 'cdn', title: 'CDN & Functions', about: 'Public links for files, pages and small functions', on: false, state: 'off' }]);
+    assert.deepEqual(await (await req('GET', '/v1/modules')).json(), [{ id: 'cdn', title: 'CDN & Functions', about: 'Public links for files, pages and small functions', on: false, state: 'off' }]);
     assert.equal((await req('GET', '/v1/cdn')).status, 409);
     const { allowed, reason } = await listed();
     assert.equal(allowed, false);

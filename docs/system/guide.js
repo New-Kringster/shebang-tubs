@@ -58,7 +58,8 @@ for (const space of [4, 8, 12, 16, 24, 32]) {
 const original = { machine: { cpus: 24, memoryBytes: 24 * GiB }, cpus: 1.5, memory: GiB, memoryHigh: 768 * MiB, pids: 500 };
 const choice = (name, value, label, checked) => h('label', {class:'seg-opt'}, h('input', {type:'radio', name, value, checked}), label);
 for (const label of ['Off', 'Fair', 'Capped']) $('#mode').append(choice('mode', label, label, label === 'Capped'));
-const caps = capControls(original);
+const parts = capControls(original);
+const caps = h('div', {class:'limit-caps'}, parts.cpu, parts.memory, parts.more);
 const fair = h('div', {class:'seg', role:'group', 'aria-label':'Share'}, ['Low','Normal','High'].map(v => choice('share', v, v, v === 'Normal')));
 $('#fields').append(caps, fair);
 function updateMode() {
@@ -96,7 +97,7 @@ $('#save').onclick = () => {
     const hard = sizeBytes(val('memory'));
     const soft = sizeBytes(val('memoryHigh'));
     const reserved = sizeBytes(val('memoryLow'));
-    if (val('cpus') && !(+val('cpus') >= .05 && +val('cpus') <= 24)) return feedback('CPU must be between 0.05 and 24.', true);
+    if (val('cpus') && !(+val('cpus') > 0 && +val('cpus') <= 100)) return feedback('Set CPU above 0% and up to 100%.', true);
     if (['memory','memoryHigh','memoryLow'].some(k => val(k) && !Number.isFinite(sizeBytes(val(k))))) return feedback('Use a size like 512M or 2G.', true);
     if (hard < 32*MiB || soft < 32*MiB) return feedback('Memory limits start at 32M.', true);
     if (soft > hard || reserved > hard) return feedback('Soft and reserved limits must fit in memory.', true);
@@ -119,7 +120,6 @@ updateMode();
 
 const captions = {
   'settings-network': 'Keep the menu of pages on the left, and make it the first screen on phones. Give each section one card. Lead with what people come for, make the rest smaller, and fold away what is used once.',
-  'settings-alerts': 'Show how many alerts are enabled in each group. Open a group to change its switches or a recent alert to read the details.',
   'settings-snapshots': 'Show the schedule and the limits per tub side by side, so they read at a glance.',
   'settings-agents-setup': 'Keep connected agents visible. Open instructions and permissions only when someone starts setup.',
   overview: 'Start with pressure and the tubs that need attention. On wide screens, use the extra column for apps and mesh.',

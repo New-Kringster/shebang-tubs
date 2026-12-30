@@ -138,7 +138,7 @@ describe('over HTTP', () => {
     Object.assign(deps, {
       activity: { add: async (r: { summary: string; ok: boolean }) => { seen.push(r); return r; }, since: () => [] },
       store, auth, agents, settings, web: await WebAssets.load(webDir), downloads: new Downloads(),
-      github: { check: async () => undefined, status: () => github },
+      code: { account: { check: async () => undefined, status: () => github } },
       instance: { version: 'test', hostAddress: 'localhost', portRange: [20000, 20999] }, onboarding: { done: true, finish: async () => undefined },
     });
     server = http.createServer(createHandler(deps));

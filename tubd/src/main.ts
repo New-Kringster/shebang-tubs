@@ -35,7 +35,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clientAddress, createHandler, createUpgradeHandler } from './api.ts';
 import { Telemetry } from './telemetry.ts';
-import { TubAnalytics } from './analytics.ts';
+import { Visits } from './visits.ts';
 import { Auth } from './auth.ts';
 import { Downloads } from './downloads.ts';
 import { CloudflareConnect, DEFAULT_CLOUDFLARE_CLIENT, DEFAULT_OAUTH_RELAY } from './cloudflare-connect.ts';
@@ -57,16 +57,13 @@ import { Providers, SHERLOCK_ISSUER } from './providers.ts';
 import { BETA_NEEDED, ShebangServices } from './shebang-services.ts';
 import { Activity } from './activity.ts';
 import { AgentKeys } from './agents.ts';
-import { AgentSsh } from './ssh.ts';
 import { Summons } from './summon.ts';
 import { DEFAULT_MOBILE_CLIENT, Devices, SherlockTokens } from './devices.ts';
 import { InstanceSettings } from './instance.ts';
-import { DEFAULT_GITHUB_CLIENT, GitHub } from './github.ts';
+import { CodeHost } from './code-host.ts';
 import { Templates } from './templates.ts';
 import { SharedKeys } from './keys.ts';
-import { Registries } from './registries.ts';
-import { Alerts } from './alerts.ts';
-import { Offsite } from './offsite.ts';
+import { AlertDesk } from './alert-desk.ts';
 import { registry } from './actions/catalog/index.ts';
 import { ModuleHost } from './modules/host.ts';
 import { builtIn } from './modules/index.ts';
@@ -123,7 +120,7 @@ const dashboardLabel = labelEnv === 'off' || !inDocker ? undefined : instanceSet
 // In Docker the hostname is the container id, which `docker network connect` takes.
 const dashboard = dashboardLabel ? { label: dashboardLabel, container: os.hostname(), port: 7070 } : undefined;
 // tubs.dev is a Shebang service: the connected account determines whether apps share one hostname.
-// Traffic analytics (src/traffic.ts) says whether tubd's Caddy goes in front of the addresses; it is read once analytics has loaded.
+// Traffic analytics (src/modules/analytics/) says whether tubd's Caddy goes in front of the addresses, through src/visits.ts.
 let trafficOn = (): boolean => true;
 // Small subnets for tub networks (and tubd's own new ones), so Docker's 31-network pools never fill up.
 const subnets = inDocker || process.env.TUBD_SUBNETS ? new Subnets({ stateDir: path.join(dir, '.tubd'), docker: (args) => run('docker', args), range: process.env.TUBD_SUBNETS?.trim() || undefined }) : undefined;
@@ -144,15 +141,12 @@ const services = servicesEnv === 'off' ? undefined : new ShebangServices(path.jo
   clientName: `shebang tubs on ${hostAddress}`,
 });
 const icons = await IconLibrary.load();
-const ghEnv = process.env.TUBD_GITHUB_CLIENT_ID?.trim();
-const github = new GitHub(path.join(dir, '.tubd'), { clientId: ghEnv === 'off' ? '' : ghEnv || DEFAULT_GITHUB_CLIENT });
-await github.init();
+// The owner's GitHub account, while that feature is on.
+const code = new CodeHost({ following: () => store.following() });
 const activity = new Activity(path.join(dir, '.tubd'));
 await activity.init();
 const agents = new AgentKeys(path.join(dir, '.tubd'));
 await agents.init();
-const ssh = new AgentSsh(path.join(dir, '.tubd'));
-await ssh.init();
 // Phones with the shebang tubs app, and the mobile API they call (src/mobile-api.ts).
 const devices = new Devices(path.join(dir, '.tubd'));
 await devices.init();
@@ -167,8 +161,7 @@ const mobile = new MobileConnect({
   attach: () => edge.attachDashboard(),
   network: () => edge.network,
 });
-const alerts = new Alerts(path.join(dir, '.tubd'));
-const offsite = new Offsite(path.join(dir, '.tubd'));
+const alerts = new AlertDesk();
 const templates = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(dir, '.tubd'));
 // Without the other parts in this image, sites and the mesh run on those of the signed list.
 const build = await readBuild(root);
@@ -177,7 +170,7 @@ const parts = build && new SlimParts(build, new PartStore(path.join(dir, '.tubd'
 const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), holds, parts, id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) }) : undefined;
 const store = new TubStore({
   siteLoopback: process.env.TUBD_DESKTOP === '1' && process.env.TUBD_SITE_LOOPBACK === '1',
-  sitesBin: parts ?? process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), gatewayImage: parts && (() => parts.image('gateway')), alerts, agents, offsite, templates, holds, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
+  sitesBin: parts ?? process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), gatewayImage: parts && (() => parts.image('gateway')), alerts, agents, templates, holds, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, get github() { return code.account; }, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
 // The dashboard doesn't wait for a slow download: that goes on in the background.
 await parts?.start(20_000);
 await store.init();
@@ -217,45 +210,24 @@ void checks.sweep();
 
 // The proxies whose CF-Connecting-IP names the visitor: the tunnels' connectors and Mobile connect's.
 const trustedProxy = async () => [...(await edge.connectorAddresses()), ...[await mobile.address()].filter((a): a is string => !!a)];
-// Web analytics: /_shebang/ on every tub address comes here (edge.ts), and is counted here.
-const analytics = new TubAnalytics({
-  stateDir: store.stateDir,
+// Visits: /_shebang/ on every tub address comes here (edge.ts).
+const visits = new Visits({
   tubs: () => store.publicHostnames(),
   clientAddress: (req) => clientAddress(req, trustedProxy),
-  trafficLog: edge.trafficLog,
-  onTraffic: () => store.syncRoutes(),
+  log: edge.trafficLog,
+  reroute: () => store.syncRoutes(),
 });
-await analytics.init();
+trafficOn = () => visits.fronted;
 const telemetry = new Telemetry(store.stateDir, {
   allowed: () => !!services && !['off', 'false', '0'].includes(process.env.TUBD_TELEMETRY?.trim().toLowerCase() ?? ''),
   ready: () => onboarding.done,
-  metrics: () => analytics.telemetry(),
+  metrics: () => visits.telemetry(),
 });
 // Telemetry used to follow the services agreement unless the owner chose otherwise.
 await telemetry.init(onboarding.done ? consent.agreed : undefined);
-if (services) telemetry.start();
-trafficOn = () => analytics.traffic;
-// Caddy's log, counted every 10 seconds.
-setInterval(() => void analytics.ingest().catch((e: Error) => console.error(`traffic analytics: ${e.message}`)), 10_000).unref();
-setInterval(() => void analytics.tidy().catch((e: Error) => console.error(`analytics: ${e.message}`)), 10 * 60_000).unref();
-
-// Private registry logins, back in Docker's config (it lives in this container, which is made anew).
-const registries = new Registries(path.join(dir, '.tubd'), (args, input) => run('docker', args, { input }));
-await registries.apply().catch((e: Error) => console.error(`registry logins: ${e.message}`));
 
 const fleet = new Fleet(store.stateDir, instanceSettings.uuid);
 await fleet.init();
-// The features that start and stop on their own, with what they need from here (src/modules/).
-const cdnPort = inDocker ? 7072 : Number(process.env.TUBD_CDN_PORT || 7072);
-let addressesUp!: () => void;
-const cdnPlace = cdnAddress({ edge, publish: () => store.publishCdn(), ready: new Promise((ok) => { addressesUp = ok; }),
-  local: inDocker ? '' : 'http://127.0.0.1:' + cdnPort, fixed: process.env.TUBD_CDN_ORIGIN?.trim().replace(/\/+$/, '') });
-const modules = new ModuleHost({ stateDir: store.stateDir, registry, services: {
-  'cdn-address': cdnPlace,
-  'cdn-place': { port: cdnPort, host: inDocker ? '0.0.0.0' : '127.0.0.1', runtimeDir: inDocker ? store.stateDir : undefined },
-  'functions-image': () => ensureSitesImage(parts ?? process.env.TUBD_SITES_DIR ?? '/opt/sites'),
-} });
-await modules.init(builtIn);
 // Never forward a sign-in token to a custom services endpoint or from a different issuer.
 const remoteEnabled = process.env.TUBD_REMOTE_DASHBOARD === '1';
 const instanceSubject = () => remoteEnabled ? auth.fleetSubject : auth.shebangSub;
@@ -269,6 +241,33 @@ if (directory) directory.describe=async()=>{
 const relaySettings = inDocker ? new RelaySettings(store.stateDir, edge,
   () => consent.agreed && services?.connected && services.beta ? services : undefined, undefined, directory, id => consent.allows(id), { holds }) : undefined;
 store.relay = relaySettings;
+// The features that start and stop on their own, with what they need from here (src/modules/).
+const cdnPort = inDocker ? 7072 : Number(process.env.TUBD_CDN_PORT || 7072);
+let addressesUp!: () => void;
+const cdnPlace = cdnAddress({ edge, publish: () => store.publishCdn(), ready: new Promise((ok) => { addressesUp = ok; }),
+  local: inDocker ? '' : 'http://127.0.0.1:' + cdnPort, fixed: process.env.TUBD_CDN_ORIGIN?.trim().replace(/\/+$/, '') });
+const githubEnv = process.env.TUBD_GITHUB_CLIENT_ID?.trim();
+const modules = new ModuleHost({ stateDir: store.stateDir, registry, services: {
+  // The config that the docker and compose commands run from here read.
+  'docker-login': { run: (args: string[], input: string) => run('docker', args, { input }), config: path.join(process.env.DOCKER_CONFIG ?? path.join(os.homedir(), '.docker'), 'config.json') },
+  'alert-desk': alerts,
+  snapshots: store.shelf,
+  agents: agents.roster,
+  'code-host': code,
+  'github-app': { clientId: githubEnv === 'off' ? '' : githubEnv || undefined },
+  visits,
+  relay: relaySettings,
+  // This machine and the fleet's workers, to know them among the machines agents run on.
+  'tubs-places': () => [{ id: 'here', host: hostAddress }, ...fleet.status().workers.map(({ id, url }) => ({ id, host: new URL(url).hostname.replace(/^\[|\]$/g, '') }))],
+  'image-cleanup': { above: (percent: number) => instanceSettings.cleanAbove(percent) },
+  'cdn-address': cdnPlace,
+  'cdn-place': { port: cdnPort, host: inDocker ? '0.0.0.0' : '127.0.0.1', runtimeDir: inDocker ? store.stateDir : undefined },
+  'functions-image': () => ensureSitesImage(parts ?? process.env.TUBD_SITES_DIR ?? '/opt/sites'),
+} });
+await modules.init(builtIn);
+visits.ready();
+// Its first report counts what the features know.
+if (services) telemetry.start();
 if (directory) {
   const heartbeat = () => {
     if (relaySettings) relaySettings.heartbeat();
@@ -321,7 +320,6 @@ const handler = createHandler({
   relaySettings,
   modules,
   fleet,
-  registries,
   meshHead,
   store,
   auth,
@@ -330,15 +328,14 @@ const handler = createHandler({
   instance: { version, hostAddress, portRange: [lo, hi] },
   onboarding,
   trustedProxy,
-  analytics,
+  visits,
   telemetry,
   activity,
   shebang: new OwnerShebang(store.stateDir, { issuer: sherlockIssuer, embed: sherlockEmbed }),
   services,
   icons,
-  github,
+  code,
   agents,
-  ssh,
   summons: new Summons(),
   settings: instanceSettings,
   devices,
@@ -346,14 +343,16 @@ const handler = createHandler({
   widgets,
   checks,
   alerts,
-  offsite,
 });
 await store.syncDashboard().catch((e: Error) => console.error(`dashboard not published: ${e.message}`));
 // The CDN's address before the routes are set, or they would drop it for a moment.
 addressesUp();
 await cdnPlace.settled();
 await store.syncRoutes().catch((e: Error) => console.error(`routes not updated: ${e.message}`));
-await store.syncHooks().catch((e: Error) => console.error(`webhooks not updated: ${e.message}`));
+const syncHooks = () => store.syncHooks().catch((e: Error) => console.error(`webhooks not updated: ${e.message}`));
+await syncHooks();
+// GitHub turned on: the dashboard's address may have changed meanwhile, and pushes were missed.
+code.attached = () => void syncHooks().then(() => store.pollSources(Infinity)).catch((e: Error) => console.error(`GitHub check: ${e.message}`));
 // Mobile connect back up, when it is on.
 void store.startMobile().catch((e: Error) => console.error(`mobile connect: ${e.message}`));
 // Disks first: a tub's data/ must be its disk before anything uses it.
@@ -388,7 +387,7 @@ setTimeout(() => void store.scheduledSnapshots().catch(() => undefined), 60_000)
 store.metrics?.start();
 // Out-of-memory kills, as Docker reports them.
 store.startEvents();
-// Alerts: services down or unhealthy, and the disk, every minute.
+// Services down or unhealthy, and the disk, every minute.
 setInterval(() => void store.watch().catch((e: Error) => console.error(`alerts: ${e.message}`)), 60_000).unref();
 setInterval(() => void store.scheduledTasks().catch((e: Error) => console.error(`tasks: ${e.message}`)), 20_000).unref();
 

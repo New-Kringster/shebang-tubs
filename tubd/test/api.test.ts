@@ -18,6 +18,7 @@ import { Auth } from '../src/auth.ts';
 import { Downloads } from '../src/downloads.ts';
 import { AgentKeys } from '../src/agents.ts';
 import { InstanceSettings } from '../src/instance.ts';
+import type { ModuleHost } from '../src/modules/host.ts';
 import { TubError } from '../src/store.ts';
 import { WebAssets } from '../src/web.ts';
 import { DatabaseSync } from 'node:sqlite';
@@ -61,6 +62,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     clearDomain: async (name) => (calls.push(`private ${name}`), { name, createdAt: '', services: [] }),
     addAddress: async (name, label) => (calls.push(`address ${name} ${label}`), { name, createdAt: '', services: [], domain: `${name}.example.com`, publics: [{ service: 'app', port: 3000, addresses: [`${name}.example.com`, `${label}.example.com`] }] }),
     removeAddress: async (name, label) => (calls.push(`unaddress ${name} ${label}`), { name, createdAt: '', services: [], domain: `${name}.example.com` }),
+    moveAddress: async (name, label, to, service) => (calls.push(`move ${name} ${label} ${to} ${service ?? '-'}`), { from: { name, createdAt: '', services: [] }, to: { name: to, createdAt: '', services: [], domain: `${label}.example.com` } }),
     pauseAddress: async (name, label, paused) => (calls.push(`${paused ? 'pause' : 'resume'} ${name} ${label}`), { name, createdAt: '', services: [], ...(paused ? { paused: [`${label}.example.com`] } : {}) }),
     pauseTub: async (name, paused) => (calls.push(`${paused ? 'pause' : 'resume'} tub ${name}`), { name, createdAt: '', services: [] }),
     setRedirect: async (name) => ({ name, createdAt: '', services: [] }),
@@ -80,9 +82,6 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     files: async (name, rel) => ({ path: rel, entries: [{ name: 'compose.yaml', kind: 'file' as const, size: 3, editable: true }] }),
     file: async (name, rel) => ({ path: rel, size: 3, mtime: 'm1', text: 'a: 1', editable: true, lasts: 'update' as const }),
     env: async () => ({ vars: [], missing: [] }),
-    offsiteSync: async () => ({ copied: [] }),
-    offsiteList: async () => [],
-    offsitePull: async (_n, id) => ({ id, at: 'x', reason: 'manual' as const, bytes: 1 }),
     tasks: async () => ({ tasks: [], runs: [], zone: 'UTC' }),
     runTask: async (name, task, by) => (calls.push(`task ${name} ${task} ${by}`), { task, at: 'now', by: by ?? 'tubd', ok: true, exitCode: 0, ms: 1, output: 'done' }),
     setTask: async (name, task, on) => (calls.push(`task ${name} ${task} ${on ? 'on' : 'off'}`), { task, on }),
@@ -290,18 +289,14 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
       agents,
       settings,
       store,
-      registries: {
-        list: async () => [{ host: 'ghcr.io', username: 'braven', setAt: '' }],
-        set: async (host, username, password) => (calls.push(`registry ${host} ${username} ${password.length}`), { host, username, setAt: '' }),
-        remove: async (host) => (calls.push(`unregistry ${host}`), { removed: host }),
-      },
       auth,
       web: await WebAssets.load(webDir),
       downloads: new Downloads(),
       instance: { version: 'test', hostAddress: 'localhost', portRange: [20000, 20999] },
       onboarding: { get done() { return onboarded; }, finish: async () => void (onboarded = true) },
       icons: await IconLibrary.load(),
-      github: gh,
+      code: { account: gh },
+      modules: { list: () => [], off: () => undefined, call: async (_m: unknown, fn: (self: object) => unknown) => fn({ github: gh, following: 0 }) } as unknown as ModuleHost,
     });
     server = http.createServer(handler);
     const upgrade = createUpgradeHandler({ store, auth, agents, settings });
@@ -413,7 +408,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
   });
 
   it('the owner session works, and changes need the CSRF header', async () => {
-    assert.deepEqual(await (await req('GET', '/v1/session', { headers: owner(false) })).json(), { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, access: 'scoped' });
+    assert.deepEqual(await (await req('GET', '/v1/session', { headers: owner(false) })).json(), { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, access: 'scoped', modules: {} });
     assert.equal((await req('GET', '/v1/tubs', { headers: owner(false) })).status, 200, 'reads need no header');
     assert.equal((await req('POST', '/v1/tubs/notes/stop', { headers: owner(false) })).status, 403);
     assert.equal((await req('DELETE', '/v1/tubs/notes?confirm=notes', { headers: owner(false) })).status, 403);
@@ -598,6 +593,11 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal(r.status, 200);
     assert.deepEqual((await r.json()).paused, ['notes-v2.example.com']);
     assert.equal((await req('POST', '/v1/tubs/notes/addresses/notes-v2/resume', { headers: key() })).status, 200);
+    const moved = await req('POST', '/v1/tubs/notes/addresses/notes-v2/move', { body: { to: 'photos' }, headers: key() });
+    assert.equal(moved.status, 200);
+    assert.equal((await moved.json()).to.name, 'photos');
+    assert.equal(calls.at(-1), 'move notes notes-v2 photos -');
+    assert.equal((await req('POST', '/v1/tubs/notes/addresses/notes-v2/move', { body: {}, headers: key() })).status, 400, 'to is required');
     assert.ok(calls.includes('pause notes notes-v2') && calls.includes('resume notes notes-v2'));
     assert.equal((await req('POST', '/v1/tubs/notes/pause', { headers: key() })).status, 200);
     assert.equal((await req('POST', '/v1/tubs/notes/resume', { headers: key() })).status, 200);
@@ -826,17 +826,14 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await fetch(base + '/v1/hooks/deploy/notes', { headers: { authorization: 'Bearer tubh_good' } })).status, 401, 'only POST: a GET is an ordinary API call with a wrong key');
   });
 
-  it('redeploys, makes deploy hooks and keeps registry logins through the API', async () => {
+  it('redeploys and makes deploy hooks through the API', async () => {
     calls.splice(0);
     assert.equal((await req('POST', '/v1/tubs/notes/redeploy', { headers: key(), body: { noCache: true } })).status, 200);
     const hook = await req('POST', '/v1/tubs/notes/hook', { headers: key() });
     assert.equal(hook.status, 200);
     assert.equal(((await hook.json()) as { path: string }).path, '/v1/hooks/deploy/notes');
     assert.equal((await req('DELETE', '/v1/tubs/notes/hook', { headers: key() })).status, 200);
-    assert.deepEqual(((await (await req('GET', '/v1/registries', { headers: key() })).json()) as { registries: unknown[] }).registries, [{ host: 'ghcr.io', username: 'braven', setAt: '' }]);
-    assert.equal((await req('PUT', '/v1/registries', { headers: owner(), body: { host: 'ghcr.io', username: 'braven', password: 'ghp_secret' } })).status, 200);
-    assert.equal((await req('DELETE', '/v1/registries/ghcr.io', { headers: owner() })).status, 200);
-    assert.deepEqual(calls.splice(0), ['redeploy notes nocache', 'hook notes', 'unhook notes', 'registry ghcr.io braven 10', 'unregistry ghcr.io']);
+    assert.deepEqual(calls.splice(0), ['redeploy notes nocache', 'hook notes', 'unhook notes']);
   });
 
   it('takes GitHub pushes only when signed with the webhook secret, without a session or CSRF header', async () => {

@@ -8,7 +8,7 @@
 // action it can't do (`needs`), so it is never shown for the rest.
 import { allowed, type Caller } from './access.ts';
 import { registry } from './actions/catalog/index.ts';
-import { sensitiveFor } from './actions/registry.ts';
+import { sensitiveFor, type CallCtx } from './actions/registry.ts';
 import type { HandlerDeps } from './api.ts';
 import { TubError } from './errors.ts';
 
@@ -29,6 +29,11 @@ export interface Card {
 
 const CREDENTIALS = 'it needs credentials only the owner has';
 
+/** What a read answers, or undefined when it doesn't: the feature it belongs to may be off. */
+async function ask<T>(id: string, d: HandlerDeps): Promise<T | undefined> {
+  try { return await registry.get(id)!.run({}, {} as CallCtx, d) as T; } catch { return undefined; }
+}
+
 export const CARDS: Record<string, Card> = {
   // --- the instance's Settings
   profile: { title: 'Name and icon', about: 'name the instance and pick its icon', does: ['instance.set', 'instance.icon.set'] },
@@ -38,8 +43,8 @@ export const CARDS: Record<string, Card> = {
     title: 'GitHub', about: 'connect GitHub, or connect it again after it signed out', does: ['github.connect', 'github.disconnect'],
     person: 'the owner approves it on GitHub',
     settled: async (d) => {
-      await d.github?.check();
-      const s = d.github?.status();
+      await d.code?.account?.check();
+      const s = d.code?.account?.status();
       return !!s?.connected && !s.refused;
     },
   },
@@ -65,12 +70,12 @@ export const CARDS: Record<string, Card> = {
   snapshots: { title: 'Snapshots', about: 'how often snapshots are taken and how many stay', does: ['snapshots.defaults.set'] },
   offsite: {
     title: 'Off-site copies', about: 'the bucket snapshots are copied to', does: ['offsite.set'], person: CREDENTIALS,
-    settled: async (d) => { const o = await d.offsite?.get(); return !!o?.on && o.secretAccessKey; },
+    settled: async (d) => { const o = await ask<{ on: boolean; secretAccessKey: boolean }>('offsite.get', d); return !!o?.on && o.secretAccessKey; },
   },
   disks: { title: 'Disks', about: 'space on the machine and old images', does: ['images.prune', 'instance.set'] },
   // --- one tub's settings
   'tub-general': { tub: true, title: 'General', about: 'a tub\'s icon and folder, export and delete', does: ['tub.icon.set', 'tub.organize', 'tub.export', 'tub.delete'] },
-  'tub-addresses': { tub: true, title: 'Addresses', about: 'where a tub answers', does: ['tub.address.add', 'tub.address.remove', 'tub.address.pause', 'tub.address.resume', 'tub.external.add', 'tub.external.remove', 'tub.mesh.set'] },
+  'tub-addresses': { tub: true, title: 'Addresses', about: 'where a tub answers', does: ['tub.address.add', 'tub.address.move', 'tub.address.remove', 'tub.address.pause', 'tub.address.resume', 'tub.external.add', 'tub.external.remove', 'tub.mesh.set'] },
   'tub-environment': {
     tub: true, title: 'Environment', about: 'a tub\'s settings and secrets', does: ['tub.env.set'], person: 'only the owner has the missing values',
     settled: async (d, tub) => !(await d.store.env(tub, {})).missing.length,

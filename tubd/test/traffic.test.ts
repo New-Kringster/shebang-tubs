@@ -6,8 +6,8 @@ import { appendFile, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { TubAnalytics } from '../src/analytics.ts';
-import { botName, LogTail, parseAccessLine, percentile, TrafficStore, type Hit } from '../src/traffic.ts';
+import { TubAnalytics } from '../src/modules/analytics/analytics.ts';
+import { botName, LogTail, parseAccessLine, percentile, TrafficStore, type Hit } from '../src/modules/analytics/traffic.ts';
 
 // A real line from caddy:2.10, in front of a tub, through a tunnel (CF-Connecting-IP and CF-IPCountry set).
 const REAL = "{\"level\":\"info\",\"ts\":1796655432.9456725,\"logger\":\"http.log.access.front\",\"msg\":\"handled request\",\"request\":{\"remote_ip\":\"192.168.176.4\",\"remote_port\":\"58982\",\"client_ip\":\"203.0.113.9\",\"proto\":\"HTTP/1.1\",\"method\":\"GET\",\"host\":\"notes.example.com\",\"uri\":\"/?x=1\",\"headers\":{\"Cookie\":[\"REDACTED\"],\"User-Agent\":[\"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Safari/605.1.15\"],\"Accept\":[\"*/*\"],\"Cf-Connecting-Ip\":[\"203.0.113.9\"],\"Cf-Ipcountry\":[\"SG\"],\"X-Forwarded-Proto\":[\"https\"],\"Referer\":[\"https://news.ycombinator.com/\"]}},\"bytes_read\":0,\"user_id\":\"\",\"duration\":0.001727247,\"size\":896,\"status\":200,\"resp_headers\":{\"Server\":[\"nginx/1.31.5\"],\"Date\":[\"Mon, 07 Dec 2026 14:57:12 GMT\"],\"Content-Type\":[\"text/html\"],\"Via\":[\"1.1 Caddy\"],\"Content-Length\":[\"896\"],\"Last-Modified\":[\"Wed, 02 Sep 2026 17:23:39 GMT\"],\"Etag\":[\"\\\"6a985b9b-380\\\"\"],\"Accept-Ranges\":[\"bytes\"]}}";
@@ -164,7 +164,7 @@ test('a tub\'s report: the tag where its pages carry it, the requests where they
     const log = path.join(dir, 'access.log');
     let synced = 0;
     const a = new TubAnalytics({
-      stateDir: dir,
+      path: (n) => path.join(dir, n),
       memory: true,
       tubs: async () => [{ name: 'notes', hostnames: ['notes.example.com'] }, { name: 'api', hostnames: ['api.example.com'] }],
       clientAddress: async () => '203.0.113.9',
@@ -224,7 +224,7 @@ test('turning one tub on where nothing is counted starts no other, and tubs Sheb
     let synced = 0;
     const make = async () => {
       const a = new TubAnalytics({
-        stateDir: dir, memory: true, clientAddress: async () => '203.0.113.9', trafficLog: path.join(dir, 'access.log'), onTraffic: async () => void synced++,
+        path: (n) => path.join(dir, n), memory: true, clientAddress: async () => '203.0.113.9', trafficLog: path.join(dir, 'access.log'), onTraffic: async () => void synced++,
         tubs: async () => ['notes', 'api', 'wiki'].map((name) => ({ name, hostnames: [`${name}.example.com`] })),
       });
       await a.init();
@@ -261,7 +261,7 @@ test('totals since counting began outlive the 90 days of detail and the tubs the
     let names = ['notes', 'api'];
     const make = async () => {
       const a = new TubAnalytics({
-        stateDir: dir, clientAddress: async () => '203.0.113.9', trafficLog: log,
+        path: (n) => path.join(dir, n), clientAddress: async () => '203.0.113.9', trafficLog: log,
         tubs: async () => names.map((name) => ({ name, hostnames: [`${name}.example.com`] })),
       });
       await a.init();
@@ -306,7 +306,7 @@ test('totals take a day\'s visitors from the tag where the tub carries it, and s
   try {
     const log = path.join(dir, 'access.log');
     const a = new TubAnalytics({
-      stateDir: dir, memory: true, clientAddress: async () => '203.0.113.9', trafficLog: log,
+      path: (n) => path.join(dir, n), memory: true, clientAddress: async () => '203.0.113.9', trafficLog: log,
       tubs: async () => [{ name: 'notes', hostnames: ['notes.example.com'] }],
     });
     await a.init();

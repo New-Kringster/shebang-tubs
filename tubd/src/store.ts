@@ -48,11 +48,11 @@ import { DEFAULT_HEAD_DEVICES, MAX_HEAD_DEVICES, DEFAULT_HEAD_PORT, checkJoinCod
 import type { MeshHeadChoice } from './instance.ts';
 import type { ServicesConsent } from './consent.ts';
 import type { Activity } from './activity.ts';
-import { checkRepoName, type GitHub, type Pull } from './github.ts';
+import { checkRepoName, type CodeAccount, type Pull } from './code-host.ts';
 import { editEnv, envView, parseEnv, type EnvView } from './env.ts';
 import { AGENT_MS, askedKeys, buildsWith, missingKeys, openSteps, readAnswer, setupOf, wants, type SetupRecord, type SetupStep } from './setup.ts';
 import type { SharedKeys, SharedKeyView } from './keys.ts';
-import type { Offsite, OffsiteCopy } from './offsite.ts';
+import type { SnapshotShelf } from './snapshot-shelf.ts';
 import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun } from './tasks.ts';
 import { branchPreviewName, checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
@@ -63,7 +63,7 @@ import { Restarts, unnamed, type Reach, type RestartsView } from './parts/restar
 import { runsShared, SharedSites, SiteCompose, SITE_COMPOSE_MARK } from './shared-sites.ts';
 import { Builders } from './builder.ts';
 import type { Templates } from './templates.ts';
-import type { Alerts } from './alerts.ts';
+import type { AlertDesk, AlertLimits } from './alert-desk.ts';
 import { statfs } from 'node:fs/promises';
 import { History, leftOutNotes, type LeftOut, type Version } from './history.ts';
 import { spawn } from 'node:child_process';
@@ -89,10 +89,8 @@ export interface StoreConfig {
   sharedSites?: SharedSites;
   /** The app templates catalogue. */
   templates?: Templates;
-  /** Off-site copies of snapshots, to S3-compatible storage. */
-  offsite?: Offsite;
-  /** Where alerts go: the phone's feed and the owner's webhooks. */
-  alerts?: Pick<Alerts, 'emit' | 'resolve' | 'isOpen' | 'get'>;
+  /** Where it reports what needs a look (src/alert-desk.ts). */
+  alerts?: Pick<AlertDesk, 'emit' | 'resolve' | 'isOpen' | 'limits'>;
   /** The BuildKit builder for Railpack plans (default one named <prefix>builder, made when first needed). */
   builders?: Pick<Builders, 'forFrontends'>;
   /** Host name or address used in tub URLs until a tub has a domain. */
@@ -110,8 +108,8 @@ export interface StoreConfig {
   icons?: IconLibrary;
   /** Whether the owner agreed to Shebang services (Sherlock, MQTT, TURN). */
   consent?: ServicesConsent;
-  /** The owner's GitHub account, for tubs that follow a repository. */
-  github?: GitHub;
+  /** The owner's GitHub account, for tubs that follow a repository; none while the GitHub feature is off. */
+  readonly github?: CodeAccount;
   /** Agent keys: their expiry dates, for expiry.soon. */
   agents?: Pick<AgentKeys, 'list'>;
   /** Receipts for what tubd does by itself: deploys GitHub set off, scheduled snapshots. */
@@ -345,6 +343,8 @@ export interface TubInfo {
   port?: number;
   /** On the LAN, through the port tubd assigned. */
   url?: string;
+  /** The tub that this one is a preview of. */
+  previewOf?: string;
   domain?: string;
   /** https://<domain>, when the tub has a public address. */
   publicUrl?: string;
@@ -709,7 +709,8 @@ export class TubStore {
   /** The last minute the schedule was checked for, so a late tick runs what it missed once. */
   private tasksTick?: number;
   /** Off-site copies, one after another. */
-  private offsiteQueue: Promise<void> = Promise.resolve();
+  /** Who is told about each new snapshot. */
+  private readonly takers = new Set<(tub: string, id: string) => void>();
   private readonly builders: Pick<Builders, 'forFrontends'>;
   /** Tags and groups, apart from state.json. */
   private readonly organizer: Organizer;
@@ -3131,6 +3132,7 @@ export class TubStore {
       domain: rec.domain,
       publicUrl: rec.domain ? `https://${rec.domain}` : undefined,
       ...(site ? { site } : {}),
+      ...(rec.preview ? { previewOf: rec.preview.of } : {}),
       ...(!rec.maintenance && !rec.gate && rec.domain && !rec.paused?.includes(rec.domain) && this.fleetAddress
         ? { leaderUrl: this.fleetAddress(name, rec.createdAt, rec.domain) } : {}),
       ...(publics.length ? { publics } : {}),
@@ -3924,82 +3926,35 @@ export class TubStore {
       }
       const code = rec.version ?? (await this.history.head(name));
       const { snapshot } = await this.snapshots.take(name, dir, { ...opts, ...(code ? { code } : {}), exclude: meta.export.exclude, ...this.snapshotDisk(rec) });
-      this.copyOffsite(name, snapshot.id);
+      for (const tell of this.takers) tell(name, snapshot.id);
       return snapshot;
     } finally {
       if (paused.length) await compose.start(paused);
     }
   }
 
-  /** Copies a snapshot off-site in the background, one at a time; a failure alerts. */
-  private copyOffsite(name: string, id: string): void {
-    const off = this.cfg.offsite;
-    if (!off) return;
-    this.offsiteQueue = this.offsiteQueue.then(async () => {
-      if (!(await off.on())) return;
-      try {
-        await off.upload(name, id, await this.snapshots.downloadOf(name, id));
-        await this.snapshots.mark(name, id, { offsite: new Date().toISOString() }).catch(() => undefined);
-        void this.cfg.alerts?.resolve('offsite.failed', { title: 'Snapshots are being copied off-site again' });
-      } catch (err) {
-        console.error(`${name}: snapshot ${id} not copied off-site: ${(err as Error).message}`);
-        void this.cfg.alerts?.emit('offsite.failed', { tub: name, title: `A snapshot of ${name} could not be copied off-site`, detail: (err as Error).message, key: 'offsite.failed' });
-      }
-    });
-  }
-
-  /** Waits until the off-site copies started so far are done (for tests and offsite.sync). */
-  offsiteIdle(): Promise<void> {
-    return this.offsiteQueue;
-  }
-
-  /**
-   * Copies each tub's snapshots that are not off-site yet (after switching
-   * it on, or after the storage was away), newest first, and waits. Only the
-   * newest `keep` per tub count: the bucket keeps no more than that.
-   */
-  async offsiteSync(): Promise<{ copied: string[] }> {
-    if (!this.cfg.offsite || !(await this.cfg.offsite.on())) throw new TubError(409, 'switch off-site copies on first (offsite.set)');
-    const state = await this.state.read();
-    // Only the newest `keep` per tub: an older one would be let go as soon as it arrived.
-    const { keep } = await this.cfg.offsite.get();
-    const copied: string[] = [];
-    for (const name of Object.keys(state.tubs)) {
-      for (const s of (await this.snapshots.list(name)).slice(0, keep)) {
-        if (s.offsite) continue;
-        this.copyOffsite(name, s.id);
-        copied.push(`${name}/${s.id}`);
-      }
-    }
-    await this.offsiteIdle();
-    const left = [];
-    for (const c of copied) {
-      const [n, id] = c.split('/') as [string, string];
-      if (!(await this.snapshots.get(n, id).catch(() => undefined))?.offsite) left.push(c);
-    }
-    if (left.length) throw new TubError(502, `${left.length} of ${copied.length} were not copied: see offsite.get for the last error`);
-    return { copied };
-  }
-
-  /** The off-site copies of a tub's snapshots (or every tub's), newest first. */
-  async offsiteList(name?: string): Promise<OffsiteCopy[]> {
-    if (!this.cfg.offsite) throw new TubError(501, 'this tubd has no off-site storage');
-    return this.cfg.offsite.list(name);
-  }
-
-  /** Fetches an off-site copy back as one of the tub's snapshots, to restore as usual. */
-  offsitePull(name: string, id: string, by?: string): Promise<Snapshot> {
-    const off = this.cfg.offsite;
-    if (!off) return Promise.reject(new TubError(501, 'this tubd has no off-site storage'));
-    return this.busy(name, 'fetching a snapshot', async () => {
-      await this.known(name);
-      const have = await this.snapshots.get(name, id).catch(() => undefined);
+  /** The snapshots, for whoever keeps copies of them elsewhere. */
+  readonly shelf: SnapshotShelf = {
+    onTaken: (fn) => {
+      this.takers.add(fn);
+      return () => void this.takers.delete(fn);
+    },
+    tubs: async () => Object.keys((await this.state.read()).tubs),
+    list: (tub) => this.snapshots.list(tub),
+    file: (tub, id) => this.snapshots.downloadOf(tub, id),
+    copied: (tub, id, at) => this.snapshots.mark(tub, id, { offsite: at }),
+    takeIn: (tub, id, fetch, by) => this.busy(tub, 'fetching a snapshot', async () => {
+      await this.known(tub);
+      const have = await this.snapshots.get(tub, id).catch((err: unknown) => {
+        // Not there is why it is fetched. Anything else is no id, and the file below is named after it.
+        if (!(err instanceof TubError && err.status === 404)) throw err;
+      });
       if (have) return have;
-      const tmp = path.join(this.stateDir, 'staging', `pull-${name}-${id}.zip`);
+      const tmp = path.join(this.stateDir, 'staging', `pull-${tub}-${id}.zip`);
       try {
-        await off.download(name, id, tmp);
+        await fetch(tmp);
         const at = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z/.exec(id);
-        return await this.snapshots.adopt(name, id, tmp, {
+        return await this.snapshots.adopt(tub, id, tmp, {
           at: at ? `${at[1]}-${at[2]}-${at[3]}T${at[4]}:${at[5]}:${at[6]}.${at[7]}Z` : new Date().toISOString(),
           reason: 'manual',
           ...(by ? { by } : {}),
@@ -4009,8 +3964,8 @@ export class TubStore {
       } finally {
         await rm(tmp, { force: true });
       }
-    });
-  }
+    }),
+  };
 
   /**
    * Puts a snapshot's data back (data/, restore/ and .env); with `code`, the
@@ -4338,9 +4293,9 @@ export class TubStore {
 
   // --- GitHub ---------------------------------------------------------------
 
-  private github(): GitHub {
+  private github(): CodeAccount {
     const gh = this.cfg.github;
-    if (!gh) throw new TubError(501, 'this tubd was started without GitHub support');
+    if (!gh) throw new TubError(409, 'GitHub is off. Turn it on in Settings.');
     if (!gh.connected) throw new TubError(409, 'connect GitHub first (Settings > GitHub)');
     return gh;
   }
@@ -4639,6 +4594,11 @@ export class TubStore {
     return commit;
   }
 
+  /** How many tubs follow a GitHub repository. */
+  async following(): Promise<number> {
+    return Object.values((await this.state.read()).tubs).filter((t) => t.source).length;
+  }
+
   /** Checks the tubs that follow GitHub and are due a look. Run every few seconds; each tub is asked at most every minute. */
   async pollSources(now = Date.now()): Promise<void> {
     if (!this.cfg.github?.connected) return;
@@ -4670,15 +4630,23 @@ export class TubStore {
     }
   }
 
+  /** Run every minute: looks for what to alert about while someone listens, and tidies up either way. */
+  async watch(): Promise<void> {
+    void this.departures.sweep();
+    const { alerts } = this.cfg;
+    if (!alerts) return;
+    const limits = await alerts.limits();
+    if (limits) await this.watchTubs(alerts, limits);
+    await this.watchRest(alerts);
+  }
+
   /**
    * Looks at every tub and the disk, for alerts: a service restarting,
    * unhealthy, or stopped with an error while the rest of its tub runs; and
-   * the disk above the alert threshold. Run every minute. A tub tubd is busy
-   * with, or that is stopped altogether, is left alone.
+   * the disk above the alert threshold. A tub tubd is busy with, or that is
+   * stopped altogether, is left alone.
    */
-  async watch(): Promise<void> {
-    const alerts = this.cfg.alerts;
-    if (!alerts) return;
+  private async watchTubs(alerts: NonNullable<StoreConfig['alerts']>, { diskPercent: limit }: AlertLimits): Promise<void> {
     const state = await this.state.read();
     for (const [name, rec] of Object.entries(state.tubs)) {
       if (this.activity.has(name)) continue;
@@ -4702,14 +4670,16 @@ export class TubStore {
     try {
       const fs = await statfs(this.tubsDir);
       const used = Math.round(100 * (1 - fs.bavail / fs.blocks));
-      const limit = (await alerts.get({ limit: 0 })).settings.diskPercent;
       if (used >= limit) await alerts.emit('disk.full', { title: `The disk is ${used} % full`, detail: `Tubs live in ${this.tubsDir}. Free space: delete old snapshots, prune images (POST /v1/images/prune), or move data.`, key: 'disk.full' });
       else if (alerts.isOpen('disk.full') && used < limit - 2) await alerts.resolve('disk.full', { title: `The disk is back under ${limit} % (${used} %)`, key: 'disk.full' });
     } catch {
       // statfs unsupported: no disk alerts
     }
-    void this.departures.sweep();
     await this.watchNetworks(alerts).catch((e: Error) => console.error(`tub networks: ${e.message}`));
+  }
+
+  /** The checks of src/watch.ts. */
+  private async watchRest(alerts: NonNullable<StoreConfig['alerts']>): Promise<void> {
     this.watcher ??= new Watcher({
       alerts,
       tubs: async () => {
@@ -4741,6 +4711,7 @@ export class TubStore {
         const fs = await statfs(this.tubsDir).catch(() => undefined);
         return fs && fs.blocks > 0 ? 100 * (1 - fs.bavail / fs.blocks) : undefined;
       },
+      cleanAbove: () => this.cfg.instance?.cleaningAbove,
       prune: () => this.pruneImages(),
     });
     await this.watcher.tick();
@@ -5201,7 +5172,7 @@ export class TubStore {
   }
 
   /** Branches GitHub was last asked for, by repository and followed branch. */
-  private readonly waitingBranches = new Map<string, { at: number; list: ReturnType<GitHub['waiting']> }>();
+  private readonly waitingBranches = new Map<string, { at: number; list: ReturnType<CodeAccount['waiting']> }>();
 
   /** The branches with commits the followed one lacks and no preview, the last changed first. GitHub is asked at most once a minute. */
   async branches(name: string): Promise<{ branches: { name: string; sha: string; at: string; subject: string; color: number }[] }> {
@@ -5893,24 +5864,103 @@ export class TubStore {
       const dir = this.tubDir(name);
       const meta = await readMeta(dir);
       await edge.removeRecord(name, hostname);
-      if (rec.domain === hostname) {
-        // The main service's next address (one that names no service) takes over.
-        const next = rec.addresses?.find((a) => !a.service);
-        if (next) rec.domain = next.host;
-        else delete rec.domain;
-        rec.addresses = rec.addresses?.filter((a) => a !== next);
-      } else {
-        rec.addresses = rec.addresses?.filter((a) => a.host !== hostname);
-      }
-      if (!rec.addresses?.length) delete rec.addresses;
-      rec.paused = rec.paused?.filter((h) => h !== hostname);
-      if (!rec.paused?.length) delete rec.paused;
+      this.dropAddress(rec, hostname);
       await edge.setRoutes(await this.routes(state));
       await this.trySyncAuth(name, dir, meta, rec);
       await this.state.write(state);
       await this.writeOverride(name, dir, meta, rec);
       await this.compose(name, dir, rec).up();
       return this.info(name, state);
+    });
+  }
+
+  /** Takes an address out of the record. The main service's next one (one that names no service) becomes the main address. */
+  private dropAddress(rec: TubRecord, hostname: string): void {
+    const next = rec.domain === hostname ? rec.addresses?.find((a) => !a.service) : undefined;
+    if (next) rec.domain = next.host;
+    else if (rec.domain === hostname) delete rec.domain;
+    rec.addresses = rec.addresses?.filter((a) => a !== next && a.host !== hostname);
+    if (!rec.addresses?.length) delete rec.addresses;
+    rec.paused = rec.paused?.filter((h) => h !== hostname);
+    if (!rec.paused?.length) delete rec.paused;
+  }
+
+  /**
+   * Makes one address (by hostname or label) open another tub, or another
+   * public service of the same one. `service` defaults to the main one. Its
+   * DNS record stays, and so does a pause: the other tub is made ready, then
+   * the routes change once, so visitors never find nothing there. A stopped
+   * tub stays stopped. When any of it fails, all of it is put back.
+   */
+  moveAddress(name: string, label: string, to: string, service?: string): Promise<{ from: TubInfo; to: TubInfo }> {
+    const what = 'moving an address';
+    if (to !== name) this.activity.set(to, what);
+    return this.busy(name, what, async () => {
+      const state = await this.known(name);
+      await this.known(to);
+      const hostname = hostnamesOf(state.tubs[name]).find((h) => h === label || h.split('.')[0] === label);
+      if (!hostname) throw new TubError(404, `${name} has no address ${label}`);
+      const names = [...new Set([to, name])];
+      for (const n of names) if (state.tubs[n]!.preview) throw new TubError(409, `${n} is a preview: its address comes and goes with it`);
+      const metas = new Map<string, TubMeta>();
+      for (const n of names) metas.set(n, await readMeta(this.tubDir(n)));
+      const { public: main, publics } = metas.get(to)!;
+      if (!main) throw new TubError(400, `${to} has no public service (public in tub.yaml)`);
+      const svc = service || main.service;
+      if (!publics.some((p) => p.service === svc)) throw new TubError(400, `${svc} is not a public service of ${to} (public in tub.yaml lists ${publics.map((p) => p.service).join(', ')})`);
+      const infos = async () => ({ from: await this.info(name, state), to: await this.info(to, state) });
+      if (to === name && addressesOf(state.tubs[to], main.service).some((a) => a.host === hostname && a.service === svc)) return infos();
+      this.checkRules(to, state.tubs[to]!, hostname);
+      const edge = this.requireEdge();
+      const running = new Set<string>();
+      for (const n of names) {
+        const services = await this.compose(n, this.tubDir(n), state.tubs[n]).ps().catch(() => []);
+        // Its containers are frozen as they are, so it could not join the network that visitors come from.
+        if (n === to && services.some((s) => s.state === 'paused')) throw new TubError(409, `${to} is paused: resume it first`);
+        if (services.some((s) => s.state === 'running' || s.state === 'restarting')) running.add(n);
+      }
+      /** Writes what tubd adds to the tub's Compose files, and has the tub take it on if it runs. */
+      const refit = async (n: string) => {
+        await this.writeOverride(n, this.tubDir(n), metas.get(n)!, state.tubs[n]!);
+        if (running.has(n)) await this.compose(n, this.tubDir(n), state.tubs[n]).up();
+      };
+
+      const before = names.map((n) => [n, structuredClone(state.tubs[n]!)] as const);
+      const envs: (() => Promise<void>)[] = [];
+      for (const n of names) envs.push(await this.keepEnv(this.tubDir(n)));
+      const dest = state.tubs[to]!;
+      const paused = state.tubs[name]!.paused?.includes(hostname);
+      this.dropAddress(state.tubs[name]!, hostname);
+      if (svc === main.service && !dest.domain) dest.domain = hostname;
+      else dest.addresses = [...(dest.addresses ?? []), svc === main.service ? { host: hostname } : { host: hostname, service: svc }];
+      if (paused) dest.paused = [...(dest.paused ?? []), hostname];
+      let handed = false;
+      try {
+        await this.syncAuth(to, this.tubDir(to), metas.get(to)!, dest);
+        await refit(to);
+        await edge.setRoutes(await this.routes(state));
+        if (to !== name) {
+          await edge.handRecord(name, to, hostname);
+          handed = true;
+          await this.trySyncAuth(name, this.tubDir(name), metas.get(name)!, state.tubs[name]!);
+          await refit(name);
+        }
+        await this.state.write(state);
+      } catch (err) {
+        for (const [n, rec] of before) state.tubs[n] = rec;
+        const undo = (what: string, p: Promise<unknown>) => p.catch((e: Error) => console.error(`${hostname}: could not put ${what} back: ${e.message}`));
+        for (const back of envs) await undo('the sign-in values', back());
+        if (handed) await undo('its DNS record', edge.handRecord(to, name, hostname));
+        // The first tub is back on the network before visitors are sent there again.
+        for (const n of [...names].reverse()) {
+          await undo(n, refit(n));
+          if (n === name) await undo('the routes', this.routes(state).then((r) => edge.setRoutes(r)));
+        }
+        throw err;
+      }
+      return infos();
+    }).finally(() => {
+      if (to !== name && this.activity.get(to) === what) this.activity.delete(to);
     });
   }
 

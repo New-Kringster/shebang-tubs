@@ -314,14 +314,15 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    of every tunnel and tubs.dev address (Braven picked "Caddy in front of
    all"), logs each request as JSON to `.tubd/caddy/logs/access.log`, and
    tubd counts the new lines every 10 seconds into `.tubd/traffic.db`
-   (src/traffic.ts): requests, pages served, visitors, data, status codes,
+   (src/modules/analytics/): requests, pages served, visitors, data, status codes,
    p50/p95/p99 response times, paths, referrers, countries (from
    CF-IPCountry), devices, and bots with AI agents marked. Hourly, kept 90
    days like the tag's events. A tub's report takes its visitor figures from
    the tag when the tag has pageviews in the range, else from the requests;
    the requests' own figures show either way. No addresses are kept: a
    visitor is a hash with the day's salt, as with the tag. The API can
-   turn traffic analytics off (the addresses then go to the tubs straight);
+   turn traffic analytics off (the addresses then go to the tubs straight,
+   and Caddy serves them for ten more seconds, until the connectors know);
    if Caddy can't start they do too. Direct addresses were already served by
    the same Caddy and are counted as well; addresses on the owner's own
    proxy (NPM, Caddy, Traefik) are not. Not done: Coolify's per-path p95,
@@ -1160,6 +1161,12 @@ commit tubd last saw, so nobody's push is overwritten. Following an empty
 branch (a new repository) publishes the tub's current version to it first;
 agents can create private repositories through the API.
 
+The account is a feature that can be turned off (`src/modules/github/`): it
+puts the account in `src/code-host.ts` while it runs, and `store.ts` follows
+repositories with whatever is there. Off, tubs keep running what they have
+and the account stays saved; turned on, every tub that follows a repository
+is checked at once, since pushes may have been missed.
+
 Connect GitHub opens one popup: the code, copied, for three seconds, then
 GitHub's page in a window of its own, then it closes once tubd hears the
 approval. Browsers only open a window soon after a press, so when one refuses,
@@ -1249,6 +1256,24 @@ Disconnecting one domain removes its addresses (a tub's main address moves
 to its next remaining one) and then its tunnel; disconnecting the last is
 turning public addresses off. The dashboard trusts CF-Connecting-IP from
 every connector's address.
+
+### Moving an address to another tub
+
+`POST /v1/tubs/:name/addresses/:label/move {to, service?}` makes an address
+open another tub, or another public service of the same one (`moveAddress` in
+`store.ts`). The other tub joins the edge network and learns its address first,
+then every route is written once, so visitors go from one app to the other and
+never find nothing. The DNS record stays the same record: only its comment,
+which says whose it is, changes in place (`Edge.handRecord`). The first tub
+learns last that the address is gone, and leaves the edge network if that was
+its only one.
+
+What belongs to the address moves with it: a pause does. What belongs to the
+tub stays: its password, its maintenance page, and a redirect between `@` and
+`www`, which ends when one of the two leaves. A stopped tub stays stopped and
+answers once it starts. When any step fails, both tubs, the routes, the record
+and the sign-in values are put back. A preview's address can't be moved, nor
+can one be moved to a preview or to a tub that is paused.
 
 ### Switching a tunnel off
 
@@ -1491,7 +1516,7 @@ House rules and the API key. The list replaced a map with one agent picked at a
 time, which was hard to follow; an agent's switches are now in its popup. It
 joins what several lists know of a machine into one row
 (`oneEach` in `web/machines.js`): the machines agents run on, this instance,
-its workers, the members of its direct fleet and the account's instances. Network holds the mesh and its map. Sharing holds what friends use. It is
+its workers, the members of its direct fleet and the account's instances. Network holds the mesh and its map. Sharing holds what friends use; it is a feature that can be turned off (`src/modules/sharing/`), which shuts friends out and keeps every share. It is
 built from the same sections as Settings (`settingsSections` with `fleet`),
 with tabs in place of the menu (`tabs` in `settingsPages`). The old addresses
 of its sections forward there (`FLEET_NAMES` in `route`). Desktop answers
@@ -2541,6 +2566,9 @@ tubs together.
   then Connect Cloudflare turns it back on by itself once the (stand-in)
   login hands over a certificate, and a tub published after that is
   reachable. 2026-11-16: PASS, and again for 0.5.0 and 0.6.0.
+- `node tubd/test/visits-docker.ts`: a visitor asks for a page again and again
+  while counting is turned off and on, going where the tunnel's routes say
+  and hearing of new ones a second late: no visit may fail.
 - `node tubd/test/auth-docker.ts`: sign-in against real Docker with the
   in-memory providers: deploys notes with `auth: sherlock` (credentials in
   `.env`, the tub's own secrets kept, a warning that compose.yaml ignores

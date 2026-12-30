@@ -2,8 +2,9 @@
 // memory pressure that lasts, scheduled snapshots that stopped, public
 // addresses that went down, keys about to expire, and a disk filling with
 // old images. Each problem alerts once when it starts and says so when it is
-// over. The sources are functions, so tests can give their own and a clock.
-import type { Alerts, AlertSettings } from './alerts.ts';
+// over. With alerts off there is nobody to tell, and only the clean-up goes on.
+// The sources are functions, so tests can give their own and a clock.
+import type { AlertDesk, AlertLimits } from './alert-desk.ts';
 
 export interface WatchedTub {
   name: string;
@@ -17,7 +18,7 @@ export interface WatchedTub {
 }
 
 export interface WatchSources {
-  alerts: Pick<Alerts, 'emit' | 'resolve' | 'isOpen' | 'get'>;
+  alerts: Pick<AlertDesk, 'emit' | 'resolve' | 'isOpen' | 'limits'>;
   now?: () => number;
   tubs: () => Promise<WatchedTub[]>;
   /** Metrics: whether a tub stayed at or above percent for the last minutes, and its latest pressure. */
@@ -29,6 +30,8 @@ export interface WatchSources {
   expiries: () => Promise<{ key: string; what: string; expiresAt: string; fix: string }[]>;
   /** The share of the disk in use, 0-100. */
   diskUsed: () => Promise<number | undefined>;
+  /** Old images are removed above this share of it; 0 or undefined: never. */
+  cleanAbove: () => number | undefined;
   /** Removes the images tubd may clean up. */
   prune: () => Promise<{ removed: string[]; bytes: number }>;
 }
@@ -51,13 +54,13 @@ export class Watcher {
 
   /** One round of every check; one failing doesn't stop the others. */
   async tick(): Promise<void> {
-    const settings = (await this.src.alerts.get({ limit: 0 })).settings;
-    for (const check of [this.memory, this.snapshots, this.tunnelsDown, this.expiry, this.diskCleanup]) {
-      await check.call(this, settings).catch((e: Error) => console.error(`watch: ${e.message}`));
-    }
+    const failed = (e: Error) => console.error(`watch: ${e.message}`);
+    const limits = await this.src.alerts.limits().catch(failed);
+    if (limits) for (const check of [this.memory, this.snapshots, this.tunnelsDown, this.expiry]) await check.call(this, limits).catch(failed);
+    await this.diskCleanup().catch(failed);
   }
 
-  private async memory(s: AlertSettings): Promise<void> {
+  private async memory(s: AlertLimits): Promise<void> {
     const { alerts } = this.src;
     for (const t of await this.src.tubs()) {
       const key = `tub.memory:${t.name}`;
@@ -116,7 +119,7 @@ export class Watcher {
     }
   }
 
-  private async expiry(s: AlertSettings): Promise<void> {
+  private async expiry(s: AlertLimits): Promise<void> {
     const { alerts } = this.src;
     const now = this.now();
     for (const e of await this.src.expiries()) {
@@ -137,10 +140,11 @@ export class Watcher {
     }
   }
 
-  private async diskCleanup(s: AlertSettings): Promise<void> {
-    if (!s.pruneAbovePercent) return;
+  private async diskCleanup(): Promise<void> {
+    const above = this.src.cleanAbove();
+    if (!above) return;
     const used = await this.src.diskUsed();
-    if (used === undefined || used < s.pruneAbovePercent) return;
+    if (used === undefined || used < above) return;
     const now = this.now();
     if (now - this.prunedAt < PRUNE_EVERY_MS) return;
     this.prunedAt = now;
@@ -149,7 +153,7 @@ export class Watcher {
       await this.src.alerts.emit('images.pruned', {
         level: 'info', key: `images.pruned:${now}`,
         title: `Removed ${r.removed.length} old image${r.removed.length === 1 ? '' : 's'} (${gb(r.bytes)}): the disk was ${Math.round(used)} % full`,
-        detail: `Old builds and images of tubs that are gone. This happens by itself above ${s.pruneAbovePercent} % (alerts.set pruneAbovePercent; 0 turns it off).`,
+        detail: `Old builds and images of tubs that are gone. This happens by itself above ${above} % (alerts.set pruneAbovePercent; 0 turns it off).`,
       });
     }
   }

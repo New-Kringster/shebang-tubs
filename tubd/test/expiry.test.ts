@@ -6,7 +6,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { AgentKeys } from '../src/agents.ts';
-import { GitHub, tokenExpiry } from '../src/github.ts';
+import { GitHub, tokenExpiry } from '../src/modules/github/github.ts';
+import { at } from './fakes.ts';
 
 const DAY = 86_400_000;
 
@@ -73,7 +74,7 @@ test('a GitHub token\'s expiry is kept from the first answer and follows later o
       if (String(url).endsWith('/user')) return new Response(JSON.stringify({ login: 'octo', id: 1 }), { headers });
       return new Response('[]', { headers });
     }) as typeof fetch;
-    const gh = new GitHub(dir, { api: 'https://api.github.test', fetch: fetchFn });
+    const gh = new GitHub(at(dir), { api: 'https://api.github.test', fetch: fetchFn });
     await gh.init();
     await gh.useToken('ghp_' + 'a'.repeat(36));
     assert.equal(gh.status().expiresAt, '2027-01-10T10:00:00.000Z');

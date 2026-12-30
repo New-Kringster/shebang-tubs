@@ -18,7 +18,7 @@ export class RunError extends Error {
  */
 const PASSED_ON = new Set([
   'PATH', 'HOME', 'TMPDIR', 'XDG_CONFIG_HOME',
-  // Docker's command line, with Compose and buildx. Not DOCKER_AUTH_CONFIG, which holds passwords: registry logins are in Docker's config (registries.ts).
+  // Docker's command line, with Compose and buildx. Not DOCKER_AUTH_CONFIG, which holds passwords: registry logins are in Docker's config (src/modules/registries/).
   'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS', 'DOCKER_TLS_VERIFY', 'DOCKER_API_VERSION',
   'DOCKER_BUILDKIT', 'DOCKER_DEFAULT_PLATFORM', 'DOCKER_CONTENT_TRUST', 'DOCKER_CONTENT_TRUST_SERVER',
   'BUILDX_BUILDER', 'BUILDX_CONFIG', 'BUILDKIT_PROGRESS', 'COMPOSE_BAKE', 'COMPOSE_PARALLEL_LIMIT',

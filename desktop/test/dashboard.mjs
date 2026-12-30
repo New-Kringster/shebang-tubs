@@ -297,6 +297,21 @@ export async function checkDashboard(dir, flags, binary) {
     await ready('.tn-box[data-domain="ocrelo.com"][data-state=off]');
     await run(`document.querySelector('.tn-box[data-domain="ocrelo.com"] [role=switch]').click()`);
     await ready('.tn-box[data-domain="ocrelo.com"][data-state=on]');
+    // And where an address goes is changed by pulling its line into another tub.
+    await run(`(() => {
+      const at = x => { const r = x.getBoundingClientRect(); return { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }; };
+      const plug = document.querySelector('[aria-label="Change app, flashdeck.ocrelo.com"]');
+      const to = at([...document.querySelectorAll('.tn-tub')].find(x => x.textContent === 'jellyfin'));
+      const send = (el, type, where) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerId: 1, ...where }));
+      send(plug, 'pointerdown', at(plug));
+      send(document.body, 'pointermove', { clientX: to.clientX + 80, clientY: to.clientY });
+      send(document.body, 'pointermove', to);
+      send(document.body, 'pointerup', to);
+    })()`);
+    await ready('dialog.confirm-dialog[open] .btn-primary');
+    await shoot('address-move');
+    await run("document.querySelector('dialog.confirm-dialog .btn-primary').click()");
+    await wait(() => run(`!document.querySelector('dialog[open], .tn-pull') && [...document.querySelectorAll('.tn-tub')].every(x => x.textContent !== 'flashdeck')`));
     await run("location.hash = '#/tub/notes/console'");
     await ready('.boot-log .boot-line');
     await shoot('console');

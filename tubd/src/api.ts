@@ -24,7 +24,7 @@
 // Outside the registry (sign-in plumbing, no caller yet, or the browser's own):
 //   GET    /health
 //   GET    /, /app.js, ...                dashboard files
-//   GET    /_shebang/*                    on a tub's public address: analytics (src/analytics.ts)
+//   GET    /_shebang/*                    on a tub's public address: analytics (src/visits.ts)
 //   /mobile/v1/*                          the phone's own API (src/mobile-api.ts)
 //   POST   /v1/agent-login/device|token   an agent signing in (device flow)
 //   POST   /v1/github/webhook             GitHub reporting a push (signed)
@@ -37,7 +37,6 @@
 //   GET    /v1/downloads/:token           one-time export download
 //   POST   /mcp                           MCP (src/mcp.ts): the same actions as tools
 //   GET    /v1/tubs/:name/terminal        (WebSocket) a terminal, see createUpgradeHandler
-import type { Registries } from './registries.ts';
 import type { Duplex } from 'node:stream';
 import { acceptWebSocket, bridge, refuseUpgrade, type ExecSession } from './terminal.ts';
 import { MAX_OBJECT } from './shared-objects.ts';
@@ -60,7 +59,7 @@ import type { Onboarding } from './onboarding.ts';
 import { remotePage } from './remote-page.ts';
 import { CALLBACK_PATH, EMBED_TOKENS, type OwnerShebang, type ShebangMode } from './owner-shebang.ts';
 import { SERVICES_CALLBACK, type ShebangServices } from './shebang-services.ts';
-import { GitHubError, type GitHub } from './github.ts';
+import { GitHubError, type CodeHost } from './code-host.ts';
 import { DEPLOY_HOOK_PREFIX, GITHUB_HOOK_PATH, TubError, type TubStore } from './store.ts';
 import type { WebAssets } from './web.ts';
 import type { AgentKeys } from './agents.ts';
@@ -69,10 +68,9 @@ import type { IconLibrary } from './icons.ts';
 import type { Devices, SherlockTokens } from './devices.ts';
 import type { Widgets } from './widgets.ts';
 import type { Checks } from './check.ts';
-import type { TubAnalytics } from './analytics.ts';
+import type { Visits } from './visits.ts';
 import { MOBILE_PREFIX, mobileRoute } from './mobile-api.ts';
-import type { Alerts } from './alerts.ts';
-import type { Offsite } from './offsite.ts';
+import type { AlertDesk } from './alert-desk.ts';
 import { allowed, DEFAULT_GRANT, type Caller } from './access.ts';
 import { registry } from './actions/catalog/index.ts';
 import { fill, isReply, sensitiveFor, type Action, type CallCtx, type Reply } from './actions/registry.ts';
@@ -89,7 +87,7 @@ export type Store = Pick<
   TubStore,
   | 'list' | 'get' | 'deploy' | 'export' | 'start' | 'stop' | 'logs' | 'remove'
   | 'redeploy' | 'createHook' | 'deleteHook' | 'runHook'
-  | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setRedirect' | 'setGate' | 'clearGate' | 'setMaintenance' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'sharedKeys' | 'setSharedKey' | 'removeSharedKey' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel' | 'setMainDomain'
+  | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'moveAddress' | 'pauseAddress' | 'pauseTub' | 'setRedirect' | 'setGate' | 'clearGate' | 'setMaintenance' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'sharedKeys' | 'setSharedKey' | 'removeSharedKey' | 'tasks' | 'runTask' | 'setTask' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel' | 'setMainDomain'
   | 'authProviders' | 'updateAuthProviders' | 'pauseTunnel' | 'tunnelConnect' | 'tunnelConnectFinish' | 'tunnelLogin'
   | 'clerkClaim' | 'testLogin' | 'servicesConsent' | 'setServicesConsent' | 'setHostedService'
   | 'setup' | 'setups' | 'answerSetup' | 'setupLater'
@@ -136,12 +134,11 @@ export interface HandlerDeps {
   services?: Pick<ShebangServices, 'status' | 'ownerAvatar' | 'start' | 'finish' | 'disconnect' | 'redeem'>;
   /** The public icon library tubs pick their icon from. */
   icons?: IconLibrary;
-  /** The owner's GitHub account, for tubs that follow a repository. */
-  github?: Pick<GitHub, 'projectStar' | 'status' | 'check' | 'startDevice' | 'cancel' | 'useToken' | 'disconnect' | 'repos' | 'createRepo' | 'branches' | 'verifyHook'>;
+  /** Has the owner's GitHub account, for tubs that follow a repository, while that feature is on. */
+  code?: { readonly account?: Pick<NonNullable<CodeHost['account']>, 'status' | 'check' | 'verifyHook'> };
   /** Agents that signed in with the command line tool, each with its own key. */
   agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry' | 'connectCode' | 'newConnectCode' | 'signIn'>>;
   /** SSH between the machines agents run on. */
-  ssh?: import('./ssh.ts').AgentSsh;
   /** What agents asked to put in front of the owner (src/summon.ts). */
   summons?: import('./summon.ts').Summons;
   /** The instance's name, whether its dashboard opens from the internet, and what agents may do. */
@@ -156,15 +153,11 @@ export interface HandlerDeps {
   widgets?: Pick<Widgets, 'route'>;
   /** Browser checks of a tub's pages (src/check.ts). */
   checks?: Pick<Checks, 'run'>;
-  /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
+  /** The /_shebang/ paths on tub addresses. */
   telemetry?: Pick<import('./telemetry.ts').Telemetry, 'status' | 'set'>;
-  analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic' | 'totals'>;
-  /** Private registry logins (src/registries.ts). */
-  registries?: Pick<Registries, 'list' | 'set' | 'remove'>;
-  /** Alerts: their settings, channels and the recent ones. */
-  alerts?: Pick<Alerts, 'get' | 'set' | 'addChannel' | 'removeChannel' | 'test'>;
-  /** Off-site storage for snapshots: its settings and a test. */
-  offsite?: Pick<Offsite, 'get' | 'set' | 'test'>;
+  visits?: Pick<Visits, 'route'>;
+  /** The recent alerts, for the phone app. */
+  alerts?: Pick<AlertDesk, 'recent'>;
   /** This instance as its own mesh head: the machines' routes, and its hub for the owner's actions. */
   meshHead?: Pick<MeshHead, 'hub' | 'machines'>;
 }
@@ -266,7 +259,7 @@ export function createHandler(deps: HandlerDeps) {
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDeps, ctx: Ctx): Promise<void> {
-  const { store, auth, web, downloads, instance, trustedProxy, activity, shebang, services, github, agents, settings, devices, sherlockTokens } = deps;
+  const { store, auth, web, downloads, instance, trustedProxy, activity, shebang, services, code, agents, settings, devices, sherlockTokens } = deps;
   const url = new URL(req.url ?? '/', 'http://tubd');
   const p = url.pathname;
   const method = req.method ?? 'GET';
@@ -303,7 +296,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     // on a private dashboard too, as shebang services' are. False for any other path, or while the head is off.
     if (deps.meshHead && (await deps.meshHead.machines(req, res, url, method))) return;
     // Visitors of a tub's public address: its analytics script and beacons (edge.ts sends /_shebang/ here).
-    if (p.startsWith('/_shebang/') && deps.analytics && (await deps.analytics.route(req, res, p, method))) return;
+    if (p.startsWith('/_shebang/') && deps.visits && (await deps.visits.route(req, res, p, method))) return;
     // The dashboard's public address with public access off: only GitHub, agent sign-in and keys.
     // (Older test stand-ins have no dashboard.)
     const dash = typeof store.dashboardAddress === 'function' ? store.dashboardAddress() : { name: 'tub', public: true, state: 'unavailable' as const, host: undefined, also: undefined };
@@ -392,6 +385,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     }
     // GitHub reporting a push: no session or key, so before the CSRF check; the signature is the check.
     if (p === GITHUB_HOOK_PATH && method === 'POST') {
+      const github = code?.account;
       if (!github) return send(res, 404, { error: 'not_found' });
       const body = await readRaw(req, 25 * 1024 * 1024);
       if (!github.verifyHook(body, header(req, 'x-hub-signature-256'))) return send(res, 401, { error: 'bad signature' });

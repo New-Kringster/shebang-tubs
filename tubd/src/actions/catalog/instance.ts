@@ -3,7 +3,6 @@
 // agents and phones, and the owner's own account.
 import { randomUUID } from 'node:crypto';
 import { ICON_NAME, ICON_COLOR, ICON_TYPES, ICON_MAX_BYTES } from '../../icons.ts';
-import { FORMATS } from '../../alerts.ts';
 import { DEFAULT_GRANT, GRANTABLE, GROUP_WORDS, readGrant, type AccessMode } from '../../access.ts';
 import { agentGuide, GUIDE_TOPICS, isGuideTopic } from '../../agent-guide.ts';
 import { cliPackage } from '../../cli-package.ts';
@@ -20,12 +19,9 @@ import { flowCookie, ICON_HEADERS, json, need, readAll, setupLink, text } from '
 import { throughTunnel } from '../../ways-in.ts';
 import { termsVersion } from '../../../web/services-terms.js';
 
-const NO_GITHUB = 'this tubd was started without GitHub support';
 const NO_SERVICES = 'shebang services are not set up on this instance';
 const NO_AGENTS = 'agent sign-in is not set up on this instance';
 const NO_DEVICES = 'the mobile API is not set up on this instance';
-const NO_ANALYTICS = 'analytics are not set up on this instance';
-const NO_REGISTRIES = 'registry logins are not set up on this instance';
 
 /** This instance's own mesh head's hub, or a 409 that says how to turn it on. */
 function ownHub(d: { meshHead?: Pick<MeshHead, 'hub'> }) {
@@ -130,8 +126,8 @@ export const instanceActions: Action[] = [
         shebangAvatar: photo === undefined ? me.shebangAvatar : photo ?? undefined,
         ...(sub ? { shebangAccount: { sub, clientId } } : {}),
         access: d.settings?.access ?? 'scoped',
-        // How each feature stands, so the dashboard draws only the pages of those that are on.
-        ...(d.modules ? { modules: Object.fromEntries(d.modules.list().map((m) => [m.id, m.on ? m.state : 'off'])) } : {}),
+        // How each feature in Settings stands, so the dashboard draws only the pages of those that are on.
+        ...(d.modules ? { modules: Object.fromEntries(d.modules.list().filter((m) => !m.ownSwitch || m.state !== 'on').map((m) => [m.id, m.on ? m.state : 'off'])) } : {}),
       };
     },
   }),
@@ -394,9 +390,7 @@ export const instanceActions: Action[] = [
     title: 'Revoke an agent', done: 'Revoked an agent\'s key', doc: 'That agent\'s key stops working.',
     input: { id: s.str('the agent') },
     run: async (i, _c, d) => {
-      const gone = await need(d.agents, NO_AGENTS).revoke(i.id);
-      await d.ssh?.forget(i.id);
-      return gone;
+      return need(d.agents, NO_AGENTS).revoke(i.id);
     },
   }),
   action({
@@ -439,7 +433,6 @@ export const instanceActions: Action[] = [
     run: async (_i, c, d) => {
       if (c.caller.kind !== 'key' || !c.caller.agent || !d.agents) throw new TubError(400, 'only an agent signed in with the command line tool can sign itself out');
       await d.agents.revoke(c.caller.agent.id);
-      await d.ssh?.forget(c.caller.agent.id);
       return { revoked: c.caller.agent.id };
     },
   }),
@@ -768,74 +761,7 @@ export const instanceActions: Action[] = [
     },
   }),
 
-  // --- GitHub --------------------------------------------------------------------
-  action({
-    id: 'github.star', method: 'GET', path: '/v1/github/star', group: 'owner',
-    title: 'Check the project star', doc: 'Whether the connected GitHub account stars New-Kringster/shebang-tubs. Read only.',
-    input: {}, run: (_i, _c, d) => need(d.github, NO_GITHUB).projectStar(),
-  }),
-  action({
-    id: 'github.get', method: 'GET', path: '/v1/github', group: 'read',
-    title: 'Show GitHub', doc: 'The GitHub connection: {connected, login?, refused?, device, pending?, error?}. `refused` means GitHub no longer accepts the account: the owner connects it again.',
-    input: {},
-    run: async (_i, _c, d) => {
-      const gh = need(d.github, NO_GITHUB);
-      await gh.check();
-      return gh.status();
-    },
-  }),
-  action({
-    id: 'github.connect', method: 'POST', path: '/v1/github/connect', group: 'settings',
-    title: 'Connect GitHub', done: 'Started connecting GitHub', doc: 'One-click GitHub: -> {pending: {userCode, verificationUri}} for a person; connects by itself once approved.',
-    input: {},
-    run: (_i, _c, d) => need(d.github, NO_GITHUB).startDevice(),
-  }),
-  action({
-    id: 'github.connect.cancel', method: 'DELETE', path: '/v1/github/connect', group: 'settings',
-    title: 'Stop connecting GitHub', done: 'Stopped connecting GitHub', doc: 'Stops waiting for the one-click approval.',
-    input: {},
-    run: (_i, _c, d) => {
-      const gh = need(d.github, NO_GITHUB);
-      gh.cancel();
-      return gh.status();
-    },
-  }),
-  action({
-    id: 'github.token', method: 'PUT', path: '/v1/github/token', group: 'settings',
-    title: 'Connect GitHub with a token', done: 'Connected GitHub with a token', doc: 'Connects GitHub with a personal access token instead.',
-    input: { token: s.str('a GitHub token') },
-    run: (i, _c, d) => need(d.github, NO_GITHUB).useToken(i.token),
-  }),
-  action({
-    id: 'github.disconnect', method: 'DELETE', path: '/v1/github', group: 'settings', destructive: true,
-    title: 'Disconnect GitHub', done: 'Disconnected GitHub', doc: 'Disconnects GitHub (tubs keep their code and stop following).',
-    input: {},
-    run: (_i, _c, d) => need(d.github, NO_GITHUB).disconnect(),
-  }),
-  action({
-    id: 'github.repos', method: 'GET', path: '/v1/github/repos', group: 'builds',
-    title: 'List GitHub repositories', doc: 'The owner\'s repositories, filtered by q.',
-    input: { q: s.opt(s.str('filter')) },
-    run: (i, _c, d) => need(d.github, NO_GITHUB).repos(i.q ?? ''),
-  }),
-  action({
-    id: 'github.repo.create', method: 'POST', path: '/v1/github/repos', group: 'builds',
-    title: 'Create a GitHub repository', done: 'Created a GitHub repository', doc: 'Creates one (private unless private: false).',
-    input: { name: s.str('the new repository\'s name'), private: s.opt(s.bool('private, default true')), description: s.opt(s.str('a description')), org: s.opt(s.str('an organisation')) },
-    run: (i, _c, d) => {
-      const gh = need(d.github, NO_GITHUB);
-      if (!i.name.trim()) throw new TubError(400, 'name is required: the new repository\'s name');
-      return gh.createRepo(i.name.trim(), { private: i.private !== false, description: i.description || undefined, org: i.org || undefined });
-    },
-  }),
-  action({
-    id: 'github.branches', method: 'GET', path: '/v1/github/repos/:owner/:repo/branches', group: 'builds',
-    title: 'List branches of {owner}/{repo}', doc: 'A repository\'s branches.',
-    input: { owner: s.str('the owner'), repo: s.str('the repository') },
-    run: (i, _c, d) => need(d.github, NO_GITHUB).branches(`${i.owner}/${i.repo}`),
-  }),
-
-  // --- snapshots, analytics, the machine --------------------------------------------
+  // --- snapshots, the machine -------------------------------------------------------
   action({
     id: 'snapshots.defaults', method: 'GET', path: '/v1/snapshots/defaults', group: 'read',
     title: 'Show snapshot defaults', doc: 'The limits every tub keeps unless it sets its own.',
@@ -860,39 +786,6 @@ export const instanceActions: Action[] = [
     doc: 'Turn telemetry on or off, with or without Shebang services. The public news feed is independent.',
     input: { enabled: s.bool('share aggregate counts') },
     run: (i, _c, d) => need(d.telemetry, 'telemetry unavailable').set(i.enabled),
-  }),
-  action({
-    id: 'analytics.get', method: 'GET', path: '/v1/analytics', group: 'read',
-    title: 'Show web analytics',
-    doc: 'Web analytics: {mode: local|off (whether this machine counts the tag\'s pageviews and events), traffic (whether tubd\'s Caddy counts every request), tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.',
-    input: {},
-    run: (_i, _c, d) => need(d.analytics, NO_ANALYTICS).settings(),
-  }),
-  action({
-    id: 'analytics.set', method: 'PUT', path: '/v1/analytics', group: 'settings',
-    title: 'Change analytics', done: 'Changed analytics',
-    doc: 'For every tub at once. mode: whether this machine counts the tag\'s pageviews and events (local or off). traffic: true puts tubd\'s Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.',
-    input: { mode: s.opt(s.any('local or off')), traffic: s.opt(s.bool('count every request through tubd\'s Caddy')) },
-    run: async (i, _c, d) => {
-      const a = need(d.analytics, NO_ANALYTICS);
-      if (i.mode === undefined && i.traffic === undefined) throw new TubError(400, 'give mode, traffic or both');
-      if (i.traffic !== undefined) await a.setTraffic(i.traffic);
-      return i.mode === undefined ? a.settings() : a.setMode(i.mode as never);
-    },
-  }),
-  action({
-    id: 'analytics.traffic', method: 'GET', path: '/v1/analytics/traffic', group: 'read',
-    title: 'Show traffic across tubs',
-    doc: 'The last 24 hours through tubd\'s Caddy: {traffic (on), series: requests and 5xx errors per hour, tubs: [{tub, requests, visitors, bytesOut, s5xx, bots}] busiest first}.',
-    input: {},
-    run: (_i, _c, d) => need(d.analytics, NO_ANALYTICS).fleetTraffic(),
-  }),
-  action({
-    id: 'analytics.totals', method: 'GET', path: '/v1/analytics/totals', group: 'read',
-    title: 'Show total traffic and visitors',
-    doc: 'Every tub together, deleted ones too, since this instance began counting: {since (first day, or null), bytesOut, visitors (null when nothing counts them), days: [{day, bytesOut, visitors}] for the last 30 days, UTC}. A visitor counts once a day for each tub.',
-    input: {},
-    run: (_i, _c, d) => need(d.analytics, NO_ANALYTICS).totals(),
   }),
   action({
     id: 'stats.get', method: 'GET', path: '/v1/stats', group: 'read',
@@ -979,23 +872,6 @@ export const instanceActions: Action[] = [
     title: 'Show Shebang port mappings',
     doc: 'List TCP and UDP mappings on this instance’s connected tubs.dev relay. Requires Shebang beta access.',
     input: {}, run: (_i,_c,d) => need(d.relaySettings,'Relay setup needs Docker.').ports(),
-  }),
-  action({
-    id:'relay.sharing',method:'POST',path:'/v1/relay/sharing',group:'owner',sensitive:true,destructive:true,
-    title:'Manage relay sharing',done:'Changed relay sharing ({kind})',
-    doc:'Shebang Connect only. Invite creates a single-use code for 15 minutes. Claim takes just the code. Use access, revoke or leave with the guest ID from relay settings.',
-    input:{
-      kind:s.str('operation',{enum:['invite','claim','access','revoke','leave','forward','addAddress','deleteAddress']}),
-      rules:s.opt(s.obj('Per friend: mqtt clients, turn credentials/hour, web {domain,max} for up to 50 guest-selected subdomains, ports {port,limit,protocol}. Omit unshared services.')),
-      hostname:s.opt(s.str('full address for addAddress, deleteAddress or forward',{max:253})),
-      channel:s.opt(s.str('forwarding service',{enum:['web','ports']})),
-      tub:s.opt(s.str('public tub to forward, empty to stop',{max:32})),
-      port:s.opt(s.int('target container port for TCP or UDP',{min:1,max:65535})),
-      access:s.opt(s.str('allowed relay services',{enum:['mqtt','turn','both']})),
-      code:s.opt(s.str('single-use Connect code',{max:64})),
-      peer:s.opt(s.str('guest ID',{max:32})),
-    },
-    run:(i,_c,d)=>need(d.relaySettings,'Relay setup needs Docker.').change(i),
   }),
   action({
     id: 'relay.configure', method: 'PUT', path: '/v1/relay/settings', group: 'owner',
@@ -1329,49 +1205,6 @@ export const instanceActions: Action[] = [
     },
   }),
   action({
-    id: 'offsite.get', method: 'GET', path: '/v1/offsite', group: 'read',
-    title: 'Show off-site storage',
-    doc: 'Where snapshots are copied off-site (an S3-compatible bucket): {on, endpoint, region, bucket, prefix, accessKeyId, secretAccessKey (whether set), encrypted, keep, last}. Each snapshot, once taken, is copied there; the newest keep per tub stay.',
-    input: {},
-    run: (_i, _c, d) => offsiteOf(d).get(),
-  }),
-  action({
-    id: 'offsite.set', method: 'PUT', path: '/v1/offsite', group: 'settings',
-    title: 'Change off-site storage', done: 'Changed off-site storage',
-    doc: 'Sets where snapshots are copied: endpoint (https://s3.<region>.amazonaws.com, https://<account>.r2.cloudflarestorage.com, a MinIO URL), region (auto for R2), bucket, prefix (default tubs), accessKeyId, secretAccessKey, passphrase (encrypts each copy; keep it somewhere else too, as a copy can\'t be read without it), keep (copies per tub, default 30) and on. Fields left out keep their value. Run offsite.test after, then offsite.sync to copy the snapshots there now.',
-    input: {
-      on: s.opt(s.bool('copy each new snapshot')),
-      endpoint: s.opt(s.str('the storage\'s URL')),
-      region: s.opt(s.str('the bucket\'s region; auto for R2')),
-      bucket: s.opt(s.str('the bucket')),
-      prefix: s.opt(s.str('the folder in the bucket')),
-      accessKeyId: s.opt(s.str('the access key id')),
-      secretAccessKey: s.opt(s.str('the secret key; never shown again')),
-      passphrase: s.opt(s.str('encrypts the copies; empty: plain zips')),
-      keep: s.opt(s.int('copies kept per tub', { min: 1, max: 1000 })),
-    },
-    run: (i, _c, d) => offsiteOf(d).set(i),
-  }),
-  action({
-    id: 'offsite.test', method: 'POST', path: '/v1/offsite/test', group: 'settings',
-    title: 'Test off-site storage', doc: 'Writes, reads back and deletes a small object in the bucket: {ok, ms}, or why it failed.',
-    input: {},
-    run: (_i, _c, d) => offsiteOf(d).test(),
-  }),
-  action({
-    id: 'offsite.sync', method: 'POST', path: '/v1/offsite/sync', group: 'settings',
-    title: 'Copy snapshots off-site now', done: 'Copied snapshots off-site',
-    doc: 'Copies every snapshot not off-site yet, and waits: {copied: ["tub/id"]}.',
-    input: {},
-    run: (_i, _c, d) => d.store.offsiteSync(),
-  }),
-  action({
-    id: 'offsite.list', method: 'GET', path: '/v1/offsite/copies', group: 'read',
-    title: 'List off-site copies', doc: 'The snapshot copies in the bucket, newest first: [{tub, id, key, bytes, at, encrypted}], for one tub or every one (also tubs no longer here).',
-    input: { tub: s.opt(s.str('only this tub\'s', { in: 'query' })) },
-    run: (i, _c, d) => d.store.offsiteList(i.tub),
-  }),
-  action({
     id: 'keys.list', method: 'GET', path: '/v1/keys', group: 'read',
     title: 'Show the shared keys',
     doc: 'Keys kept once for every tub (an OpenAI or Stripe key, an SMTP password), never with their values: {keys: [{key, about?, length, setAt, setBy?, tubs}], wanted: [{key, tubs, about?}]}. tubs: the tubs whose .env holds that value. wanted: keys tubs\' tub.yaml needs that neither their .env nor the shared keys have: ask the owner for those once and keys.set them.',
@@ -1403,71 +1236,6 @@ export const instanceActions: Action[] = [
     input: { concurrent: s.int('sessions, 0 unlimited', { min: 0, max: 1000 }), idleMinutes: s.int('minutes, 0 unlimited', { min: 0, max: 10080 }) },
     run: (i, _c, d) => need(d.settings?.setTerminalLimits, 'terminal settings unavailable').call(d.settings, i),
   }),
-  action({
-    id: 'alerts.get', method: 'GET', path: '/v1/alerts', group: 'read',
-    title: 'Show alerts', doc: 'Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.',
-    input: { limit: s.opt(s.int('recent alerts to show, default 50', { min: 0, max: 200 })) },
-    run: (i, _c, d) => alertsOf(d).get({ limit: i.limit ?? 50 }),
-  }),
-  action({
-    id: 'alerts.set', method: 'PUT', path: '/v1/alerts', group: 'settings',
-    title: 'Change alerts', done: 'Changed alerts',
-    doc: 'events: {<event>: true|false} turns events on or off (deploy.done and images.pruned are off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90). memoryPercent and memoryMinutes: tub.memory when a tub stays at that share of its memory limit that long (default 90 % for 5 minutes). pruneAbovePercent: above this share of the disk used, old images are removed by themselves (default 85; 0 never). expiryDays: expiry.soon this many days before (default 7).',
-    input: {
-      events: s.opt(s.obj('{<event>: true|false}')),
-      quietMinutes: s.opt(s.int('minutes', { min: 1, max: 10080 })),
-      diskPercent: s.opt(s.int('percent', { min: 50, max: 99 })),
-      memoryPercent: s.opt(s.int('percent of the tub\'s memory limit', { min: 50, max: 100 })),
-      memoryMinutes: s.opt(s.int('minutes', { min: 1, max: 60 })),
-      pruneAbovePercent: s.opt(s.int('percent of the disk; 0 never', { min: 0, max: 99 })),
-      expiryDays: s.opt(s.int('days', { min: 1, max: 60 })),
-    },
-    run: (i, _c, d) => {
-      const { events, ...numbers } = i;
-      return alertsOf(d).set({ ...(events ? { events: events as Record<string, boolean> } : {}), ...numbers });
-    },
-  }),
-  action({
-    id: 'alerts.channel.add', method: 'POST', path: '/v1/alerts/channels', group: 'settings',
-    title: 'Add an alert channel', done: 'Added an alert channel',
-    doc: 'Discord uses a native webhook URL. Telegram and Pushover take token and target. Email uses Resend and also needs from. Webhook format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord\'s /slack URL, Mattermost). events limits it to some events.',
-    input: { url: s.opt(s.str('webhook, ntfy, Slack or Discord URL')), token: s.opt(s.str('Telegram bot token, Pushover application token or Resend API key')), target: s.opt(s.str('chat id, Pushover user key or recipient email')), from: s.opt(s.str('verified email sender')), format: s.opt(s.str('delivery format', { enum: FORMATS })), events: s.opt(s.strs('only these events')), name: s.opt(s.str('a name for it')) },
-    run: (i, _c, d) => alertsOf(d).addChannel(i),
-  }),
-  action({
-    id: 'alerts.channel.remove', method: 'DELETE', path: '/v1/alerts/channels/:id', group: 'settings',
-    title: 'Stop sending alerts to channel {id}', done: 'Stopped sending alerts to channel {id}', doc: 'Removes a webhook channel.',
-    input: { id: s.str('the channel') },
-    run: async (i, _c, d) => {
-      await alertsOf(d).removeChannel(i.id);
-      return { removed: i.id };
-    },
-  }),
-  action({
-    id: 'alerts.channel.test', method: 'POST', path: '/v1/alerts/channels/:id/test', group: 'settings',
-    title: 'Test alert channel {id}', done: 'Tested alert channel {id}', doc: 'Sends a test alert to one channel now: {at, ok, status?, error?}.',
-    input: { id: s.str('the channel') },
-    run: (i, _c, d) => alertsOf(d).test(i.id),
-  }),
-  action({
-    id: 'registries.list', method: 'GET', path: '/v1/registries', group: 'read',
-    title: 'List registry logins', doc: 'The private registries tubd signs in to before pulling images: each host and user, never the password.',
-    input: {},
-    run: async (_i, _c, d) => ({ registries: await need(d.registries, NO_REGISTRIES).list() }),
-  }),
-  action({
-    id: 'registries.set', method: 'PUT', path: '/v1/registries', group: 'settings', sensitive: true,
-    title: 'Sign in to {host}', done: 'Signed in to {host}',
-    doc: 'A login for a private registry (ghcr.io, registry.gitlab.com, docker.io for private Docker Hub images), so tubs can use its images. tubd checks it with the registry first and keeps it in its state folder (mode 600); reads never show the password. Again to change it.',
-    input: { host: s.str('the registry: ghcr.io, registry.gitlab.com, docker.io, or host:port'), username: s.str('the user name'), password: s.str('the password or an access token with read access to packages') },
-    run: (i, c, d) => need(d.registries, NO_REGISTRIES).set(i.host, i.username, i.password, c.by),
-  }),
-  action({
-    id: 'registries.remove', method: 'DELETE', path: '/v1/registries/:host', group: 'settings',
-    title: 'Forget the login for {host}', done: 'Forgot the login for {host}', doc: 'tubd stops signing in to the registry; images already pulled stay.',
-    input: { host: s.str('the registry, as registries.list shows it') },
-    run: (i, _c, d) => need(d.registries, NO_REGISTRIES).remove(i.host),
-  }),
 ];
 
 type D = Parameters<Action['run']>[2];
@@ -1482,16 +1250,6 @@ function grants(d: D) {
 
 function dashOf(d: D) {
   return typeof d.store.dashboardAddress === 'function' ? d.store.dashboardAddress() : { name: 'tub', public: true, state: 'unavailable' as const, host: undefined, also: undefined };
-}
-
-function offsiteOf(d: D): NonNullable<D['offsite']> {
-  if (!d.offsite) throw new TubError(501, 'off-site storage is not set up on this instance');
-  return d.offsite;
-}
-
-function alertsOf(d: D): NonNullable<D['alerts']> {
-  if (!d.alerts) throw new TubError(501, 'alerts are not set up on this instance');
-  return d.alerts;
 }
 
 function guideBase(c: C, d: D): string {

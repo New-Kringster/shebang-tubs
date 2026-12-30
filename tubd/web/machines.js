@@ -1,6 +1,6 @@
 // The machines Tubs knows of, with the agents on each. Pressing an agent opens
 // a popup with a switch for every machine it may open. tubd decides who may
-// open what (src/ssh.ts).
+// open what (src/modules/ssh/).
 
 /**
  * @typedef {{ ssh: boolean, sudo: boolean }} Access
@@ -9,6 +9,7 @@
  * @typedef {Partial<Machine> & { id: string, name: string, tubs?: Place, only?: boolean }} Shown a machine on the page; only: Tubs runs there, and no agent has been seen on it
  * @typedef {{ id: string, name: string, machine?: string, was?: string, state: 'on' | 'waiting' | 'off' | 'unknown', access: Record<string, Access> }} Agent
  * @typedef {{ machines: Machine[], agents: Agent[] }} Fleet
+ * @typedef {{ words: string, tone: string, start: () => Node | null, agents: Agent[] }} Stopped SSH for agents isn't running: why, the button that starts it if one can, and the agents there are
  */
 
 /** An agent's name without the machine it is drawn on. @param {string} name @param {{ name: string } | undefined} on */
@@ -78,6 +79,7 @@ export function opens(a, machines) {
  *   places: () => Place[],
  *   every: boolean,
  *   tubs: (place: Place) => { words: string, tone?: string, items: any[] },
+ *   stopped: () => Promise<Stopped | undefined>,
  *   detail: (agent: string) => Node[],
  *   copyFix: (machine: Machine) => void,
  * }} ui
@@ -87,6 +89,8 @@ export function machineList(ui) {
   const el = h('div', { class: 'mc' });
   /** @type {Fleet} */
   let fleet = { machines: [], agents: [] };
+  /** @type {Stopped | undefined} */
+  let stopped;
   let drawn = '';
   /** The agent whose popup is open. @type {{ id: string, fill: () => void } | undefined} */
   let opened;
@@ -179,7 +183,7 @@ export function machineList(ui) {
     return h('section', { class: 'mc-row', 'aria-label': m.name },
       h('header', {}, h('span', { class: 'mc-ic' }, ui.look(m) ?? face(m)), h('div', {}, h('strong', {}, m.name), tubs ? h('small', { class: tubs.tone ?? '' }, tubs.words) : null),
         items.length ? ui.menu(`More for ${m.name}`, items) : null),
-      h('div', { class: 'mc-agents' }, ...agents.length ? agents.map(row) : [h('small', { class: 'mc-none' }, 'No agents')],
+      h('div', { class: 'mc-agents' }, ...agents.length ? agents.map(row) : stopped ? [] : [h('small', { class: 'mc-none' }, 'No agents')],
         !seen || seen.sshd || seen.waiting ? null : h('div', { class: 'mc-fix' }, h('span', { class: 'mc-warn' }, icon('alert', 15)), h('span', {}, 'SSH isn’t answering'),
           h('button', { type: 'button', class: 'btn btn-small', 'aria-label': `Copy fix for ${m.name}`, onclick: () => ui.copyFix(seen) }, 'Copy fix'))));
   }
@@ -189,14 +193,17 @@ export function machineList(ui) {
     const shown = oneEach(fleet.machines, ui.places()).filter((m) => ui.every || !m.only);
     const lost = fleet.agents.filter((a) => !on(a));
     el.hidden = !shown.length && !lost.length;
-    keep(el, () => el.replaceChildren(...shown.map(machine), ...lost.length ? [h('section', { class: 'mc-row', 'aria-label': 'Unknown machine' },
+    keep(el, () => el.replaceChildren(...shown.map(machine), ...stopped ? lost.length || ui.every ? [h('section', { class: 'mc-row', 'aria-label': 'Agents' },
+      h('header', {}, h('span', { class: 'mc-ic' }, icon('bot', 20)), h('div', {}, h('strong', {}, 'Agents'), h('small', { class: stopped.tone }, stopped.words)), stopped.start()),
+      h('div', { class: 'mc-agents' }, ...lost.length ? lost.map(row) : [h('small', { class: 'mc-none' }, 'No agents')]))] : [] : lost.length ? [h('section', { class: 'mc-row', 'aria-label': 'Unknown machine' },
       h('header', {}, h('span', { class: 'mc-ic' }, icon('bot', 20)), h('div', {}, h('strong', {}, 'Unknown machine'), lost.some((a) => a.state === 'unknown') ? h('small', {}, 'The machine will appear the next time the agent uses Tubs.') : null)),
       h('div', { class: 'mc-agents' }, ...lost.map(row)))] : []));
     opened?.fill();
   }
 
   async function load() {
-    fleet = await api('GET', '/v1/ssh');
+    stopped = await ui.stopped();
+    fleet = stopped ? { machines: [], agents: stopped.agents } : await api('GET', '/v1/ssh');
   }
 
   return {
@@ -204,7 +211,7 @@ export function machineList(ui) {
     /** Reads it again, and draws only what changed: a switch or menu being used stays put. @param {string} [also] what the popup depends on */
     async refresh(also = '') {
       await load();
-      const next = JSON.stringify([fleet, ui.places(), also]);
+      const next = JSON.stringify([fleet, stopped, ui.places(), also]);
       if (next === drawn || el.querySelector('.menu.open') || document.querySelector('.mc-access [aria-busy=true]')) return;
       drawn = next;
       draw();

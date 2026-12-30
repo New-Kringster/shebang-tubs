@@ -10,6 +10,8 @@ async function readOne(fleet, row) {
   const [alerts, rules, disks] = await Promise.all([maybe('alerts'), maybe('rules'), maybe('disks')]);
   // The first refusal explains itself better than three empty answers.
   if (!alerts && !rules && !disks) return { id: row.id, state: fleet.row(row.id).status === 'Sign in' ? 'signin' : 'away' };
+  // Alerts turned off there (Settings › Features) is an answer too: none to show.
+  const quiet = !alerts && (await maybe('modules'))?.find?.(m => m?.id === 'alerts')?.state === 'off';
   const items = [];
   if (disks && disks.kind !== 'folder' && typeof disks.on === 'boolean') items.push({ key: 'disks', on: disks.on });
   for (const [event, value] of Object.entries(alerts?.events ?? {}).slice(0, 40)) {
@@ -20,7 +22,7 @@ async function readOne(fleet, row) {
     const text = word(rule?.text, 300);
     if (typeof rule?.id === 'string' && id.test(rule.id) && text) items.push({ key: 'rule:' + rule.id, on: !!rules.on?.includes(rule.id), text });
   }
-  return { id: row.id, state: 'ok', items, ...(alerts && rules && disks ? {} : { partial: true }) };
+  return { id: row.id, state: 'ok', items, ...((alerts || quiet) && rules && disks ? {} : { partial: true }) };
 }
 
 export function readShared(fleet, scope) {

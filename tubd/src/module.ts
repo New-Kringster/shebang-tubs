@@ -9,6 +9,14 @@ export { TubError } from './errors.ts';
 export { s } from './actions/schema.ts';
 export { readAll } from './actions/util.ts';
 export { run } from './run.ts';
+export type { Snapshot } from './snapshots.ts';
+export type { SnapshotShelf } from './snapshot-shelf.ts';
+export type { AgentRoster } from './agents.ts';
+export { addressLabel, shareBindings, shareRules, webNames, webPort, type ShareRules } from './relay/share-policy.ts';
+export { isGuest, type Forwards, type ShareDesk, type ShareNews, type SharePart } from './relay/share-desk.ts';
+export { GitHubError, checkRepoName, type CodeAccount, type CodeHostDesk, type GitHubStatus, type Pull, type Repo } from './code-host.ts';
+export { COLLECT_PATH, IDLE_SCRIPT, SCRIPT_MAX_AGE, SCRIPT_PATH, type VisitCounter, type VisitDesk, type VisitTotals } from './visits.ts';
+export { ALERT_EVENTS, type Alert, type AlertDesk, type AlertEvent, type AlertInput, type AlertLimits, type AlertReceiver } from './alert-desk.ts';
 export type { CallCtx } from './actions/registry.ts';
 
 /** Where a module gets what it needs, and where it leaves everything it adds, so it can be undone. */
@@ -37,6 +45,12 @@ export interface Module<T extends object = object> {
   id: string;
   /** What people call it. */
   title: string;
+  /** What it is for, on its row in Settings. A few words, no full stop. */
+  about: string;
+  /** The owner turns what it does on and off in a place of its own. Settings › Features leaves it out while it runs. */
+  ownSwitch?: true;
+  /** Only the signed-in owner turns it on, never an agent, whatever access it has. */
+  ownerOnly?: true;
   actions: readonly ModuleAction<T>[];
   /** Files it kept in the state folder itself from before it was a module. They stay there. */
   older?: readonly string[];
@@ -44,8 +58,10 @@ export interface Module<T extends object = object> {
   start(ctx: ModuleContext): Promise<T> | T;
   /** Removes what outlives Tubs, such as a container. Run when Tubs starts and this is off. */
   clear?(ctx: Pick<ModuleContext, 'use' | 'path' | 'log'>): Promise<void> | void;
-  /** What stops working when it is turned off, such as "12 links". */
+  /** What turning it off touches, such as "12 links". Tubs asks first when there is something. */
   losing?(self: T): string | undefined;
+  /** What happens to that: the rest of the sentence, such as "will stop working." */
+  without?: string;
 }
 
 export const defineModule = <T extends object>(module: Module<T>): Module<T> => module;

@@ -449,3 +449,13 @@ describe('a restore that fails', () => {
     assert.match(err.message, /^the folder of notes is gone: deploy it again, then restore the data$/);
   });
 });
+
+describe('a snapshot fetched back from elsewhere', () => {
+  it('is asked for by an id only, before any file is touched', async () => {
+    const t = await setup();
+    let fetched = false;
+    const err = await t.failed(t.store.shelf.takeIn('notes', 'not an id', async () => { fetched = true; }));
+    assert.equal(err.status, 400);
+    assert.equal(fetched, false);
+  });
+});

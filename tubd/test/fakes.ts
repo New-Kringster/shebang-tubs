@@ -1,5 +1,6 @@
 // Stand-ins for the Cloudflare API, sign-in providers and docker, shared by tests and manual checks.
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 
 interface Rec { id: string; type: string; name: string; content: string; comment?: string; proxied?: boolean }
 
@@ -114,6 +115,10 @@ export function fakeCloudflare(goodToken: string) {
       const r = { id: `r-${++s.seq}`, ...body } as Rec;
       s.records.push(r);
       return ok(r);
+    }
+    if ((m = /^\/zones\/zone[12]\/dns_records\/([^/]+)$/.exec(p)) && method === 'PATCH') {
+      const r = s.records.find((x) => x.id === m![1]);
+      return r ? ok(Object.assign(r, body)) : fail(404, 'no such record');
     }
     if ((m = /^\/zones\/zone[12]\/dns_records\/([^/]+)$/.exec(p)) && method === 'DELETE') {
       s.records = s.records.filter((r) => r.id !== m![1]);
@@ -579,6 +584,9 @@ export function fakeShebangServices() {
  * typing the code on github.com), the REST calls tubd makes, and
  * repositories as bare git repositories in `root`, cloned over file://.
  */
+/** Where a feature's files are, for one made without the module host. */
+export const at = (dir: string) => (name: string) => path.join(dir, name);
+
 export function fakeGitHub(root: string) {
   const s = {
     token: 'gho_fake_token_0123456789abcdef',
