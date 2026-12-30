@@ -97,6 +97,28 @@ what breaks portability or collides with another tub:
   volumes, which live in `/var/lib/docker` and would not travel);
 - a fixed host port already used by another tub.
 
+It also refuses a service with `provider`, which is a program on the machine
+and no container. Compose files brought in with `include` or `extends` are
+checked too (`compose-files.ts`), and have to be in the tub folder. So do the
+other files Compose reads by itself: `env_file`, `label_file`, the files of
+`secrets` and `configs`, seccomp profiles, and what `build` takes in. The
+services of the `tub-export` profile, which tubd runs itself, are held to all
+of this but the ports, which they don't publish. Other profiles are left alone
+while they are off.
+
+A link counts for what it leads to, here and in mounts, the icon and the files
+tubd itself opens (`tub.yaml`, `.env`, `data/` and the like). One that is
+absolute or climbs out of the tub folder is refused, whether or not anything is
+there; one that stays inside works. The files of a build, a site, a preview or
+`images/` count only in a deploy that uses them.
+
+These checks are for the tub as it will run. An update keeps the tub's own
+`data/` and `restore/`, so links are followed through those, and the checks run
+again with the new version in the tub's folder, just before it starts: refused
+then, the tub has its files and images back. A restore runs them on the
+snapshot's data before anything is swapped. One without code refuses only what
+that data brings with it.
+
 Everything else is at most a warning.
 
 **Connections survive a move.** Services find each other by name on the
@@ -1095,6 +1117,19 @@ upload (the data stays, `.env` merges), and is itself a new version. A tub
 from before 0.22.0 gets its current folder as a first version before its
 first change.
 
+A git repository inside the tub's folder, such as a vendored library, is
+recorded file by file like any other folder, without its `.git` and without
+the `.env` files it doesn't track itself. Only the settings of tubd's own
+repository apply. `History.stage()` is the only place git is given a tub's
+folder. A file or folder git can't take is left out, or stays as the version
+before had it. The deploy names these, and the `.env` files it left out.
+
+**tubd's environment.** It stays with tubd. Every command gets a short, named
+list of its variables (`src/run.ts`: paths, Docker's own settings, proxies,
+certificates, time zone and language), and Compose the tub's `TUB_*` ones on
+top. A time zone or language in the tub's `.env` wins over tubd's, unless
+it comes out empty.
+
 **Deploys from a folder.** `deploy()` unpacks the zip and hands the folder
 to `deployStaged()`; a revert and a GitHub commit hand it a folder too. So
 every path runs the same checks, port allocation, sign-in sync and swap.
@@ -1106,9 +1141,15 @@ deploy, revert and restore, on a schedule (default daily), and on demand.
 Retention: at most `maxCount` (default 10) and at most `maxBytes` (default
 2 GB) per tub, oldest first, the newest always kept; a tub can set its own
 in `.tubd/snapshots.json`. Each records the code version it ran, so
-"restore data and code" can put both back. A restore keeps today's values
-of the `.env` keys tubd manages (sign-in and Shebang services
-credentials), since the clients behind them may have changed since.
+"restore data and code" can put both back: the tub runs on with its data
+until that version has passed every check and is built, with the `.env` it
+will have, and only then is it stopped and its data swapped. A restore that
+fails after that puts the code and record back and starts the tub again. The
+data is put back from the snapshot taken just before, and only if the swap had
+begun: that snapshot goes without the export excludes, which the error then
+names. A restore keeps today's values of the `.env` keys tubd manages
+(sign-in and Shebang services credentials), since the clients behind them
+may have changed since.
 
 **GitHub.** The owner connects an account with GitHub's device flow (the
 owner types a code on github.com; no client secret on the machine) through

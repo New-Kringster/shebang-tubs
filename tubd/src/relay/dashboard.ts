@@ -183,7 +183,8 @@ export class RelaySettings {
     this.hosted = hosted;
     const setup = command ?? (async (args: string[], input?: string) => {
       try {
-        const out = await run(process.execPath,[path.join(import.meta.dirname,'setup.ts'), ...args],{input,mergeStderr:true});
+        // tubd's own script, so it gets tubd's settings.
+        const out = await run(process.execPath,[path.join(import.meta.dirname,'setup.ts'), ...args],{input,env:process.env,mergeStderr:true});
         for (const line of out.split('\n')) if (line.startsWith(RELAY_NOTE)) console.error(line);
       } catch {
         throw new TubError(409,'Relay setup failed. Check the TLS certificate, Docker and port availability, then retry.');

@@ -20,6 +20,7 @@ import path from 'node:path';
 import { stringify } from 'yaml';
 import { COMPOSE_NAMES } from './compose-import.ts';
 import { TubError } from './errors.ts';
+import { checkOwn } from './lint.ts';
 import { run } from './run.ts';
 import { SITE_PORT, wranglerFile, writeSiteFiles, type SitesFrom } from './sites.ts';
 
@@ -159,6 +160,7 @@ function checkPort(p: number | undefined): number | undefined {
 
 async function writeDockerfilePack(dir: string, name: string, choice: BuildChoice, want: number | undefined, notes: string[]): Promise<Omit<PackResult, 'notes'>> {
   const file = safeRel(choice.dockerfile ?? 'Dockerfile');
+  checkOwn(dir, [file]);
   const text = await readFile(path.join(dir, file), 'utf8').catch(() => {
     throw new TubError(422, `there is no ${file} in it`);
   });
@@ -176,6 +178,7 @@ async function writeStaticPack(dir: string, name: string, choice: BuildChoice, w
   if (root === undefined) throw new TubError(422, 'there is no index.html in it, nor in public, dist, build, site, _site, docs or www; give the folder to serve as root');
   if (!existsSync(path.join(dir, root))) throw new TubError(422, `there is no folder ${root} in it`);
   const port = want ?? 80;
+  checkOwn(dir, ['Dockerfile']);
   if (existsSync(path.join(dir, 'Dockerfile'))) throw new TubError(409, 'it already has a Dockerfile: build it with the dockerfile pack instead');
   notes.push(`Serving ${root === '.' ? 'the top folder' : `${root}/`} with Caddy on port ${port}`);
   const dockerfile = [
@@ -196,6 +199,7 @@ async function writeRailpack(dir: string, name: string, choice: BuildChoice, wan
   const args = ['prepare', '.', '--plan-out', 'railpack-plan.json', '--info-out', 'railpack-info.json'];
   if (choice.buildCmd) args.push('--build-cmd', choice.buildCmd);
   if (choice.startCmd) args.push('--start-cmd', choice.startCmd);
+  checkOwn(dir, ['railpack-plan.json', 'railpack-info.json', ...APP_FILES.filter((f) => existsSync(path.join(dir, f)))]);
   try {
     const out = await run(bin, args, { cwd: dir, env: { NO_COLOR: '1' } });
     tools.onOutput?.(out);
@@ -254,6 +258,7 @@ async function writeCommon(dir: string, name: string, pack: Pack, service: Recor
 
 /** Adds lines to .dockerignore that it lacks, so the tub's secrets and data never end up in an image. */
 export async function keepOutOfImage(dir: string, lines: string[]): Promise<void> {
+  checkOwn(dir, ['.dockerignore']);
   const file = path.join(dir, '.dockerignore');
   const was = existsSync(file) ? await readFile(file, 'utf8') : '';
   const have = new Set(was.split('\n').map((l) => l.trim()));

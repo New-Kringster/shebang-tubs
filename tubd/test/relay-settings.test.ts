@@ -8,6 +8,10 @@ import { Holds } from '../src/parts/hold.ts';
 import { RELAY_FILES, RELAY_LABEL, relayHash } from '../src/relay/version.ts';
 import { run } from '../src/run.ts';
 
+/** What a stand-in for Docker says, in a file it reads: none of tubd's own environment reaches it. */
+const dockerSays=(bin:string,values:Record<string,string>)=>
+  writeFile(path.join(bin,'docker.says'),Object.entries(values).map(([k,v])=>`${k}='${v}'\n`).join(''));
+
 test('relay choices stay owner-controlled and never return private credentials', async t => {
   const dir = await mkdtemp(path.join(tmpdir(),'relay-choice-'));
   t.after(() => rm(dir,{recursive:true,force:true}));
@@ -50,6 +54,23 @@ test('relay choices stay owner-controlled and never return private credentials',
   await assert.rejects(settings.change(mapping),/beta/);
   await settings.change({kind:'join'});
   assert.equal(usesHostedRelay(dir),false);
+});
+
+test('the relay script is tubd\'s own and gets its settings', async t => {
+  const tubd = await mkdtemp(path.join(tmpdir(),'relay-script-'));
+  const was = process.env.TUBD_DIR;
+  process.env.TUBD_DIR = tubd;
+  t.after(async () => {
+    if (was === undefined) delete process.env.TUBD_DIR;
+    else process.env.TUBD_DIR = was;
+    await rm(tubd,{recursive:true,force:true});
+  });
+  const dir = path.join(tubd,'.tubd'), root = path.join(dir,'relay');
+  await mkdir(root,{recursive:true});
+  await writeFile(path.join(root,'pending.json'),JSON.stringify({host:'head.example.com',name:'studio',key:'a'.repeat(43),transport:'b'.repeat(43),routes:[]}));
+  const settings = new RelaySettings(dir,{relayName:'test',portTargets:()=>[],reloadRelay:async()=>{}},()=>undefined);
+  await settings.change({kind:'join',approval:(await settings.view()).invitation!.approval});
+  assert.equal(JSON.parse(await readFile(path.join(root,'connection.json'),'utf8')).host,'head.example.com');
 });
 
 test('service switches survive restart, preserve grants and roll back failed changes', async t=>{
@@ -145,6 +166,7 @@ test('the broker keeps its image through a refresh, until apply or --update',asy
     '-addext','subjectAltName=DNS:relay.example.com','-keyout','privkey.pem','-out','fullchain.pem'],{cwd:root});
   // Docker as setup.ts, a command of its own, finds it: tubd's image, the broker (absent when empty) and the images here.
   await writeFile(path.join(bin,'docker'),`#!/bin/sh
+. "$0.says"
 case "$1 $2" in
   "image inspect") case " $IMAGES " in *" \${5} "*) echo sha256:\${5}; exit 0;; esac
     echo "\${IMAGE_ERROR:-Error response from daemon: No such image: \$5}" >&2; exit 1;;
@@ -156,8 +178,9 @@ case "$*" in
 esac
 `,{mode:0o755});
   const setup=async(args:string[],broker='',images='tubd:old tubd:new',errors:Record<string,string>={})=>{
+    await dockerSays(bin,{BROKER:broker,IMAGES:images,...errors});
     await run(process.execPath,[path.join(import.meta.dirname,'../src/relay/setup.ts'),...args],
-      {env:{TUBD_DIR:dir,PATH:bin+':'+process.env.PATH,BROKER:broker,IMAGES:images,...errors}});
+      {env:{TUBD_DIR:dir,PATH:bin+':'+process.env.PATH}});
     return JSON.parse(await readFile(path.join(root,'compose.json'),'utf8')).services.broker.image;
   };
   assert.equal(await setup(['head','relay.example.com','203.0.113.12']),'tubd:new');
@@ -174,7 +197,8 @@ esac
   assert.equal(await readFile(path.join(root,'compose.json'),'utf8'),compose,'the running broker is left alone');
 
   // Pruned: through the dashboard, as pairing does it, so tubd's log has to say why the broker restarted.
-  const env={TUBD_DIR:dir,PATH:bin+':'+process.env.PATH,BROKER:'true tubd:old sha256:tubd:old config',IMAGES:'tubd:new'};
+  await dockerSays(bin,{BROKER:'true tubd:old sha256:tubd:old config',IMAGES:'tubd:new'});
+  const env={TUBD_DIR:dir,PATH:bin+':'+process.env.PATH};
   const was=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
   t.after(()=>{for(const [k,v] of Object.entries(was)) if(v===undefined) delete process.env[k]; else process.env[k]=v;});
   Object.assign(process.env,env);
@@ -372,6 +396,7 @@ test('a relay container moves only for a change of its own version or settings',
     '-addext','subjectAltName=DNS:relay.example.com','-keyout','privkey.pem','-out','fullchain.pem'],{cwd:root});
   // The broker is what $BROKER says; TURN is up to date. Every image name is the image $NOW by now.
   await writeFile(path.join(bin,'docker'),`#!/bin/sh
+. "$0.says"
 case "$*" in
   "image inspect"*) echo "$NOW";;
   # A missing label reads so, unless the format asks first.
@@ -385,8 +410,9 @@ esac
 `,{mode:0o755});
   const setup=async(args:string[],broker:string,now='sha256:was')=>{
     await writeFile(log,'');
+    await dockerSays(bin,{BROKER:broker,NOW:now,LOG:log});
     await run(process.execPath,[path.join(import.meta.dirname,'../src/relay/setup.ts'),...args],
-      {env:{TUBD_DIR:dir,PATH:bin+':'+process.env.PATH,BROKER:broker,NOW:now,LOG:log}});
+      {env:{TUBD_DIR:dir,PATH:bin+':'+process.env.PATH}});
     const {image,labels}=JSON.parse(await readFile(path.join(root,'compose.json'),'utf8')).services.broker;
     const up=(await readFile(log,'utf8')).split('\n').find(l=>l.startsWith('up '))!;
     return {image,label:labels[RELAY_LABEL],left:/ 60 turn$/.test(up)};

@@ -735,6 +735,7 @@ describe('address changes and deploys through the store, with stand-ins for Dock
       up: async () => void starts.push(await env()),
       ps: async () => [],
       config: async () => ({ services: { web: { image: 'nginx' } } }),
+      exportConfig: async () => ({ services: { web: { image: 'nginx' } } }),
     });
     const folder = async (to: string, meta: string) => {
       await mkdir(to, { recursive: true });

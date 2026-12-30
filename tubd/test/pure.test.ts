@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import { parse } from 'yaml';
 import { fixedHostPorts, lintTub, type ComposeConfig } from '../src/lint.ts';
@@ -90,6 +93,105 @@ describe('lintTub', () => {
       }),
     });
     assert.deepEqual(issues, [{ level: 'warning', service: 'app', message: 'anonymous volume at /app/node_modules is not kept with the tub; name it if its data matters' }]);
+  });
+
+  it('blocks other files outside the tub that Compose or a build would read', () => {
+    const lint = (service: ComposeConfig['services'][string], rest: Partial<ComposeConfig> = {}) =>
+      lintTub({ tubDir: dir, meta, takenPorts: new Map(), config: { services: { app: service }, ...rest } }).map((i) => (i.service ? `${i.service}: ` : '') + i.message);
+    const outside = 'is outside the tub folder, so it would not travel with the tub';
+    // Inside, or not on this machine.
+    assert.deepEqual(lint({ volumes: [{ type: 'bind', source: `${dir}/..data`, target: '/data' }] }), []);
+    assert.deepEqual(lint({ volumes: [{ type: 'bind', source: '/srv/tubs', target: '/data' }] }), [`app: bind mount /srv/tubs ${outside}`]);
+    assert.deepEqual(lint({ build: { context: dir, dockerfile: 'docker/Dockerfile' } }), []);
+    assert.deepEqual(lint({
+      security_opt: ['no-new-privileges:true', 'seccomp=unconfined', 'seccomp:./chrome.json'],
+      build: {
+        context: `${dir}/app`, dockerfile: '../docker/Dockerfile', ssh: ['default', `key=${dir}/key`], cache_from: ['me/app:cache', 'type=registry,ref=me/app', 'type=local,src=cache'], cache_to: ['type=local,dest=./cache'],
+        additional_contexts: { a: `${dir}/a`, b: 'docker-image://alpine', c: 'https://example.com/c.git', d: 'service:base', e: 'oci-layout://images/e:1' },
+      },
+    }, { secrets: { s: { file: `${dir}/s` }, t: { environment: 'T' } }, configs: { c: { content: 'x' } } }), []);
+    assert.deepEqual(lint({ build: { context: 'https://example.com/a.git#main', dockerfile: '../Dockerfile' } }), []);
+    // Outside.
+    assert.deepEqual(lint({}, { secrets: { s: { file: '/srv/s' } }, configs: { c: { file: '/srv/tubs/notes-other/c' } } }), [`secret s from /srv/s ${outside}`, `config c from /srv/tubs/notes-other/c ${outside}`]);
+    assert.deepEqual(lint({ build: { context: '/srv/tubs' } }), [`app: build context /srv/tubs ${outside}`]);
+    assert.deepEqual(lint({ build: { context: `${dir}/app`, dockerfile: '../../Dockerfile' } }), [`app: dockerfile /srv/tubs/Dockerfile ${outside}`]);
+    assert.deepEqual(lint({ build: { context: 'https://example.com/a.git', dockerfile: '/srv/Dockerfile' } }), [`app: dockerfile /srv/Dockerfile ${outside}`]);
+    assert.deepEqual(lint({ build: { context: dir, additional_contexts: { a: '/srv/a', b: 'oci-layout://../b' } } }), [`app: build context /srv/a ${outside}`, `app: build context ../b ${outside}`]);
+    assert.deepEqual(lint({ build: { context: dir, ssh: [`key=${dir}/key,../key`] } }), [`app: build ssh key ../key ${outside}`]);
+    assert.deepEqual(lint({ build: { context: dir, cache_from: ['type=local,src=../a'], cache_to: ['type=local,"DEST=b,c/../../../d"'] } }), [`app: build cache ../a ${outside}`, `app: build cache b,c/../../../d ${outside}`]);
+    assert.deepEqual(lint({ security_opt: ['seccomp:../chrome.json'] }), [`app: seccomp profile ../chrome.json ${outside}`]);
+    assert.deepEqual(lint({ use_api_socket: true }), ['app: mounts the Docker socket (use_api_socket), which would give the tub control of every tub on this machine']);
+  });
+
+  it('follows links in every path, and keeps those that stay in the tub', () => {
+    const tubDir = mkdtempSync(path.join(os.tmpdir(), 'tubd-links-'));
+    try {
+      const outside = 'is a link out of the tub folder, so it would not travel with the tub. Replace the link with the file or folder itself, or mount the other disk at that folder';
+      mkdirSync(path.join(tubDir, 'data', 'volumes'), { recursive: true });
+      symlinkSync('data', path.join(tubDir, 'in'));
+      symlinkSync('../other', path.join(tubDir, 'out'));
+      symlinkSync('/srv/pg', path.join(tubDir, 'data/volumes/pg'));
+      const said = (at: string) => lintTub({
+        tubDir, takenPorts: new Map(), keptVolumes: new Set([at === 'in' ? 'files' : 'pg']),
+        meta: parseMeta(`name: notes\nicon: ${at}/icon.svg\n`),
+        config: {
+          services: {
+            app: {
+              volumes: [{ type: 'bind', source: `${tubDir}/${at}/x`, target: '/x' }, { type: 'volume', source: at === 'in' ? 'files' : 'pg', target: '/y' }],
+              security_opt: [`seccomp:./${at}/s.json`],
+              build: { context: tubDir, dockerfile: `${at}/Dockerfile`, additional_contexts: { a: `${tubDir}/${at}` }, ssh: [`k=${tubDir}/${at}/key`], cache_from: [`type=local,src=${at}/cache`] },
+            },
+            two: { build: { context: `${tubDir}/${at}`, dockerfile: 'Dockerfile' } },
+          },
+          secrets: { s: { file: `${tubDir}/${at}/s` } },
+          configs: { c: { file: `${tubDir}/${at}/c` } },
+        },
+      }).map((i) => (i.service ? `${i.service}: ` : '') + i.message);
+      assert.deepEqual(said('in'), []);
+      assert.deepEqual(said('out'), [
+        `tub.yaml icon out/icon.svg ${outside}`,
+        `secret s from out/s ${outside}`, `config c from out/c ${outside}`, `volume pg at data/volumes/pg ${outside}`,
+        `app: seccomp profile out/s.json ${outside}`, `app: dockerfile out/Dockerfile ${outside}`, `app: build context out ${outside}`, `app: build ssh key out/key ${outside}`, `app: build cache out/cache ${outside}`,
+        `app: bind mount out/x ${outside}`,
+        `two: build context out ${outside}`,
+      ]);
+      // What a build leaves out counts when something is built there.
+      mkdirSync(path.join(tubDir, 'app'));
+      symlinkSync('../../other', path.join(tubDir, 'app', '.dockerignore'));
+      const one = (app: ComposeConfig['services'][string]) => lintTub({ tubDir, takenPorts: new Map(), meta: parseMeta('name: notes\n'), config: { services: { app } } }).map((i) => i.message);
+      assert.deepEqual(one({ image: 'a' }), []);
+      assert.deepEqual(one({ build: { context: `${tubDir}/app` } }), [`ignore file app/.dockerignore ${outside}`]);
+    } finally {
+      rmSync(tubDir, { recursive: true });
+    }
+  });
+
+  it('checks what the services tubd runs for an export may reach, and nothing else of them', () => {
+    const outside = 'is outside the tub folder, so it would not travel with the tub';
+    const socket = 'which would give the tub control of every tub on this machine';
+    const said = (service: ComposeConfig['services'][string], rest: Partial<ComposeConfig> = {}, name = 'export') => lintTub({
+      tubDir: dir, meta, takenPorts: new Map([[5432, 'other']]), keptVolumes: new Set(['kept']),
+      config: { services: { app: {} }, secrets: { both: { file: '/srv/both' } } },
+      exporting: { services: { app: { privileged: true, provider: {} }, [name]: service }, ...rest },
+    }).map((i) => `${i.level} ${i.service ? `${i.service}: ` : ''}${i.message}`).slice(1);
+    assert.deepEqual(said({ volumes: [{ type: 'bind', source: `${dir}/restore`, target: '/restore' }, { type: 'volume', source: 'kept', target: '/k' }, { type: 'bind', source: '/etc/localtime', target: '/etc/localtime' }] }), []);
+    // It publishes no port, and advice is for the services that stay up.
+    assert.deepEqual(said({ ports: [{ published: 5432, target: 5432 }], privileged: true, network_mode: 'host', volumes: [{ type: 'volume', target: '/tmp' }] }), []);
+    for (const name of ['export', 'constructor']) assert.deepEqual(said({ volumes: [{ type: 'bind', source: '/srv/x', target: '/x' }] }, {}, name), [`error ${name}: bind mount /srv/x ${outside}`]);
+    assert.deepEqual(said({ volumes: [{ type: 'bind', source: '/run/docker.sock', target: '/s' }], use_api_socket: true, provider: { type: 'x' }, build: { context: '/srv' } }), [
+      'error export: uses provider, which starts a program on this machine instead of a container',
+      `error export: mounts the Docker socket (use_api_socket), ${socket}`,
+      `error export: build context /srv ${outside}`,
+      `error export: mounts the Docker socket (/run/docker.sock), ${socket}`,
+    ]);
+    assert.match(said({ volumes: [{ type: 'volume', source: 'far', target: '/x' }] }).join(), /^error export: volume far at \/x is external/);
+    // One both have is told once.
+    assert.deepEqual(said({}, { secrets: { both: { file: '/srv/both' }, s: { file: '/srv/s' } }, configs: { c: { file: '/srv/c' } } }), [`error secret s from /srv/s ${outside}`, `error config c from /srv/c ${outside}`]);
+  });
+
+  it('blocks a service that starts a program instead of a container', () => {
+    const issues = lintTub({ tubDir: dir, meta, takenPorts: new Map(), config: config({ app: {}, db: { provider: { type: 'x' } } }) });
+    assert.deepEqual(issues, [{ level: 'error', service: 'db', message: 'uses provider, which starts a program on this machine instead of a container' }]);
   });
 
   it("blocks another tub's host port but ignores the public service's own ports", () => {

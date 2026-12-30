@@ -11,8 +11,34 @@ export class RunError extends Error {
   }
 }
 
+/**
+ * What a command gets of tubd's own environment: where things are, how to
+ * reach Docker and the internet, and the language. Each by name: the rest is
+ * tubd's alone, and commands hand on what they get, to apps and init scripts.
+ */
+const PASSED_ON = new Set([
+  'PATH', 'HOME', 'TMPDIR', 'XDG_CONFIG_HOME',
+  // Docker's command line, with Compose and buildx. Not DOCKER_AUTH_CONFIG, which holds passwords: registry logins are in Docker's config (src/modules/registries/).
+  'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS', 'DOCKER_TLS_VERIFY', 'DOCKER_API_VERSION',
+  'DOCKER_BUILDKIT', 'DOCKER_DEFAULT_PLATFORM', 'DOCKER_CONTENT_TRUST', 'DOCKER_CONTENT_TRUST_SERVER',
+  'BUILDX_BUILDER', 'BUILDX_CONFIG', 'BUILDKIT_PROGRESS', 'COMPOSE_BAKE', 'COMPOSE_PARALLEL_LIMIT',
+  // Where a login kept in the desktop's keychain is asked for (docker-credential-*).
+  'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'FTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'ftp_proxy', 'all_proxy', 'no_proxy',
+  // Certificate authorities of the owner's own.
+  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_CA_BUNDLE', 'GIT_SSL_CAINFO', 'NODE_EXTRA_CA_CERTS',
+]);
+/** The time zone and language: a tub may want others than tubd's. */
+export const LOCALE = /^(TZ|LANG|LANGUAGE|LC_[A-Z]+)$/;
+
+/** tubd's environment as the commands it runs get it. */
+export function passedOn(): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => PASSED_ON.has(key) || LOCALE.test(key)));
+}
+
 export interface RunOptions {
   cwd?: string;
+  /** Beside what every command gets (passedOn). */
   env?: Record<string, string | undefined>;
   /** Written to stdin, then stdin is closed. Used for passphrases, never argv. */
   input?: string;
@@ -26,7 +52,7 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {
       cwd: opts.cwd,
-      env: { ...process.env, ...opts.env },
+      env: { ...passedOn(), ...opts.env },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let out = '';

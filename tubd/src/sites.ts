@@ -18,6 +18,7 @@ import { lstat, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import { TubError } from './errors.ts';
+import { checkOwn, leavesTub } from './lint.ts';
 import type { Wanted } from './parts/wanted.ts';
 import { run } from './run.ts';
 
@@ -48,9 +49,9 @@ ENV WORKERD_ESBUILD=/opt/sites/esbuild
 ENTRYPOINT ["/opt/sites/workerd"]
 `;
 
-/** The folder's wrangler.json or wrangler.jsonc, if it has one. */
+/** The folder's wrangler.json or wrangler.jsonc, if it has one of its own. */
 export function wranglerFile(dir: string): string | undefined {
-  return WRANGLER_NAMES.find((n) => existsSync(path.join(dir, n)));
+  return WRANGLER_NAMES.find((n) => existsSync(path.join(dir, n)) && !leavesTub(dir, path.join(dir, n)));
 }
 
 /** wrangler.json(c) as JSON: comments and trailing commas removed, strings kept. */
@@ -90,7 +91,7 @@ export async function siteResources(dir: string): Promise<{ assets?: string; ent
   const compose = await readFile(path.join(dir, 'compose.yaml'), 'utf8');
   const header = compose.split('\n', 1)[0];
   if (!header.startsWith('# Written by shebang tubs from ')) return;
-  if (header.includes('(build pack: static)')) {
+  if (header.includes('(build pack: static)') && !leavesTub(dir, path.join(dir, 'Dockerfile'))) {
     const dockerfile = await readFile(path.join(dir, 'Dockerfile'), 'utf8');
     const assets = /^COPY (.+) \/srv$/m.exec(dockerfile)?.[1];
     if (assets) return { assets };
@@ -102,6 +103,7 @@ export async function siteResources(dir: string): Promise<{ assets?: string; ent
 
 export async function readSite(dir: string): Promise<{ file: string; functions: boolean; entry?: string; kv: boolean; assets?: string; notFound: NotFound }> {
   const file = wranglerFile(dir);
+  checkOwn(dir, file ? ['.assetsignore'] : WRANGLER_NAMES);
   if (!file) throw new TubError(422, 'a site needs a wrangler.json');
   let w: Wrangler;
   try {
@@ -113,6 +115,8 @@ export async function readSite(dir: string): Promise<{ file: string; functions: 
   const inside = (p: string, what: string) => {
     const n = path.posix.normalize(p.replace(/\\/g, '/'));
     if (n.startsWith('..') || path.posix.isAbsolute(n)) throw new TubError(422, `${file}: ${what} ${p} is outside the folder`);
+    const why = leavesTub(dir, path.join(dir, n));
+    if (why) throw new TubError(422, `${file}: ${what} ${p} ${why}`);
     if (!existsSync(path.join(dir, n))) throw new TubError(422, `${file}: ${what} ${p} is not in the folder`);
     return n;
   };
@@ -140,7 +144,10 @@ export async function readSite(dir: string): Promise<{ file: string; functions: 
  * whether it wrote. Run on every deploy of a site, its own compose file or not.
  */
 export async function protectSiteFiles(dir: string): Promise<boolean> {
-  if (!wranglerFile(dir)) return false;
+  if (!wranglerFile(dir)) {
+    checkOwn(dir, WRANGLER_NAMES);
+    return false;
+  }
   const site = await readSite(dir);
   if (site.assets !== '.') return false;
   const file = path.join(dir, '.assetsignore');

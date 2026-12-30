@@ -619,7 +619,7 @@ export class SiteCompose extends TubCompose {
   override async logsSince(since: string, tail: number): Promise<string> {
     return this.site.shared.has(this.site.name) ? '' : super.logsSince(since, tail);
   }
-  override followLogs(service: string | undefined, tail: number): ReturnType<TubCompose['followLogs']> {
+  override async followLogs(service: string | undefined, tail: number): ReturnType<TubCompose['followLogs']> {
     if (!this.site.shared.has(this.site.name)) return super.followLogs(service, tail);
     // A shared site has no log of its own: a child that prints nothing and waits to be killed.
     return spawn(process.execPath, ['-e', 'setInterval(() => {}, 1 << 30)'], { stdio: ['ignore', 'pipe', 'pipe'] });

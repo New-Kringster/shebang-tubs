@@ -1,6 +1,6 @@
 // Build packs: what tubd writes into a folder that has no compose file.
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -126,6 +126,43 @@ describe('build packs', () => {
     await refused({ 'wrangler.json': '{"main": "w.js"}', 'w.js': '' }, /functions need "compatibility_date"/);
     await refused({ 'wrangler.json': '{"assets": {"directory": ".", "not_found_handling": "nope"}}' }, /not_found_handling must be one of/);
     assert.deepEqual(parseJsonc('{"a": "// not a comment", /* c */ "b": [1,],}'), { a: '// not a comment', b: [1] });
+  });
+
+  it('build and serve only what is in the folder, whatever else has a link in it', async () => {
+    const elsewhere = await folder({ 'package.json': '{}', Dockerfile: 'FROM y\n', 'wrangler.json': '{"assets":{"directory":"."}}', 'public/index.html': 'x' });
+    const linked = async (files: Record<string, string>, ...links: string[]) => {
+      const d = await folder(files);
+      for (const name of links) await symlink(path.join(elsewhere, name), path.join(d, name));
+      return d;
+    };
+    const refused = async (work: Promise<unknown>, ...names: string[]) => {
+      const err = await work.then(() => assert.fail('it went ahead'), (e: unknown) => e as TubError);
+      assert.deepEqual(err.issues?.map((i) => i.message) ?? err.message, names.map((n) => `${n} is a link out of the tub folder, so it would not travel with the tub. Replace the link with the file itself`));
+    };
+    const railpack = path.join(elsewhere, 'railpack');
+    await writeFile(railpack, '#!/bin/sh\necho \'{}\' > railpack-plan.json\necho \'{}\' > railpack-info.json\n');
+    await chmod(railpack, 0o755);
+    const html = { 'index.html': 'x' };
+    const go = { 'go.mod': 'module x\n' };
+    const site = { 'wrangler.json': '{"assets":{"directory":"."}}', ...html };
+
+    // Used: refused, and nothing is written where the link leads.
+    await refused(applyPack(await linked({}, 'Dockerfile'), 'x'), 'Dockerfile');
+    await refused(applyPack(await linked({ Dockerfile: 'FROM x\n' }, '.dockerignore'), 'x'), '.dockerignore');
+    await refused(applyPack(await linked(html, '.dockerignore'), 'x'), '.dockerignore');
+    await refused(applyPack(await linked(html, 'gone').then((d) => symlink(path.join(elsewhere, 'gone'), path.join(d, 'Dockerfile')).then(() => d)), 'x'), 'Dockerfile');
+    await refused(applyPack(await linked(go, 'railpack-plan.json', 'railpack-info.json'), 'x', {}, { railpack }), 'railpack-plan.json', 'railpack-info.json');
+    await refused(applyPack(await linked({}, 'package.json'), 'x', {}, { railpack }), 'package.json');
+    await refused(applyPack(await linked({}, 'wrangler.json'), 'x', { pack: 'site' }), 'wrangler.json');
+    await refused(protectSiteFiles(await linked({}, 'wrangler.json')), 'wrangler.json');
+    await refused(applyPack(await linked(site, '.assetsignore'), 'x'), '.assetsignore');
+    for (const name of ['gone', '.dockerignore', 'railpack-plan.json', '.assetsignore']) await assert.rejects(stat(path.join(elsewhere, name)), name);
+    await assert.rejects(readSite(await linked({ 'wrangler.json': '{"assets":{"directory":"public"}}' }, 'public')), /assets\.directory public is a link out of the tub folder/);
+
+    // Not used: no matter.
+    assert.equal((await applyPack(await linked({ Dockerfile: 'FROM x\n' }, 'wrangler.json', 'package.json', 'railpack-plan.json', '.assetsignore'), 'x'))?.pack, 'dockerfile');
+    assert.equal((await applyPack(await linked(html, 'wrangler.json', '.assetsignore'), 'x'))?.pack, 'static');
+    assert.equal((await applyPack(await linked(site, '.dockerignore', 'package.json'), 'x'))?.pack, 'site');
   });
 
   it('read the port from EXPOSE', () => {

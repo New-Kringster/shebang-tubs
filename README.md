@@ -231,7 +231,7 @@ at most 2 GB of them by default; the oldest go first as new ones come in,
 and the newest always stays. Change the limits and schedule for every tub in
 Settings > Snapshots, or for one tub on its page. **Restore data** puts a
 snapshot back; **Restore data and code** also puts back the code the tub ran
-then.
+then. If that fails, the tub goes back to the code and data it had.
 
 For agents: `GET /v1/tubs/<name>/history`, `POST /v1/tubs/<name>/revert
 {version}`, `GET` and `POST /v1/tubs/<name>/snapshots`,
@@ -455,7 +455,10 @@ database or broker port) become the tub's public services. Named volumes stay
 in the tub folder, `compose.override.yaml` is read as `docker compose` reads
 it, and `/etc/localtime` mounts are fine. Refused, because they would not
 travel or would reach outside the tub: external volumes or ones with a
-driver, host paths outside the folder, and the Docker socket.
+driver, host paths and files compose.yaml names (`include`, `env_file`,
+`secrets`, a build's context) outside the folder, also through a link, the
+Docker socket, and services that are a program instead of a container
+(`provider`).
 
 ## Console
 

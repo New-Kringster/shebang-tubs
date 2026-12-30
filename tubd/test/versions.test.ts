@@ -3,7 +3,7 @@
 // real Docker: test/github-docker.ts.
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -113,6 +113,28 @@ describe('snapshots', () => {
     assert.equal(await readFile(path.join(dir, 'data', 'notes.db'), 'utf8'), 'rows: 1\n');
     assert.equal(await readFile(path.join(dir, '.env'), 'utf8'), 'SECRET=one\n');
     assert.deepEqual(await readdir(path.join(dir, 'data')), ['notes.db'], 'excluded live state is not in the snapshot');
+  });
+
+  it('knows which of the export excludes hold data it goes without', async () => {
+    const dir = await tub('s4');
+    await mkdir(path.join(dir, 'data', 'pg'));
+    await mkdir(path.join(dir, 'cache'));
+    await writeFile(path.join(dir, 'data', 'a.log'), '');
+    const exclude = ['data/pg', 'data/*.log', 'data/none', 'cache', '.env'];
+    assert.deepEqual(Snapshots.leftOut(dir, exclude), ['data/pg', 'data/*.log', '.env'], 'cache is code');
+    const disk = { snapshot: async () => {}, restore: async () => {} };
+    assert.deepEqual(Snapshots.leftOut(dir, exclude, { disk }), ['.env'], 'an instant one has all of data/');
+  });
+
+  it('replaces nothing when the data of an instant one is gone', async () => {
+    const dir = await tub('lost');
+    const snaps = new Snapshots(path.join(root, 'lost-state'));
+    await snaps.init();
+    const disk = { snapshot: (from: string, to: string) => cp(from, to, { recursive: true }), restore: async () => {} };
+    const { snapshot } = await snaps.take('lost', dir, { reason: 'manual', disk });
+    await rm(path.join(root, 'lost-state', 'snapshots', 'lost', `${snapshot.id}.data`), { recursive: true });
+    await assert.rejects(snaps.restore('lost', snapshot.id, dir), /the data of snapshot \S+ is gone, so it can't be restored$/);
+    assert.equal(await readFile(path.join(dir, 'data', 'notes.db'), 'utf8'), 'rows: 1\n');
   });
 
   it('expires by age even when the newest is old', async () => {
