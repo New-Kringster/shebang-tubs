@@ -85,8 +85,19 @@ if (process.env.TEST_ENGINE === '1') {
     return { endpoint: engine.endpoint, engine: 'local', runtime: 'test' };
   };
 }
+// The service that holds the tunnel, and whoever answers for the password
+// window, are in the test. Nothing here can touch this computer's network.
+const tunnelParts = process.env.TEST_TUNNEL && {
+  platform: process.env.TEST_TUNNEL_ON || 'linux', client: process.execPath, uid: 1000, patience: 200,
+  socket: process.env.TEST_TUNNEL_DIR + '/control.sock', unit: process.env.TEST_TUNNEL_DIR + '/unit',
+  async run(file, args) {
+    const { status } = await fetch(process.env.TEST_TUNNEL, { method: 'POST', body: JSON.stringify(args.slice(args.indexOf('tubs-tunnel') + 1)) });
+    if (status !== 200) throw Object.assign(new Error('Refused'), { code: status === 403 ? 126 : 1 });
+  },
+};
 void run({
   engine,
+  tunnelParts,
   localServer: process.env.TEST_NODE === '1',
   sshClient: (args) => {
     if (args.at(-1) !== 'server.invalid') throw Error('Only fixture destinations');

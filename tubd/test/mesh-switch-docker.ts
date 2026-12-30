@@ -3,9 +3,8 @@
 // switches the tunnel off and on without being root (mesh/client/control.go),
 // its owner moves it, and root takes it to the other head and away again.
 import assert from 'node:assert/strict';
-import { access, cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { access } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { account, docker, MeshLab } from './mesh-lab.ts';
 
@@ -14,8 +13,7 @@ const client = resolve('../mesh/dist/shebang-mesh-linux-' + arch);
 await access(client);
 const prefix = 'mesh-switch-' + process.pid + '-';
 const lab = new MeshLab(prefix);
-const root = await mkdtemp(join(tmpdir(), 'mesh-switch-'));
-const laptop = prefix + 'laptop', nas = prefix + 'nas', image = 'shebang-tubs/test-computer:' + process.pid;
+const laptop = prefix + 'laptop';
 const sudo = (...args: string[]) => docker('exec', laptop, ...args);
 const as = (user: string, ...args: string[]) => docker('exec', '-u', user, laptop, ...args);
 const socket = '/var/run/shebang-mesh/control.sock';
@@ -38,27 +36,12 @@ const pings = (address: string) => sudo('ping', '-c1', '-W1', address).then(() =
 const service = (key: string) => sudo('systemctl', 'show', 'shebang-mesh', '-P', key);
 const exists = (path: string) => sudo('test', '-e', path).then(() => true, () => false);
 try {
-  await cp(client, join(root, 'shebang-mesh'));
-  // Without udev, sysctl and the like: nothing here may reach the real computer.
-  await writeFile(join(root, 'Dockerfile'), [
-    'FROM debian:bookworm-slim',
-    'RUN apt-get update -qq && apt-get install -yqq --no-install-recommends systemd iproute2 iputils-ping nftables curl >/dev/null \\',
-    '  && systemctl mask systemd-sysctl systemd-modules-load systemd-udevd systemd-remount-fs systemd-logind getty.target dev-hugepages.mount sys-kernel-debug.mount sys-kernel-tracing.mount sys-fs-fuse-connections.mount \\',
-    '  && useradd -u 1000 braven && useradd -u 1001 guest',
-    'COPY shebang-mesh /usr/local/bin/shebang-mesh',
-    'CMD ["/bin/sh", "-c", "mount -o remount,rw /sys/fs/cgroup && exec /lib/systemd/systemd"]',
-  ].join('\n'));
-  await Promise.all([lab.init(), docker('build', '-q', '-t', image, root)]);
+  await Promise.all([lab.init(), lab.computerWith(client)]);
   const [home, work] = await Promise.all([lab.head('home'), lab.head('work')]);
   await home.hub.putNetwork(account, 'guests', {});
   const code = async (head: typeof home, name: string, uses = 1) =>
     (await head.hub.createCode(account, { network: 'default', deviceType: 'external', name, uses, ttlMinutes: 5 })).code;
-  await docker('run', '-d', '--name', laptop, '--hostname', 'laptop', '--cap-add', 'NET_ADMIN', '--cap-add', 'SYS_ADMIN',
-    '--security-opt', 'apparmor=unconfined', '--security-opt', 'seccomp=unconfined', '--device', '/dev/net/tun',
-    '--cgroupns', 'private', '--tmpfs', '/run', '--tmpfs', '/run/lock', '-e', 'container=docker', image);
-  await docker('run', '-d', '--name', nas, '--cap-add', 'NET_ADMIN', '--device', '/dev/net/tun', '--entrypoint', 'shebang-mesh',
-    image, 'up', '--code', await code(home, 'nas'), '--server', home.mesh, '--state', '/tmp/mesh');
-  await until('systemd', async () => /running|degraded/.test(await sudo('sh', '-c', 'systemctl is-system-running || true')));
+  await Promise.all([lab.computer('laptop', client), lab.device('nas', client, home, await code(home, 'nas'))]);
   const other = await until('the nas', async () => home.hub.view(account).nodes.find(n => n.name === 'nas' && n.online));
 
   await sudo('shebang-mesh', 'join', await code(home, 'laptop'), '--server', home.mesh, '--control', '1000');
@@ -127,8 +110,5 @@ try {
   console.log(await sudo('sh', '-c', 'journalctl -u shebang-mesh --no-pager -n 40; systemctl --failed --no-pager').catch(() => docker('logs', '--tail', '20', laptop)));
   throw error;
 } finally {
-  for (const name of [laptop, nas]) await docker('rm', '-f', '-v', name).catch(() => {});
   await lab.close();
-  await docker('image', 'rm', image).catch(() => {});
-  await rm(root, { recursive: true, force: true });
 }

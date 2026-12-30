@@ -210,7 +210,7 @@ export async function checkDashboard(dir, flags, binary) {
     await search.fill('desktop');
     const fleetResult = dashboardPage.locator('dialog.goto [data-desktop-tool=fleet]');
     await fleetResult.waitFor();
-    assert.equal(await dashboardPage.locator('[data-desktop-tool]').count(), 4);
+    assert.equal(await dashboardPage.locator('[data-desktop-tool]').count(), 5);
     await shoot('workspace-search');
     // A server-generated synthetic click cannot switch the trusted UI.
     await fleetResult.evaluate(el => el.click());
