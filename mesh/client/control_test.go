@@ -13,7 +13,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -169,6 +171,17 @@ func accepted(endpoint string) string {
 		strings.Repeat("A", 43) + `=","endpoint":"` + endpoint + `"}}`
 }
 
+// noService stands in for the tunnel this computer may really run.
+func noService(t *testing.T, calls *[]string) {
+	t.Helper()
+	real := stopTunnel
+	t.Cleanup(func() { stopTunnel = real })
+	stopTunnel = func(string) (func(), error) {
+		*calls = append(*calls, "stop")
+		return func() { *calls = append(*calls, "resume") }, nil
+	}
+}
+
 // Moving to another head: the new one has to accept this machine before the old one is told.
 func TestJoiningAnotherHeadKeepsTheOldOneUntilItWorked(t *testing.T) {
 	var calls []string
@@ -185,6 +198,7 @@ func TestJoiningAnotherHeadKeepsTheOldOneUntilItWorked(t *testing.T) {
 		t.Cleanup(s.Close)
 		return s
 	}
+	noService(t, &calls)
 	old, refuses, next := head("old", true), head("refuses", false), head("next", true)
 	dir := t.TempDir()
 	st := enrolled(old.URL)
@@ -199,6 +213,20 @@ func TestJoiningAnotherHeadKeepsTheOldOneUntilItWorked(t *testing.T) {
 	if kept, _ := loadState(dir); kept.Token != "shebang_node_secret" || len(calls) != 1 {
 		t.Fatal("a refused join changed something", calls)
 	}
+	// Its key can't be saved: the new head hears so, and the old tunnel goes on.
+	blocked := filepath.Join(dir, "state.json.tmp")
+	if err := os.Mkdir(blocked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
+	if _, err := enroll(next.URL, "CODE", dir); err == nil {
+		t.Fatal("joined without a key")
+	}
+	if got := strings.Join(calls, ","); got != "next POST /hub/v1/join,stop,next DELETE /hub/v1/node,resume" {
+		t.Fatal(got)
+	}
+	_ = os.Remove(blocked)
+	calls = nil
 	now, err := enroll(next.URL, "CODE", dir)
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +234,7 @@ func TestJoiningAnotherHeadKeepsTheOldOneUntilItWorked(t *testing.T) {
 	if now.Token != "new-token" || now.Control != 501 || now.Off || now.Config.Token != "" {
 		t.Fatalf("%+v", now)
 	}
-	if want := "next POST /hub/v1/join,old DELETE /hub/v1/node"; strings.Join(calls[1:], ",") != want {
+	if want := "next POST /hub/v1/join,stop,old DELETE /hub/v1/node"; strings.Join(calls, ",") != want {
 		t.Fatal(calls)
 	}
 }
@@ -252,8 +280,10 @@ func TestAHeadThatCannotBeUsedLeavesTheOldOneAlone(t *testing.T) {
 		"no such hub":  accepted("nowhere.invalid:51820"),
 		"no address":   strings.Replace(accepted("127.0.0.1:51820"), "100.80.16.9", "", 1),
 		"a broken key": strings.Replace(accepted("127.0.0.1:51820"), "AAAA", "", 1),
+		"a bad route":  strings.Replace(accepted("127.0.0.1:51820"), `"endpoint"`, `"allowedIps":["100.80.16.0/20","anywhere"],"endpoint"`, 1),
 	} {
 		var calls []string
+		noService(t, &calls)
 		head := func(name string) string {
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls = append(calls, name+" "+r.Method)
@@ -365,5 +395,88 @@ func TestTheServiceGetsItsOwnCopy(t *testing.T) {
 	}
 	if b, _ = os.ReadFile(victim); string(b) != "untouched" {
 		t.Fatal("wrote through a link")
+	}
+}
+
+// A strict umask, as some people give root, mustn't lock the person out of their own switch.
+func TestTheSwitchCanBeReachedUnderAStrictUmask(t *testing.T) {
+	old := syscall.Umask(0o077)
+	defer syscall.Umask(old)
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "run", "control.sock")
+	for i := 0; i < 2; i++ {
+		c, err := startControl(enrolled("https://head.example"), dir, sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.close()
+		if info, err := os.Stat(filepath.Dir(sock)); err != nil || info.Mode().Perm() != 0o755 {
+			t.Fatal(info.Mode(), err)
+		}
+		// Left by an earlier version.
+		if err := os.Chmod(filepath.Dir(sock), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+type answer struct {
+	*httptest.ResponseRecorder
+	during func()
+}
+
+func (a answer) Write(b []byte) (int, error) { a.during(); return a.ResponseRecorder.Write(b) }
+func (a answer) Flush()                      { a.during(); a.ResponseRecorder.Flush() }
+
+// Switched off, the program starts over. Whoever asked hears the answer first.
+func TestTheAnswerGoesOutBeforeTheTunnelStops(t *testing.T) {
+	c, _ := listenHere(t, enrolled("https://head.example"))
+	rec := answer{httptest.NewRecorder(), func() {
+		if len(c.switched) != 0 {
+			t.Error("told to stop before the answer was out")
+		}
+	}}
+	c.ServeHTTP(rec, httptest.NewRequest("PUT", "http://mesh/", strings.NewReader(`{"on":false}`)))
+	if !rec.Flushed || rec.Header().Get("content-length") != strconv.Itoa(rec.Body.Len()) {
+		t.Fatal("the answer may still be on its way", rec.Header())
+	}
+	if len(c.switched) != 1 {
+		t.Fatal("nobody was told")
+	}
+}
+
+// A tunnel that somebody runs by hand has no service to stop. It goes too, or both would use one interface.
+func TestATunnelRunByHandIsStopped(t *testing.T) {
+	run := func(updated time.Time) (*exec.Cmd, chan error) {
+		cmd := exec.Command("sleep", "30")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan error, 1)
+		go func() { ended <- cmd.Wait() }()
+		dir := t.TempDir()
+		saveStatus(dir, Status{PID: cmd.Process.Pid, UpdatedAt: updated.Unix()})
+		if err := stopByHand(dir); err != nil {
+			t.Fatal(err)
+		}
+		return cmd, ended
+	}
+	_, ended := run(time.Now())
+	select {
+	case <-ended:
+	default:
+		t.Fatal("it still runs")
+	}
+	// That one ended long ago. Something else may have its number now.
+	other, ended := run(time.Now().Add(-time.Minute))
+	select {
+	case <-ended:
+		t.Fatal("stopped something else")
+	case <-time.After(100 * time.Millisecond):
+		_ = other.Process.Kill()
+		<-ended
+	}
+	if err := stopByHand(t.TempDir()); err != nil {
+		t.Fatal(err)
 	}
 }

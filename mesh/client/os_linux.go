@@ -100,9 +100,17 @@ func stopService() (func(), error) {
 	}
 	return func() {
 		if state := strings.TrimSpace(string(was)); state != "inactive" && state != "failed" {
-			_ = run("systemctl", "start", "shebang-mesh.service")
+			_ = runService()
 		}
 	}, nil
+}
+
+// runService starts the service that is installed, if there is one.
+func runService() error {
+	if _, err := os.Stat(unitPath); err != nil {
+		return nil
+	}
+	return run("systemctl", "start", "shebang-mesh.service")
 }
 
 func removeService() error {

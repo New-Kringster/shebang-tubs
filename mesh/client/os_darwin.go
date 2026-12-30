@@ -87,10 +87,14 @@ func installService(exe, dir string) error {
 		return err
 	}
 	_ = run("launchctl", "bootout", "system/pro.shebang.mesh")
-	return loadService()
+	return runService()
 }
 
-func loadService() error {
+// runService starts the service that is installed, if there is one.
+func runService() error {
+	if _, err := os.Stat(plistPath); err != nil {
+		return nil
+	}
 	// One that was running takes a moment to go, and until then a new one is refused.
 	var err error
 	for i := 0; i < 20; i++ {
@@ -111,7 +115,7 @@ func stopService() (func(), error) {
 	_ = run("launchctl", "bootout", "system/pro.shebang.mesh")
 	for i := 0; i < 40; i++ {
 		if !loaded() {
-			return func() { _ = loadService() }, nil
+			return func() { _ = runService() }, nil
 		}
 		time.Sleep(250 * time.Millisecond)
 	}

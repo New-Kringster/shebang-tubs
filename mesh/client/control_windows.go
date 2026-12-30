@@ -15,4 +15,4 @@ func (c *control) keep(st *State, dir string, cfg *Config) {
 	st.Config = cfg
 	_ = saveState(dir, st)
 }
-func again() {}
+func again(string) {}

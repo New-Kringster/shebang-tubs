@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 // lockDir holds a folder until the function it returns is called.
@@ -65,4 +66,28 @@ func place(from, to string) error {
 		_ = os.Remove(next)
 	}
 	return err
+}
+
+// stopByHand stops a tunnel that runs without a service, "up" or
+// "join --foreground". Two would work on one interface.
+func stopByHand(dir string) error {
+	s, ok := loadStatus(dir)
+	// It writes every two seconds. An older one is over, and its number may be another program's.
+	if !ok || s.PID <= 1 || s.PID == os.Getpid() || time.Since(time.Unix(s.UpdatedAt, 0)) > 15*time.Second {
+		return nil
+	}
+	gone := func(err error) bool { return errors.Is(err, syscall.ESRCH) }
+	if err := syscall.Kill(s.PID, syscall.SIGTERM); err != nil {
+		if gone(err) {
+			return nil
+		}
+		return err
+	}
+	for i := 0; i < 50; i++ {
+		if gone(syscall.Kill(s.PID, 0)) {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return errors.New("the tunnel that runs here didn't stop")
 }
