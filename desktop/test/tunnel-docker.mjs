@@ -19,6 +19,9 @@ await access(client);
 const lab = new MeshLab('desktop-tunnel-' + process.pid + '-');
 const root = await mkdtemp(join(tmpdir(), 'desktop-tunnel-')), sockets = join(root, 'sockets'), unit = join(root, 'unit');
 await mkdir(sockets);
+// Where the code is left for the program, at the same place for both.
+process.env.TMPDIR = join(root, 'tmp');
+await mkdir(process.env.TMPDIR);
 const until = async (what, read, seconds = 20) => {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await delay(200)) {
     const got = await read();
@@ -50,7 +53,7 @@ try {
   } };
   const members = head => head.hub.view(account).nodes;
   // The computer sees the program where Desktop has it, and its switch is in a folder we can reach.
-  laptop = await lab.computer('laptop', client, '-v', dirname(client) + ':' + dirname(client) + ':ro', '-v', sockets + ':/run/shebang-mesh');
+  laptop = await lab.computer('laptop', client, '-v', dirname(client) + ':' + dirname(client) + ':ro', '-v', sockets + ':/run/shebang-mesh', '-v', process.env.TMPDIR + ':' + process.env.TMPDIR + ':ro');
   await docker('exec', laptop, 'rm', '/usr/local/bin/shebang-mesh');
   const sudo = (...args) => docker('exec', laptop, ...args), has = path => sudo('test', '-e', path).then(() => true, () => false);
   let no = false;
@@ -114,6 +117,7 @@ try {
   await sudo('shebang-mesh', 'join', code, '--server', workshop.mesh);
   tunnel.last = undefined;
   assert.equal((await tunnel.view()).state, 'locked');
+  await assert.rejects(tunnel.plug({ place: 'studio', network: 'default' }));
   assert.equal(await tunnel.allow(), true);
   await connected('workshop', 'default');
   console.log('A tunnel from a terminal gets its switch');

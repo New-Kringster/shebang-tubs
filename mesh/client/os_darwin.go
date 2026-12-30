@@ -11,7 +11,10 @@ import (
 )
 
 const supportsJoin = true
-const installDir = "/usr/local/bin"
+
+// servicePath is what the service runs: a copy that only root can change.
+// /usr/local/bin isn't such a place here. Homebrew on Intel gives it to a person.
+const servicePath = "/Library/PrivilegedHelperTools/pro.shebang.mesh"
 
 func requireRoot(what string) {
 	if os.Geteuid() != 0 {
@@ -84,6 +87,10 @@ func installService(exe, dir string) error {
 		return err
 	}
 	_ = run("launchctl", "bootout", "system/pro.shebang.mesh")
+	return loadService()
+}
+
+func loadService() error {
 	// One that was running takes a moment to go, and until then a new one is refused.
 	var err error
 	for i := 0; i < 20; i++ {
@@ -93,6 +100,22 @@ func installService(exe, dir string) error {
 		time.Sleep(250 * time.Millisecond)
 	}
 	return err
+}
+
+// stopService stops the tunnel and says how to go back to it.
+func stopService() (func(), error) {
+	loaded := func() bool { return run("launchctl", "print", "system/pro.shebang.mesh") == nil }
+	if !loaded() {
+		return func() {}, nil
+	}
+	_ = run("launchctl", "bootout", "system/pro.shebang.mesh")
+	for i := 0; i < 40; i++ {
+		if !loaded() {
+			return func() { _ = loadService() }, nil
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return nil, fmt.Errorf("the tunnel didn't stop")
 }
 
 func removeService() error {

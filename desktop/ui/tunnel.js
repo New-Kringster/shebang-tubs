@@ -23,7 +23,7 @@ export function tunnelScreen({ api, esc, icon, button, primary, badge, act, ask 
   function sockets(place) {
     return place.networks.map(n => {
       const here = same(view.at, { place: place.key, network: n.name });
-      return `<li><button type="button" class="tunnel-socket" data-place="${esc(place.key)}" data-network="${esc(n.name)}" data-color="${esc(n.color)}" aria-pressed="${here}">
+      return `<li><button type="button" class="tunnel-socket" data-place="${esc(place.key)}" data-network="${esc(n.name)}" data-color="${esc(n.color)}" aria-pressed="${here}"${view.state === 'locked' ? ' disabled' : ''}>
         <i class="tunnel-ring"></i><b>${esc(n.name)}</b>${n.devices === undefined ? '' : `<small>${device(n.devices)}</small>`}</button></li>`;
     }).join('');
   }
@@ -45,7 +45,7 @@ export function tunnelScreen({ api, esc, icon, button, primary, badge, act, ask 
       </div>
       <div class="tunnel-places">${view.places.map(p => `<section class="tunnel-place" aria-label="${esc(p.name)}">
         <h3>${icon(p.kind === 'hosted' ? 'connect' : p.kind === 'away' ? 'globe' : 'server')}${esc(p.name)}</h3><ul>${sockets(p)}</ul></section>`).join('')}</div>
-      <span class="tunnel-plug" aria-hidden="true"></span>`;
+      ${view.state === 'locked' ? '' : '<span class="tunnel-plug" aria-hidden="true"></span>'}`;
   }
 
   // Redrawn only when something on it changed, and never under a hand that pulls.

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -35,11 +36,7 @@ func cmdJoin(server, code, dir string, foreground, replace bool, user int) {
 		runTunnel(st, dir)
 		return
 	}
-	exe, err := os.Executable()
-	if err == nil {
-		exe, _ = filepath.EvalSymlinks(exe)
-	}
-	if err := installService(exe, dir); err != nil {
+	if err := startService(dir); err != nil {
 		fail("Joined, but the service couldn't be installed: %v\nRun `shebang-mesh up` to bring the tunnel up by hand.", err)
 	}
 	fmt.Println("The tunnel runs as a service and starts with the machine.")
@@ -51,21 +48,44 @@ func cmdJoin(server, code, dir string, foreground, replace bool, user int) {
 // it with this program, which may be newer than the one that joined.
 func cmdControl(dir string, user int) {
 	requireRoot("control")
-	st, err := loadState(dir)
-	if err != nil || st.Token == "" {
+	if st, err := loadState(dir); err != nil || st.Token == "" {
 		fail("This machine isn't on a mesh hub.")
 	}
-	st.Control, st.Off = user, false
-	if err := saveState(dir, st); err != nil {
-		fail("Couldn't save who may switch the tunnel: %v", err)
+	// The running tunnel saves too, and would put back who could switch it before.
+	resume, err := stopService()
+	if err != nil {
+		fail("Couldn't stop the tunnel: %v", err)
 	}
-	exe, err := os.Executable()
+	st, err := loadState(dir)
+	if err == nil && st.Token == "" {
+		err = errors.New("it was just removed from its hub")
+	}
 	if err == nil {
-		err = installService(exe, dir)
+		st.Control, st.Off = user, false
+		err = saveState(dir, st)
 	}
 	if err != nil {
+		resume()
+		fail("Couldn't save who may switch the tunnel: %v", err)
+	}
+	if err := startService(dir); err != nil {
 		fail("Couldn't restart the tunnel: %v", err)
 	}
+}
+
+// startService has the service run its own copy of this program.
+func startService(dir string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		return err
+	}
+	if err := place(exe, servicePath); err != nil {
+		return err
+	}
+	return installService(servicePath, dir)
 }
 
 func joinWith(server, code, dir string) *State {
@@ -89,13 +109,28 @@ func enroll(server, code, dir string) (*State, error) {
 	}
 	st := &State{Server: server, Token: cfg.Token, PrivateKey: priv, Config: cfg}
 	cfg.Token = ""
+	if st.Token == "" {
+		return nil, fmt.Errorf("Couldn't join: %s sent no key for this machine", server)
+	}
 	old, err := loadState(dir)
 	joined := err == nil && old.Token != ""
+	resume := func() {}
 	if joined {
 		st.Control = old.Control
+		// Nothing is given up for a head that this machine can't use. And the
+		// tunnel to the old one stops first: one from before 0.2.0 would take
+		// the new key and service down with it once it hears that it left.
+		if err = usable(cfg); err == nil {
+			resume, err = stopService()
+		}
+		if err != nil {
+			_ = apiLeave(server, st.Token)
+			return nil, fmt.Errorf("Couldn't move to %s: %w", server, err)
+		}
 	}
 	if err := saveState(dir, st); err != nil {
 		_ = apiLeave(server, st.Token)
+		resume()
 		return nil, fmt.Errorf("Couldn't save this machine's key in %s: %w", dir, err)
 	}
 	if joined {
@@ -104,6 +139,21 @@ func enroll(server, code, dir string) (*State, error) {
 		}
 	}
 	return st, nil
+}
+
+// usable: whether a tunnel can be made from what a head sent.
+func usable(cfg *Config) error {
+	if net.ParseIP(cfg.Node.Address) == nil {
+		return errors.New("it gave this machine no address")
+	}
+	if _, err := keyHex(cfg.Hub.PublicKey); err != nil {
+		return fmt.Errorf("it sent no valid key: %w", err)
+	}
+	if hubEndpoint(cfg) == "" {
+		return errors.New("it didn't say where its hub is")
+	}
+	_, err := hubPeer(cfg)
+	return err
 }
 
 func cmdUp(server, code, dir string) {
@@ -147,7 +197,9 @@ func switchOf(st *State, dir string) *control {
 	fmt.Println("The tunnel is switched off at this computer.")
 	if c == nil {
 		// Never go on by itself. "shebang-mesh control" turns it on.
-		select {}
+		for {
+			time.Sleep(time.Hour)
+		}
 	}
 	c.untilOn()
 	fmt.Println("The tunnel was switched on.")
@@ -418,21 +470,25 @@ func dropControl() {
 func cmdLeave(dir string) {
 	requireRoot("leave")
 	st, err := loadState(dir)
+	// First, so the tunnel can't write or clean up beside this.
+	if err := removeService(); err != nil {
+		fmt.Fprintf(os.Stderr, "couldn't remove the service: %v\n", err)
+	}
 	if err == nil && st.Token != "" {
 		if err := apiLeave(st.Server, st.Token); err != nil {
 			fmt.Fprintf(os.Stderr, "services didn't confirm (%v); removing this machine's side anyway\n", err)
 		}
-	}
-	if err := removeService(); err != nil {
-		fmt.Fprintf(os.Stderr, "couldn't remove the service: %v\n", err)
 	}
 	dropInterface()
 	removeFilter()
 	restoreResolv(dir)
 	_ = os.RemoveAll(dir)
 	dropControl()
-	if exe, err := os.Executable(); err == nil && filepath.Base(exe) == "shebang-mesh" && filepath.Dir(exe) == installDir {
-		_ = os.Remove(exe)
+	// The service's copy, and the one people type.
+	for _, path := range []string{servicePath, "/usr/local/bin/shebang-mesh"} {
+		if path != "" {
+			_ = os.Remove(path)
+		}
 	}
 	fmt.Println("Left the mesh hub. The service, the key and shebang-mesh are removed.")
 }

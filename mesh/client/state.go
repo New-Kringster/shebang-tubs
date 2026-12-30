@@ -40,10 +40,21 @@ func loadState(dir string) (*State, error) {
 	return &s, json.Unmarshal(b, &s)
 }
 
+// saveState and saveRunning take turns, also between programs: joining runs
+// beside the tunnel it replaces.
 func saveState(dir string, s *State) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return writeState(dir, s)
+}
+
+func writeState(dir string, s *State) error {
 	b, _ := json.MarshalIndent(s, "", "  ")
 	tmp := filepath.Join(dir, "state.json.tmp")
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
@@ -86,6 +97,11 @@ var errMoved = errors.New("this machine is on another mesh hub now")
 // saveRunning saves what a running tunnel keeps, unless it is no longer the
 // one this machine has: another join, or leaving, wins over an old tunnel.
 func saveRunning(dir, token string, s *State) error {
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	now, err := loadState(dir)
 	if err != nil {
 		return err
@@ -93,7 +109,7 @@ func saveRunning(dir, token string, s *State) error {
 	if now.Token != token {
 		return errMoved
 	}
-	return saveState(dir, s)
+	return writeState(dir, s)
 }
 
 func markRemoved(dir, token string) error {

@@ -1,4 +1,5 @@
 // Test-only Electron entry. Never present in a package.
+import { readFile } from 'node:fs/promises';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -91,7 +92,9 @@ const tunnelParts = process.env.TEST_TUNNEL && {
   platform: process.env.TEST_TUNNEL_ON || 'linux', client: process.execPath, uid: 1000, patience: 200,
   socket: process.env.TEST_TUNNEL_DIR + '/control.sock', unit: process.env.TEST_TUNNEL_DIR + '/unit',
   async run(file, args) {
-    const { status } = await fetch(process.env.TEST_TUNNEL, { method: 'POST', body: JSON.stringify(args.slice(args.indexOf('tubs-tunnel') + 1)) });
+    const words = args.slice(args.indexOf('tubs-tunnel') + 1);
+    if (words[0] === 'join') words[2] = await readFile(words[2], 'utf8');
+    const { status } = await fetch(process.env.TEST_TUNNEL, { method: 'POST', body: JSON.stringify(words) });
     if (status !== 200) throw Object.assign(new Error('Refused'), { code: status === 403 ? 126 : 1 });
   },
 };

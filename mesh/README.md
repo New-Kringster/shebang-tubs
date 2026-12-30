@@ -37,13 +37,21 @@ token or the private key. Joining, moving to another head and leaving still
 need root:
 
 - `join --replace` moves a computer to another head. The first enrollment is
-  given up only after the new head has accepted the code. The switch stays
-  with the same person.
+  given up only after the new head has accepted the code and sent something a
+  tunnel can be made from. The old tunnel stops before anything is saved, so
+  it can't clean up after the new one. The switch stays with the same person.
 - `control UID` adds the switch to a computer that joined without one.
+
+The service runs its own copy of the program, in a folder only root can
+change: `/usr/local/bin/shebang-mesh` on Linux and
+`/Library/PrivilegedHelperTools/pro.shebang.mesh` on macOS, where Homebrew can
+own `/usr/local/bin`. Pass a code as `SHEBANG_MESH_CODE` when other people use
+the computer, because they can read arguments.
 
 Tubs Desktop's Tunnel page uses this (`desktop/src/tunnel.mjs`). After changing
 the client, build it into `mesh/dist` and run `node test/mesh-switch-docker.ts`
-in tubd: a computer with systemd and two heads, all in Docker.
+in tubd: a computer with systemd and two heads, all in Docker. Set
+`MESH_OLD_CLIENT` to a 0.1.0 build to move a computer that still runs it.
 
 ## IPv6 transport
 

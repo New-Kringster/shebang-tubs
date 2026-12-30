@@ -4,7 +4,10 @@
 // this person can open, so turning the tunnel on and off asks for nothing.
 // Joining, moving to another head and leaving ask for an admin password.
 import { existsSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { request as ask } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { rackColor } from '../ui/assets/vlan.js';
 import { check, Notice, post, request } from './common.mjs';
@@ -17,21 +20,18 @@ const networkName = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const QUIET = 180e3;
 
 // The only thing that runs with admin rights. Everything that varies is an
-// argument, and was checked before.
+// argument, and was checked before. The code to join with comes in a file:
+// anyone on this computer can read a program's arguments. The program puts a
+// copy of itself where only root can change it, and the service runs that.
 const SCRIPT = `set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
-to=/usr/local/bin/shebang-mesh
-place() {
-  mkdir -p /usr/local/bin
-  cp "$1" "$to.new"
-  chown 0:0 "$to.new"
-  chmod 755 "$to.new"
-  mv -f "$to.new" "$to"
-}
 case "$1" in
-  join) place "$2"; exec "$to" join "$3" --server "$4" --control "$5" --replace ;;
-  control) place "$2"; exec "$to" control "$3" ;;
-  leave) exec "$to" leave ;;
+  join)
+    SHEBANG_MESH_CODE=$(cat "$3")
+    export SHEBANG_MESH_CODE
+    exec "$2" join --server "$4" --control "$5" --replace ;;
+  control) exec "$2" control "$3" ;;
+  leave) exec "$2" leave ;;
 esac
 exit 64`;
 
@@ -140,6 +140,7 @@ export class Tunnel {
   async plug({ place: key, network }) {
     const here = await this.here();
     check(here.state !== 'unsupported', 'The tunnel isn’t available on Windows yet.');
+    check(here.state !== 'locked', 'Tubs needs permission to switch this tunnel.');
     const place = (await this.places()).find(p => p.key === key);
     check(place?.networks.some(n => n.name === network), 'This network no longer exists.');
     if (here.id && place.nodes.has(here.id)) {
@@ -152,6 +153,7 @@ export class Tunnel {
     check(existsSync(this.client), 'Couldn’t plug in to ' + place.name + '. Try again.');
     check(place.open, place.name + ' didn’t provide a way to connect. Check its network in Fleet.');
     const made = await this.fleet.direct(place.row, place.path + '/codes', post({ network, deviceType: 'external', uses: 1, ttlMinutes: 10 }), 15000);
+    const folder = await mkdtemp(join(tmpdir(), 'tubs-tunnel-')), file = join(folder, 'code');
     let joined = false;
     try {
       const [, code, address] = /^shebang-mesh join ([A-Z0-9]{4}(?:-[A-Z0-9]{4}){2}) --server (\S{1,300})$/.exec(made.commands?.join) ?? [];
@@ -160,9 +162,11 @@ export class Tunnel {
       // Before a password is asked for something that can't work.
       const usable = await request(server.origin + '/hub/v1/join/check', post({ code })).catch(() => ({}));
       check(usable.ok, 'This computer can’t reach ' + place.name + '. Check its address in Fleet.');
-      if (!await this.asAdmin(['join', this.client, code, server.origin, String(this.uid)], 'Couldn’t plug in to ' + place.name + '. Try again.')) return false;
+      await writeFile(file, code, { mode: 0o600 });
+      if (!await this.asAdmin(['join', this.client, file, server.origin, String(this.uid)], 'Couldn’t plug in to ' + place.name + '. Try again.')) return false;
       joined = true;
     } finally {
+      await rm(folder, { recursive: true, force: true }).catch(() => {});
       // Never leave a way in behind that nobody used.
       if (!joined && made.id) await this.fleet.direct(place.row, place.path + '/codes/' + encodeURIComponent(made.id), { method: 'DELETE' }).catch(() => {});
     }
@@ -173,13 +177,15 @@ export class Tunnel {
 
   /** Lets this person switch a tunnel that was set up without them. */
   async allow() {
+    check(existsSync(this.client), 'Couldn’t set up the switch. Try again.');
     if (!await this.asAdmin(['control', this.client, String(this.uid)], 'Couldn’t set up the switch. Try again.')) return false;
     await this.until(v => v.id);
     return true;
   }
 
   async remove() {
-    if (!await this.asAdmin(['leave'], 'Couldn’t remove the tunnel. Try again.')) return false;
+    check(existsSync(this.client), 'Couldn’t remove the tunnel. Try again.');
+    if (!await this.asAdmin(['leave', this.client], 'Couldn’t remove the tunnel. Try again.')) return false;
     this.last = undefined;
     await this.until(v => v.state === 'none');
     this.readAt = 0;

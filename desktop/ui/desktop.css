@@ -680,7 +680,8 @@ body.desktop-setup .role-choice:is(:hover, :focus-visible) { background: #383b3e
 .tunnel-socket { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 54px; padding: 8px 18px 8px 24px; background: none; text-align: left; }
 .tunnel-socket b { flex: 1; font-weight: 600; font-size: 14.5px; }
 .tunnel-socket small { color: var(--ink-3); font-size: 12.5px; }
-.tunnel-socket:is(:hover, .over) { background: color-mix(in oklab, var(--wire) 13%, #0000); }
+.tunnel-socket:disabled { color: inherit; opacity: .55; cursor: default; }
+.tunnel-socket:is(:hover:enabled, .over) { background: color-mix(in oklab, var(--wire) 13%, #0000); }
 .tunnel-socket:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
 /* Two holes in a ring of the network's color. */
 .tunnel-ring { flex: none; width: 30px; height: 30px; border: 2.5px solid var(--wire); border-radius: 50%; background: radial-gradient(circle at 34% 50%, var(--wire) 2.2px, #0000 2.8px), radial-gradient(circle at 66% 50%, var(--wire) 2.2px, #0000 2.8px), #070808; transition: scale .15s; }

@@ -2,6 +2,8 @@
 // A computer with systemd joins two throwaway heads for good. Its own user
 // switches the tunnel off and on without being root (mesh/client/control.go),
 // its owner moves it, and root takes it to the other head and away again.
+// With MESH_OLD_CLIENT=<shebang-mesh 0.1.0> it also moves a computer that
+// still runs that one, which doesn't know that it can be moved.
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -105,6 +107,22 @@ try {
   for (const path of [socket, '/var/lib/shebang-mesh', '/usr/local/bin/shebang-mesh', '/etc/systemd/system/shebang-mesh.service'])
     assert.equal(await exists(path), false, path + ' is left behind');
   console.log('The switch added later, and nothing left after leaving');
+
+  if (process.env.MESH_OLD_CLIENT) for (let round = 1; round <= 5; round++) {
+    await docker('cp', resolve(process.env.MESH_OLD_CLIENT), laptop + ':/usr/local/bin/shebang-mesh');
+    await docker('cp', client, laptop + ':/opt/new-mesh');
+    await sudo('shebang-mesh', 'join', await code(home, 'laptop'), '--server', home.mesh);
+    await until('online with the old program', async () => home.hub.view(account).nodes.some(n => n.name === 'laptop' && n.online));
+    await sudo('/opt/new-mesh', 'join', await code(work, 'laptop'), '--server', work.mesh, '--replace', '--control', '1000');
+    await connected(work.mesh);
+    await delay(1500);
+    await connected(work.mesh);
+    assert.equal(await service('ActiveState'), 'active');
+    assert.equal(home.hub.view(account).nodes.some(n => n.name === 'laptop'), false);
+    await sudo('shebang-mesh', 'leave');
+    assert.equal(await exists('/var/lib/shebang-mesh'), false);
+    console.log('Moved from the old program, round ' + round);
+  }
   console.log('PASS');
 } catch (error) {
   console.log(await sudo('sh', '-c', 'journalctl -u shebang-mesh --no-pager -n 40; systemctl --failed --no-pager').catch(() => docker('logs', '--tail', '20', laptop)));

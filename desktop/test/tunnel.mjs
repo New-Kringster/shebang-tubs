@@ -224,6 +224,9 @@ try {
   service.close();
   service.closeAllConnections();
   await page.getByRole('button', { name: 'Allow' }).waitFor();
+  // Nobody knows where the cable goes, so there is none to pull.
+  assert.equal(await page.locator('.tunnel-plug').count(), 0);
+  assert.equal(await page.locator('.tunnel-socket:enabled').count(), 0);
   await shot('locked');
   await listen(service, join(root, 'control.sock'));
   await plugged('workshop', 'tools');
@@ -231,7 +234,7 @@ try {
   await page.getByRole('button', { name: 'Remove from network' }).click();
   await ask(page).getByRole('button', { name: 'Remove' }).click();
   await says('Not plugged in');
-  assert.deepEqual(asked.at(-1), ['leave']);
+  assert.equal(asked.at(-1)[0], 'leave');
 
   noNetworks = true;
   await launch();

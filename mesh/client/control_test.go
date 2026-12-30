@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -163,6 +164,11 @@ func TestASwitchedOffTunnelWaitsUntilItIsSwitchedOn(t *testing.T) {
 	}
 }
 
+func accepted(endpoint string) string {
+	return `{"token":"new-token","node":{"id":"n_2","name":"laptop","network":"guests","address":"100.80.16.9"},"hub":{"publicKey":"` +
+		strings.Repeat("A", 43) + `=","endpoint":"` + endpoint + `"}}`
+}
+
 // Moving to another head: the new one has to accept this machine before the old one is told.
 func TestJoiningAnotherHeadKeepsTheOldOneUntilItWorked(t *testing.T) {
 	var calls []string
@@ -174,7 +180,7 @@ func TestJoiningAnotherHeadKeepsTheOldOneUntilItWorked(t *testing.T) {
 				_, _ = w.Write([]byte(`{"error":"used up"}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"token":"new-token","node":{"id":"n_2","name":"laptop","network":"guests"}}`))
+			_, _ = w.Write([]byte(accepted("127.0.0.1:51820")))
 		}))
 		t.Cleanup(s.Close)
 		return s
@@ -235,5 +241,129 @@ func TestTheOldTunnelLeavesTheNewHeadsStateAlone(t *testing.T) {
 	}
 	if saved, _ := loadState(c.dir); !saved.Removed || saved.Token != "" {
 		t.Fatalf("%+v", saved)
+	}
+}
+
+// Another head may accept this machine and still be no use to it. Then nothing is given up.
+func TestAHeadThatCannotBeUsedLeavesTheOldOneAlone(t *testing.T) {
+	for what, answer := range map[string]string{
+		"no token":     strings.Replace(accepted("127.0.0.1:51820"), "new-token", "", 1),
+		"no hub":       `{"token":"new-token","node":{"id":"n_2","address":"100.80.16.9"}}`,
+		"no such hub":  accepted("nowhere.invalid:51820"),
+		"no address":   strings.Replace(accepted("127.0.0.1:51820"), "100.80.16.9", "", 1),
+		"a broken key": strings.Replace(accepted("127.0.0.1:51820"), "AAAA", "", 1),
+	} {
+		var calls []string
+		head := func(name string) string {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls = append(calls, name+" "+r.Method)
+				_, _ = w.Write([]byte(answer))
+			}))
+			t.Cleanup(s.Close)
+			return s.URL
+		}
+		dir, old, next := t.TempDir(), head("old"), head("next")
+		if err := saveState(dir, enrolled(old)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := enroll(next, "CODE", dir); err == nil {
+			t.Fatal(what + ": joined")
+		}
+		if kept, err := loadState(dir); err != nil || kept.Token != "shebang_node_secret" || kept.Server != old {
+			t.Fatal(what+": the first enrollment is gone", err)
+		}
+		want := "next POST,next DELETE"
+		if what == "no token" {
+			want = "next POST"
+		}
+		if got := strings.Join(calls, ","); got != want {
+			t.Fatal(what, got)
+		}
+	}
+}
+
+// An old tunnel that saves at the very moment this machine moves mustn't win.
+func TestSavesTakeTurns(t *testing.T) {
+	old, moved := enrolled("https://old.example"), enrolled("https://new.example")
+	moved.Token = "new-token"
+	for i := 0; i < 150; i++ {
+		dir := t.TempDir()
+		if err := saveState(dir, old); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		for w := 0; w < 3; w++ {
+			go func() {
+				for j := 0; j < 12; j++ {
+					_ = saveRunning(dir, old.Token, old)
+				}
+				done <- struct{}{}
+			}()
+		}
+		if err := saveState(dir, moved); err != nil {
+			t.Fatal(err)
+		}
+		for w := 0; w < 3; w++ {
+			<-done
+		}
+		if now, err := loadState(dir); err != nil || now.Token != "new-token" {
+			t.Fatalf("round %d: %+v %v", i, now, err)
+		}
+	}
+}
+
+// Off, and its switch can't be opened: it waits. It must not crash and start over.
+func TestOffWithoutASwitchWaits(t *testing.T) {
+	if os.Getenv("MESH_TEST_OFF") == "1" {
+		st := enrolled("https://head.example")
+		st.Off = true
+		switchOf(st, t.TempDir())
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestOffWithoutASwitchWaits$", "-test.timeout=0")
+	cmd.Env = append(os.Environ(), "MESH_TEST_OFF=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err := <-ended:
+		t.Fatal("it ended:", err)
+	case <-time.After(time.Second):
+		_ = cmd.Process.Kill()
+		<-ended
+	}
+}
+
+// What the service runs is a copy in a folder that only root can change.
+func TestTheServiceGetsItsOwnCopy(t *testing.T) {
+	dir := t.TempDir()
+	from, to, victim := filepath.Join(dir, "download"), filepath.Join(dir, "root", "shebang-mesh"), filepath.Join(dir, "victim")
+	for path, text := range map[string]string{from: "program", victim: "untouched"} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Dir(to), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Someone left a link where the copy is prepared.
+	if err := os.Symlink(victim, to+".new"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := place(from, to); err != nil {
+			t.Fatal(err)
+		}
+		from = to
+	}
+	b, _ := os.ReadFile(to)
+	info, err := os.Lstat(to)
+	if err != nil || string(b) != "program" || info.Mode() != 0o755 {
+		t.Fatal(string(b), info, err)
+	}
+	if b, _ = os.ReadFile(victim); string(b) != "untouched" {
+		t.Fatal("wrote through a link")
 	}
 }

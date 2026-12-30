@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Notice } from '../src/common.mjs';
 import { Tunnel } from '../src/tunnel.mjs';
@@ -55,7 +55,7 @@ async function setup(t, { joined, platform = 'linux', machines, unreachable } = 
       const { method = 'GET' } = options, body = options.body && JSON.parse(options.body);
       if (method !== 'GET') seen.calls.push([id, method, path, ...body ? [body] : []]);
       if (machines[id].broken) throw new Notice('No response.');
-      if (method === 'POST' && path.endsWith('/codes')) return seen.code ?? { id: 'c_1', code: 'K7QX-9MPA-R2TD', commands: { join: 'shebang-mesh join K7QX-9MPA-R2TD --server ' + server } };
+      if (method === 'POST' && path.endsWith('/codes')) return seen.answer ?? { id: 'c_1', code: 'K7QX-9MPA-R2TD', commands: { join: 'shebang-mesh join K7QX-9MPA-R2TD --server ' + server } };
       if (method === 'PUT') { const node = /nodes\/(.+)$/.exec(path); if (node) mesh.node.network = body.network; return {}; }
       if (method === 'DELETE') return {};
       const answer = machines[id][path];
@@ -66,8 +66,9 @@ async function setup(t, { joined, platform = 'linux', machines, unreachable } = 
   const tunnel = new Tunnel({ fleet, client, platform, uid: 1000, socket, unit, patience: 60,
     run: async (file, args, options) => {
       seen.root.push([file, args, options]);
-      if (seen.fail) throw Object.assign(new Error('secret words from a program'), seen.fail);
       const words = args.slice(args.indexOf('tubs-tunnel') + 1);
+      if (words[0] === 'join') seen.code = { path: words[2], text: await readFile(words[2], 'utf8'), mode: (await stat(words[2])).mode & 0o777, folder: (await stat(dirname(words[2]))).mode & 0o777 };
+      if (seen.fail) throw Object.assign(new Error('secret words from a program'), seen.fail);
       if (words[0] === 'join') {
         const fresh = !mesh;
         mesh = { version: '0.2.0', on: true, server: words[3], lastHandshake: now(), stale: false, node: { id: 'n_new', name: 'laptop', network: seen.calls.findLast(c => c[2].endsWith('/codes'))[3].network, address: '100.80.17.2' } };
@@ -180,11 +181,33 @@ test('Joining: a code for one computer, checked before the password is asked', a
   const [file, args, options] = it.seen.root[0];
   assert.equal(file, '/usr/bin/pkexec');
   assert.deepEqual(args.slice(0, 3), ['--disable-internal-agent', '/bin/sh', '-c']);
-  assert.deepEqual(args.slice(args.indexOf('tubs-tunnel')), ['tubs-tunnel', 'join', it.client, 'K7QX-9MPA-R2TD', it.server, '1000']);
+  assert.deepEqual(args.slice(args.indexOf('tubs-tunnel')), ['tubs-tunnel', 'join', it.client, it.seen.code.path, it.server, '1000']);
   assert.deepEqual(options, { cwd: '/', env: { PATH: '/usr/bin:/bin', LANG: 'C' }, timeout: 0 });
   const view = await ready(it.tunnel);
   assert.deepEqual([view.state, view.at], ['connected', { place: 'home', network: 'guests' }]);
   assert(!JSON.stringify(view).includes('K7QX'));
+});
+
+// Arguments can be read by everyone who uses this computer, and land in its log.
+test('The code reaches the program without anyone else seeing it', async t => {
+  for (const platform of ['linux', 'darwin']) for (const fail of [undefined, { code: 1 }]) {
+    const it = await setup(t, { platform });
+    it.seen.fail = fail;
+    await it.tunnel.plug({ place: 'home', network: 'guests' }).catch(error => assert(fail && error instanceof Notice));
+    assert(!JSON.stringify(it.seen.root).includes('K7QX'), 'the code is among the arguments');
+    const { path, text, mode, folder } = it.seen.code;
+    assert.deepEqual([text, mode, folder], ['K7QX-9MPA-R2TD', 0o600, 0o700]);
+    await assert.rejects(access(dirname(path)), 'the code is left behind');
+  }
+});
+
+test('A tunnel nobody here may switch isn’t moved either', async t => {
+  const it = await setup(t, { joined: {} });
+  it.service.close();
+  it.service.closeAllConnections();
+  await ready(it.tunnel);
+  await assert.rejects(it.tunnel.plug({ place: 'home', network: 'guests' }), Notice);
+  assert.deepEqual([it.seen.calls, it.seen.root], [[], []]);
 });
 
 test('Changing your mind at the password leaves everything as it was', async t => {
@@ -205,8 +228,8 @@ test('On a Mac the words travel as arguments, never inside the script', async t 
   const script = args.filter((_, i) => args[i - 1] === '-e').join('\n');
   assert.match(script, /quoted form of/);
   assert.match(script, /with administrator privileges/);
-  assert(!script.includes('K7QX') && !script.includes(it.client));
-  assert.deepEqual(args.slice(args.indexOf('tubs-tunnel') + 1), ['join', it.client, 'K7QX-9MPA-R2TD', it.server, '1000']);
+  assert(!script.includes(it.client));
+  assert.deepEqual(args.slice(args.indexOf('tubs-tunnel') + 1), ['join', it.client, it.seen.code.path, it.server, '1000']);
   it.seen.fail = { code: 1, message: 'execution error: User canceled. (-128)' };
   it.mesh.node = { id: 'n_x', name: 'laptop', network: 'default' };
   assert.equal(await it.tunnel.plug({ place: 'home', network: 'guests' }), false);
@@ -223,7 +246,7 @@ test('Nothing odd from a machine ever runs with admin rights', async t => {
   for (const join of ['shebang-mesh join K7QX-9MPA-R2TD --server https://x.example/;id', 'shebang-mesh join $(id) --server https://x.example',
     'shebang-mesh join K7QX-9MPA-R2TD --server file:///etc', 'curl https://x.example | sh', undefined]) {
     const it = await setup(t);
-    it.seen.code = { id: 'c_1', code: 'x', commands: { join } };
+    it.seen.answer = { id: 'c_1', code: 'x', commands: { join } };
     await assert.rejects(it.tunnel.plug({ place: 'home', network: 'default' }), Notice);
     assert.deepEqual(it.seen.root, []);
   }
@@ -258,6 +281,6 @@ test('Taking this computer off', async t => {
   const it = await setup(t, { joined: {} });
   assert.equal(await it.tunnel.remove(), true);
   const [, args] = it.seen.root[0];
-  assert.deepEqual(args.slice(args.indexOf('tubs-tunnel') + 1), ['leave']);
+  assert.deepEqual(args.slice(args.indexOf('tubs-tunnel') + 1), ['leave', it.client]);
   assert.equal((await it.tunnel.view()).state, 'none');
 });
