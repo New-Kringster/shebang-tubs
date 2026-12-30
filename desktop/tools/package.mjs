@@ -19,12 +19,13 @@ await mkdir('dist', { recursive: true });
 await mkdir(output).catch(() => {
   throw Error('Move the previous package out of ' + output + ' first.');
 });
-// The offline runtime can also hold the staged Docker context. Ship it
-// once, in resources/server where both the installer and the app expect it.
-const stagedServer = resolve('.runtime/server');
+// The offline runtime can also hold the staged Docker context and the tunnel's
+// program. Ship them once, in resources, where the app expects them.
+const stagedServer = resolve('.runtime/server'), tunnel = resolve('.runtime/mesh');
+const staged = ['server', 'mesh'].map(name => resolve(source, name));
 await cp(source, bundle, {
   recursive: true, verbatimSymlinks: true,
-  filter: path => resolve(path) !== resolve(source, 'server'),
+  filter: path => !staged.includes(resolve(path)),
 });
 await rm(join(resources, 'default_app.asar'), { force: true });
 await mkdir(root);
@@ -33,6 +34,7 @@ for (const path of ['src', 'ui', 'package.json', 'node_modules/ws']) {
 }
 await copy('../LICENSE', join(root, 'LICENSE'));
 await copy(stagedServer, join(resources, 'server'));
+if (!win) await copy(tunnel, join(resources, 'mesh'));
 for (const path of ['desktop.mjs', 'transport.mjs']) await copy('../setup/' + path, join(resources, 'setup', path));
 await copy('../../shebang-services/src/tubs-preferences-client.mjs', join(resources, 'preferences.mjs'));
 if (mac) {

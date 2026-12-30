@@ -46,6 +46,14 @@
         <button type="button" class="btn btn-danger" data-answer="end"></button>
       </div>
     </dialog>
+    <dialog id="ask" class="question" aria-labelledby="ask-title" aria-describedby="ask-text">
+      <h2 id="ask-title"></h2>
+      <p id="ask-text"></p>
+      <div class="actions">
+        <button type="button" class="btn" data-answer="stay">Cancel</button>
+        <button type="button" class="btn" autofocus data-answer="end"></button>
+      </div>
+    </dialog>
     <dialog id="palette" aria-label="Search">
       <input type="search" role="combobox" aria-expanded="true" aria-controls="found" aria-label="Find a machine, app or tool" placeholder="Find a machine, app or tool" autocomplete="off" spellcheck="false" autofocus />
       <ul id="found" role="listbox"></ul>

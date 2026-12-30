@@ -39,6 +39,8 @@ for (const name of [
   'shared',
   'changeShared',
   'chooseLeader',
+  'tunnelView',
+  'tunnel',
   'services',
   'service',
   'sshStart',

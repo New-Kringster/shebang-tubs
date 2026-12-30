@@ -10,7 +10,9 @@ import (
 )
 
 const supportsJoin = true
-const installDir = "/usr/local/bin"
+
+// servicePath is what the service runs: a copy that only root can change.
+const servicePath = "/usr/local/bin/shebang-mesh"
 
 func requireRoot(what string) {
 	if os.Geteuid() != 0 {
@@ -80,7 +82,35 @@ WantedBy=multi-user.target
 	if err := run("systemctl", "daemon-reload"); err != nil {
 		return err
 	}
-	return run("systemctl", "enable", "--now", "shebang-mesh.service")
+	if err := run("systemctl", "enable", "shebang-mesh.service"); err != nil {
+		return err
+	}
+	// Also when it runs already: with another head, or a newer program.
+	return run("systemctl", "restart", "shebang-mesh.service")
+}
+
+// stopService stops the tunnel and says how to go back to it.
+func stopService() (func(), error) {
+	if _, err := os.Stat(unitPath); err != nil {
+		return func() {}, nil
+	}
+	was, _ := exec.Command("systemctl", "show", "shebang-mesh.service", "-P", "ActiveState").Output()
+	if err := run("systemctl", "stop", "shebang-mesh.service"); err != nil {
+		return nil, err
+	}
+	return func() {
+		if state := strings.TrimSpace(string(was)); state != "inactive" && state != "failed" {
+			_ = runService()
+		}
+	}, nil
+}
+
+// runService starts the service that is installed, if there is one.
+func runService() error {
+	if _, err := os.Stat(unitPath); err != nil {
+		return nil
+	}
+	return run("systemctl", "start", "shebang-mesh.service")
 }
 
 func removeService() error {

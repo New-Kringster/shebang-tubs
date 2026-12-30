@@ -13,11 +13,12 @@
   },
   "scripts": {
     "assets": "node tools/assets.mjs",
+    "mesh": "node tools/mesh.mjs",
     "start": "npm run assets && node tools/start.mjs",
     "pretest": "npm run assets",
     "test": "node --test test/*.test.mjs",
     "smoke": "npm run assets && node test/smoke.mjs",
-    "package": "npm run assets && node tools/package.mjs"
+    "package": "npm run assets && npm run mesh && node tools/package.mjs"
   },
   "dependencies": {
     "ws": "8.23.2"

@@ -21,6 +21,7 @@ import { AccountStore, SessionExpired } from './account-store.mjs';
 import { Nearby } from './nearby.mjs';
 import { PairOffer } from './offer.mjs';
 import { Pairing } from './pairing.mjs';
+import { Tunnel } from './tunnel.mjs';
 import { pathOf } from './workspace.mjs';
 
 const here = import.meta.dirname;
@@ -46,6 +47,7 @@ export async function run({
   portalUrl = portal,
   issuer = auth,
   servicesUrl = services,
+  tunnelParts,
   open = (url) => shell.openExternal(url),
 }) {
   await app.whenReady();
@@ -101,6 +103,7 @@ export async function run({
     gateways,
   );
   fleet.remoteOnly = desktopMode === 'remote';
+  const tunnel = new Tunnel({ fleet, client: join(app.isPackaged ? process.resourcesPath : join(here, '../.runtime'), 'mesh/shebang-mesh'), ...tunnelParts });
   let leaderSync;
   let account, sync, expiredSync, job, busy, quitting, copied, timer;
   let paused = false, unavailable = false, remembered = false, resuming, restored = false, lastRefresh = 0;
@@ -797,6 +800,16 @@ export async function run({
       check(page !== 'app' || id !== 'fleet' && /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(name));
       continueAt({ id, page, ...(page === 'app' ? { name } : {}) });
     },
+    // This computer's own way into a private network.
+    tunnelView() {
+      return tunnel.view();
+    },
+    tunnel({ op, on, place, network }) {
+      if (op === 'switch') return tunnel.turn(on);
+      if (op === 'plug') return tunnel.plug({ place, network });
+      check(['allow', 'remove'].includes(op));
+      return tunnel[op]();
+    },
     shared(scope) {
       return readShared(fleet, scope);
     },
@@ -1364,7 +1377,7 @@ export async function run({
       return;
     if (ssh.session && !['read', 'sshStop', 'expandRail', 'watch', 'remember', 'peek'].includes(name))
       return { error: 'Disconnect SSH first.', state: state() };
-    const interrupt = ['read', 'refresh', 'services', 'expandRail', 'watch', 'remember', 'peek', 'shared', 'changeShared', 'openLink', 'manage'].includes(name) || (name === 'cancel' && busy === 'signIn');
+    const interrupt = ['read', 'refresh', 'services', 'expandRail', 'watch', 'remember', 'peek', 'shared', 'changeShared', 'openLink', 'manage', 'tunnelView'].includes(name) || (name === 'cancel' && busy === 'signIn');
     if (busy && !interrupt) return { error: 'Wait for the current action to finish.', state: state() };
     if (!interrupt) {
       busy = name;

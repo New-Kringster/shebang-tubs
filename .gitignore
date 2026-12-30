@@ -5,3 +5,4 @@ logs/
 tubd/.shots/
 cli/guide/
 tubd/test/ui/wording/.data/
+mesh/dist/

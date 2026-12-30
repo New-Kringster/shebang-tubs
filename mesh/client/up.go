@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -11,16 +12,22 @@ import (
 	"time"
 )
 
-func cmdJoin(server, code, dir string, foreground bool) {
+func cmdJoin(server, code, dir string, foreground, replace bool, user int) {
 	if !supportsJoin {
 		fail("Joining %s machines for good isn't available yet. Assist sessions work here.", osName())
 	}
 	requireRoot("join")
-	if s, err := loadState(dir); err == nil && s.Token != "" {
+	if s, err := loadState(dir); err == nil && s.Token != "" && !replace {
 		fail("This machine is already on the mesh hub as %s. Run `shebang-mesh leave` first to join again.", s.Config.Node.Name)
 	}
 	st := joinWith(server, code, dir)
 	cfg := st.Config
+	if user != 0 {
+		st.Control = user
+		if err := saveState(dir, st); err != nil {
+			fail("Joined, but couldn't save who may switch the tunnel: %v", err)
+		}
+	}
 	fmt.Printf("Joined as %s, address %s, on network %s.\n", cfg.Node.Name, cfg.Node.Address, cfg.Node.Network)
 	if foreground || !serviceAvailable() {
 		if !foreground {
@@ -29,11 +36,9 @@ func cmdJoin(server, code, dir string, foreground bool) {
 		runTunnel(st, dir)
 		return
 	}
-	exe, err := os.Executable()
-	if err == nil {
-		exe, _ = filepath.EvalSymlinks(exe)
-	}
-	if err := installService(exe, dir); err != nil {
+	if err := startService(dir); err != nil {
+		// After a move, the program that was there can carry the new tunnel.
+		_ = runService()
 		fail("Joined, but the service couldn't be installed: %v\nRun `shebang-mesh up` to bring the tunnel up by hand.", err)
 	}
 	fmt.Println("The tunnel runs as a service and starts with the machine.")
@@ -41,23 +46,140 @@ func cmdJoin(server, code, dir string, foreground bool) {
 	fmt.Println("  Remove it:  sudo shebang-mesh leave")
 }
 
-// joinWith registers this machine with a code and keeps its key and token.
+// cmdControl lets one user switch the tunnel without being root, and restarts
+// it with this program, which may be newer than the one that joined.
+func cmdControl(dir string, user int) {
+	requireRoot("control")
+	if st, err := loadState(dir); err != nil || st.Token == "" {
+		fail("This machine isn't on a mesh hub.")
+	}
+	if !serviceAvailable() {
+		fail("There's no service manager here to start the tunnel again, so nothing was changed.")
+	}
+	// The running tunnel saves too, and would put back who could switch it before.
+	resume, err := stopTunnel(dir)
+	if err != nil {
+		fail("Couldn't stop the tunnel: %v", err)
+	}
+	st, err := loadState(dir)
+	if err == nil && st.Token == "" {
+		err = errors.New("it was just removed from its hub")
+	}
+	if err == nil {
+		st.Control, st.Off = user, false
+		err = saveState(dir, st)
+	}
+	if err != nil {
+		resume()
+		fail("Couldn't save who may switch the tunnel: %v", err)
+	}
+	if err := startService(dir); err != nil {
+		resume()
+		fail("Couldn't restart the tunnel: %v", err)
+	}
+}
+
+// startService has the service run its own copy of this program.
+func startService(dir string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		return err
+	}
+	if err := place(exe, servicePath); err != nil {
+		return err
+	}
+	return installService(servicePath, dir)
+}
+
 func joinWith(server, code, dir string) *State {
+	st, err := enroll(server, code, dir)
+	if err != nil {
+		fail("%v", err)
+	}
+	return st
+}
+
+// enroll registers this machine with a code and keeps its key and token. On
+// another head already, it leaves that one once the new one has accepted it.
+func enroll(server, code, dir string) (*State, error) {
 	priv, pub, err := newKeyPair()
 	if err != nil {
-		fail("Couldn't make a key: %v", err)
+		return nil, fmt.Errorf("Couldn't make a key: %w", err)
 	}
 	cfg, err := apiJoin(server, code, pub, "")
 	if err != nil {
-		fail("Couldn't join: %v", err)
+		return nil, fmt.Errorf("Couldn't join: %w", err)
 	}
 	st := &State{Server: server, Token: cfg.Token, PrivateKey: priv, Config: cfg}
 	cfg.Token = ""
+	if st.Token == "" {
+		return nil, fmt.Errorf("Couldn't join: %s sent no key for this machine", server)
+	}
+	old, err := loadState(dir)
+	joined := err == nil && old.Token != ""
+	resume := func() {}
+	if joined {
+		st.Control = old.Control
+		// Nothing is given up for a head that this machine can't use. And the
+		// tunnel to the old one stops first: one from before 0.2.0 would take
+		// the new key and service down with it once it hears that it left.
+		if err = usable(cfg); err == nil {
+			resume, err = stopTunnel(dir)
+		}
+		if err != nil {
+			_ = apiLeave(server, st.Token)
+			return nil, fmt.Errorf("Couldn't move to %s: %w", server, err)
+		}
+	}
 	if err := saveState(dir, st); err != nil {
 		_ = apiLeave(server, st.Token)
-		fail("Couldn't save this machine's key in %s: %v", dir, err)
+		resume()
+		return nil, fmt.Errorf("Couldn't save this machine's key in %s: %w", dir, err)
 	}
-	return st
+	if joined {
+		if err := apiLeave(old.Server, old.Token); err != nil {
+			fmt.Fprintf(os.Stderr, "%s didn't confirm that this machine left (%v)\n", old.Server, err)
+		}
+	}
+	return st, nil
+}
+
+// stopTunnel stops the tunnel this machine has, before what it saved changes,
+// and says how to go back to it. The tests have one of their own.
+var stopTunnel = func(dir string) (func(), error) {
+	service, err := stopService()
+	if err != nil {
+		return nil, err
+	}
+	byHand, err := stopByHand(dir)
+	if err != nil {
+		service()
+		return nil, err
+	}
+	return func() { service(); byHand() }, nil
+}
+
+// usable: whether a tunnel can be made from what a head sent.
+func usable(cfg *Config) error {
+	if net.ParseIP(cfg.Node.Address) == nil {
+		return errors.New("it gave this machine no address")
+	}
+	if _, err := keyHex(cfg.Hub.PublicKey); err != nil {
+		return fmt.Errorf("it sent no valid key: %w", err)
+	}
+	if hubEndpoint(cfg) == "" {
+		return errors.New("it didn't say where its hub is")
+	}
+	for _, route := range cfg.Hub.AllowedIPs {
+		if _, _, err := net.ParseCIDR(route); err != nil {
+			return err
+		}
+	}
+	_, err := hubPeer(cfg)
+	return err
 }
 
 func cmdUp(server, code, dir string) {
@@ -85,8 +207,34 @@ func cmdUp(server, code, dir string) {
 	runTunnel(st, dir)
 }
 
+// switchOf opens the switch, and waits there while the tunnel is off.
+func switchOf(st *State, dir string) *control {
+	var c *control
+	if st.Control != 0 {
+		var err error
+		if c, err = startControl(st, dir, controlPath); err != nil {
+			fmt.Fprintf(os.Stderr, "couldn't open the tunnel's switch: %v\n", err)
+			c = nil
+		}
+	}
+	if !st.Off {
+		return c
+	}
+	fmt.Println("The tunnel is switched off at this computer.")
+	if c == nil {
+		// Never go on by itself. "shebang-mesh control" turns it on.
+		for {
+			time.Sleep(time.Hour)
+		}
+	}
+	c.untilOn()
+	fmt.Println("The tunnel was switched on.")
+	return c
+}
+
 // runTunnel brings the tunnel up and keeps it in step with services until stopped or removed.
 func runTunnel(st *State, dir string) {
+	ctl := switchOf(st, dir)
 	// What this program can do here: direct paths need the filter that checks what comes in over them.
 	caps := []string{}
 	if directWanted() && filterReady() {
@@ -96,8 +244,10 @@ func runTunnel(st *State, dir string) {
 	var controlStale atomic.Bool
 	if fresh, err := apiPoll(st.Server, st.Token, "", 0, caps...); err == nil {
 		cfg = fresh
+		// It may have been moved while it was off. The switch tells where it is now.
+		ctl.keep(st, dir, fresh)
 	} else if errors.Is(err, errRemoved) {
-		removed(dir)
+		removed(dir, st.Token)
 	} else {
 		// A cached config can reach the hub, but its direct grants may have
 		// been revoked while the client was stopped.
@@ -114,11 +264,10 @@ func runTunnel(st *State, dir string) {
 	}
 	name := dev.Name()
 	// The tunnel goes before the filter, so no direct peer is ever left unfiltered.
-	stop := func(code int) {
+	down := func() {
 		nameService.close()
 		dev.Close()
 		removeFilter()
-		os.Exit(code)
 	}
 	hub, err := hubPeer(cfg)
 	if err != nil {
@@ -171,8 +320,20 @@ func runTunnel(st *State, dir string) {
 	go func() {
 		<-sig
 		fmt.Println("Stopping the tunnel.")
-		stop(0)
+		down()
+		ctl.close()
+		os.Exit(0)
 	}()
+	if ctl != nil {
+		go func() {
+			for !ctl.off() {
+				<-ctl.switched
+			}
+			fmt.Println("Switched off at this computer.")
+			down()
+			again(dir)
+		}()
+	}
 	go func() {
 		for {
 			time.Sleep(time.Second)
@@ -211,7 +372,7 @@ func runTunnel(st *State, dir string) {
 		if errors.Is(err, errRemoved) {
 			dev.Close()
 			removeFilter()
-			removed(dir)
+			removed(dir, st.Token)
 		}
 		if err != nil {
 			var denied *apiError
@@ -260,20 +421,26 @@ func runTunnel(st *State, dir string) {
 				fmt.Println("The owner switched this machine back on.")
 			}
 		}
-		st.Config, cfg = next, next
-		_ = saveState(dir, st)
+		cfg = next
+		ctl.keep(st, dir, next)
 	}
 }
 
 // removed: the owner took this machine off the hub. Its key and service go; nothing restarts it.
-func removed(dir string) {
-	fmt.Println("This machine was removed from the mesh hub by its owner. Removing its key and service.")
+func removed(dir, token string) {
 	// Replace credentials atomically before stopping the service. A supervisor
 	// can restart "up" with the original multi-use code still in its environment.
-	if err := markRemoved(dir); err != nil {
+	err := markRemoved(dir, token)
+	if errors.Is(err, errMoved) {
+		// It left for another head. The key and the service are that one's now.
+		os.Exit(0)
+	}
+	fmt.Println("This machine was removed from the mesh hub by its owner. Removing its key and service.")
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "Could not clear removed credentials: %v\n", err)
 	}
 	nameService.close()
+	dropControl()
 	_ = removeService()
 	os.Exit(0)
 }
@@ -288,6 +455,8 @@ func cmdStatus(dir string) {
 	fmt.Printf("Machine:  %s\nAddress:  %s\nNetwork:  %s\nHub:      %s\nServer:   %s\n", c.Node.Name, c.Node.Address, c.Node.Network, c.Hub.Endpoint, st.Server)
 	s, ok := loadStatus(dir)
 	switch {
+	case st.Off:
+		fmt.Println("Tunnel:   switched off at this computer")
 	case !ok || time.Since(time.Unix(s.UpdatedAt, 0)) > 15*time.Second:
 		fmt.Println("Tunnel:   not running")
 	case s.LastHandshake == 0:
@@ -319,23 +488,35 @@ func cmdStatus(dir string) {
 	}
 }
 
+// dropControl removes the switch's socket: there is no tunnel left to switch.
+func dropControl() {
+	if controlPath != "" {
+		_ = os.RemoveAll(filepath.Dir(controlPath))
+	}
+}
+
 func cmdLeave(dir string) {
 	requireRoot("leave")
 	st, err := loadState(dir)
+	// First, so the tunnel can't write or clean up beside this.
+	if err := removeService(); err != nil {
+		fmt.Fprintf(os.Stderr, "couldn't remove the service: %v\n", err)
+	}
 	if err == nil && st.Token != "" {
 		if err := apiLeave(st.Server, st.Token); err != nil {
 			fmt.Fprintf(os.Stderr, "services didn't confirm (%v); removing this machine's side anyway\n", err)
 		}
 	}
-	if err := removeService(); err != nil {
-		fmt.Fprintf(os.Stderr, "couldn't remove the service: %v\n", err)
-	}
 	dropInterface()
 	removeFilter()
 	restoreResolv(dir)
 	_ = os.RemoveAll(dir)
-	if exe, err := os.Executable(); err == nil && filepath.Base(exe) == "shebang-mesh" && filepath.Dir(exe) == installDir {
-		_ = os.Remove(exe)
+	dropControl()
+	// The service's copy, and the one people type.
+	for _, path := range []string{servicePath, "/usr/local/bin/shebang-mesh"} {
+		if path != "" {
+			_ = os.Remove(path)
+		}
 	}
 	fmt.Println("Left the mesh hub. The service, the key and shebang-mesh are removed.")
 }

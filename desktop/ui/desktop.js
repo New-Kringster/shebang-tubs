@@ -13,6 +13,7 @@ import { machineMark } from './assets/fleet/marks.js';
 import { isSection, rail } from './assets/fleet/rail.js';
 import { settingsScreen } from './assets/fleet/settings.js';
 import { switcher } from './assets/fleet/switcher.js';
+import { tunnelScreen } from './tunnel.js';
 const $ = (s) => document.querySelector(s);
 const api = window.desktop;
 const esc = (s) =>
@@ -116,6 +117,16 @@ function confirmChange(dialog) {
   });
 }
 
+// One question of a page's own. True when a person says yes.
+function ask({ title, text, label, danger }) {
+  const dialog = $('#ask'), yes = dialog.querySelector('[data-answer=end]');
+  $('#ask-title').textContent = title;
+  $('#ask-text').textContent = text;
+  yes.textContent = label;
+  yes.className = 'btn ' + (danger ? 'btn-danger' : 'btn-primary primary');
+  return confirmChange(dialog);
+}
+
 const toggle = (key, checked, label) =>
   `<button type="button" class="switch" role="switch" aria-label="${esc(label)}" aria-checked="${!!checked}" data-key="${key}"></button>`;
 const terms = `<button type="button" data-key="terms" class="terms-link">Shebang services terms</button>`;
@@ -154,6 +165,7 @@ const moreLink = (key, label, image, id = '') => `<button type="button" class="m
 const settingsLinks = m => !m ? moreLink('defaults', 'Defaults for new machines', 'settings-2') : m.origin?.startsWith('http:') ? moreLink('access', 'Remote control', 'connect', m.id) : '';
 const nativePages = new Set(['overview', 'tubs', 'app', 'settings']);
 const machineRows = machineList({ esc, icon, button, faces: () => live.faces() });
+const tunnel = tunnelScreen({ api, esc, icon, button, primary, ask, act: key => act(key), badge: () => deviceBadge(state.device, 'laptop') });
 const settings = settingsScreen({ api, esc, icon, button, live, getState: () => state, accept: next => accept(next, true), isShown: () => page === 'settings', links: settingsLinks });
 // The page of a machine's own dashboard, only while it is on screen.
 const embedded = () => page === 'dashboard' ? state.dashboard : undefined;
@@ -187,7 +199,7 @@ narrow.addEventListener('change', () => {
 function navigation() {
   const id = viewing(), machine = state.machines.find(m => m.id === id);
   const active = page === 'dashboard' ? embedded().navigation ? embedded().navigation.current : going : page === 'app' ? 'tubs' :
-    page === 'host' ? 'terminal' : ['overview', 'tubs', 'settings', 'terminal', 'defaults', 'account'].includes(page) ? page : 'fleet';
+    page === 'host' ? 'terminal' : ['overview', 'tubs', 'settings', 'terminal', 'tunnel', 'defaults', 'account'].includes(page) ? page : 'fleet';
   // A machine's network and CDN are pages of its own dashboard.
   const has = opens(machine, state.computer) ? sectionsOf.get(id) ?? ['mesh'] : [];
   return rail({ icon, tools: tabs.map(t => t.key === 'account' ? { ...t, on: !!state.account } : t), current: active, has, expanded, narrow: narrow.matches });
@@ -865,6 +877,7 @@ function account() {
 const pages = {
   ...Object.fromEntries([...setupPages].map(name => [name, setupScreen])),
   terminal: terminals,
+  tunnel: () => tunnel.draw(),
   host: hostScreen,
   dashboard,
   overview: () => live.draw(),
@@ -969,6 +982,7 @@ function render(next = page) {
   watchAccess();
   updateForms();
   if (live.page) live.settle();
+  if (page === 'tunnel') tunnel.open();
   if (change) {
     window.scrollTo(0, 0);
     if (!direct || state.dashboard?.failed) $('main').focus({ preventScroll: true });
@@ -1388,7 +1402,7 @@ async function act(key, id, form) {
       return;
     }
     if (['waiting', 'found', 'paired'].includes(state.pairing?.state) &&
-        (key.startsWith('machine-') || ['dashboard', 'cancel', 'fleet', 'defaults', 'account', 'add', 'terminal'].includes(key)) &&
+        (key.startsWith('machine-') || ['dashboard', 'cancel', 'fleet', 'defaults', 'account', 'add', 'terminal', 'tunnel'].includes(key)) &&
         !(await confirmChange($('#leave-setup')))) return;
     notice('');
     document.body.classList.add('busy');
@@ -1398,6 +1412,11 @@ async function act(key, id, form) {
       render('terminal');
       if (key === 'sshStop') return;
     }
+    if (key === 'tunnel-fleet') {
+      const machine = state.machines.find(m => opens(m, state.computer));
+      return machine ? await show('mesh', machine.id) : render('fleet');
+    }
+    if (key.startsWith('tunnel-')) return await tunnel.handle(key, send);
     if (key.startsWith('machine-')) {
       if (state.pairing || start === 'authorizing') await send('cancel');
       const nav = state.dashboard?.navigation;
@@ -1466,7 +1485,7 @@ async function act(key, id, form) {
       resumeInputs = undefined;
       return;
     }
-    if (['fleet', 'defaults', 'account', 'add', 'terminal'].includes(key)) {
+    if (['fleet', 'defaults', 'account', 'add', 'terminal', 'tunnel'].includes(key)) {
       beforePair = undefined;
       if (state.pairing || start === 'authorizing') await send('cancel');
       if (state.dashboard) await send('park', 'workspace');
